@@ -34,6 +34,7 @@ import { imprimirDocumento, ventanaDeImpresion } from "./impresion";
 import { TEMAS, guardarTema, temaGuardado, type Tema } from "./tema";
 import { MaquinaBuscador, etiquetaMaquina } from "./components/MaquinaBuscador";
 import { BasculaCambios } from "./components/BasculaCambios";
+import { BasculaCambiosTablet, HistorialTablet } from "./components/BasculaCambiosTablet";
 import { HistorialVentas } from "./components/HistorialVentas";
 import { TrabajoEquipo } from "./components/TrabajoEquipo";
 import { CruceSocios } from "./components/CruceSocios";
@@ -370,6 +371,9 @@ type BasculaTicket = {
   ingreso_en_lote?: boolean;
   /** 📷 Cuántas fotos del camión tiene. */
   fotos?: number;
+  /** ✏️ Cuántas veces la tablet le cambió algo y si alguna fue otro cliente/placa/peso. */
+  cambios_tablet?: number;
+  cambio_grave?: boolean;
   numero: string | null;
   modo: string | null;
   fecha_app: string | null;
@@ -2740,6 +2744,7 @@ export function App() {
   // ── Tickets sincronizados de la app de báscula ──────────────────────────────
   const [basculaTickets, setBasculaTickets] = useState<BasculaTicket[]>([]);
   const [fotosTicket, setFotosTicket] = useState<BasculaTicket | null>(null);
+  const [historialTicket, setHistorialTicket] = useState<BasculaTicket | null>(null);
   // Báscula en pestañas: los tickets (donde se ingresa la materia prima) van solos; corregir el
   // accionista y la sincronización en su propia pestaña, para que la página no se haga larga.
   const [basculaVista, setBasculaVistaState] = useState<"tickets" | "corregir" | "sync">(() => {
@@ -16105,6 +16110,7 @@ Motivo (obligatorio):`, ""));
             <BasculaCambios esAdmin={canAnular} avisar={addToast}
               onCambio={() => Promise.all([refreshBasculaTickets(), refresh()]).catch(() => undefined)} />
           )}
+          {basculaVista === "tickets" && <BasculaCambiosTablet puedeMarcar={canAnular} avisar={addToast} recargar={basculaTickets.length} />}
           {(basculaVista === "tickets" || (basculaVista === "corregir" && !(accionistas.length > 1 && materiaPrimaEntries.length > 0))) && (
           <div className="tablePanel">
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
@@ -16176,6 +16182,12 @@ Motivo (obligatorio):`, ""));
                                 aria-label={`Ver ${t.fotos} foto(s) del ticket ${t.numero ?? ""}`}
                                 onClick={() => setFotosTicket(t)}>📷{Number(t.fotos) > 1 ? ` ${t.fotos}` : ""}</button>
                             )}
+                            {Number(t.cambios_tablet) > 0 && (
+                              <button type="button" className="btnGhost" style={{ padding: "0 4px", marginLeft: 2 }}
+                                title={t.cambio_grave ? "La tablet le cambió el cliente, la placa o un peso: ver qué tenía antes" : "La tablet le corrigió algo: ver el historial"}
+                                aria-label={`Ver los cambios del ticket ${t.numero ?? ""}`}
+                                onClick={() => setHistorialTicket(t)}>{t.cambio_grave ? "⚠️" : "✏️"}</button>
+                            )}
                           </td>
                           <td className="bt-fecha" style={{ whiteSpace: "nowrap" }}>{t.fecha_app || "—"}</td>
                           <td className="bt-cli">
@@ -16239,6 +16251,10 @@ Motivo (obligatorio):`, ""));
           </div>
           )}
 
+          {historialTicket && (
+            <HistorialTablet ticketId={historialTicket.id} titulo={`Ticket #${historialTicket.numero ?? "—"} · ${historialTicket.farmer_name || ""}`}
+              onCerrar={() => setHistorialTicket(null)} />
+          )}
           {fotosTicket && (
             <FotosTicket ticketId={fotosTicket.id} titulo={`Ticket #${fotosTicket.numero ?? "—"} · ${fotosTicket.farmer_vinculado || fotosTicket.farmer_name || ""}${fotosTicket.placa ? ` · ${fotosTicket.placa}` : ""}`}
               onCerrar={() => setFotosTicket(null)} />

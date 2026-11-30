@@ -24,6 +24,7 @@ import { aplicarCambioBascula, descartarCambioBascula, listarCambiosBascula } fr
 import { buildManualBasculaPayload, esSerieEmergencia, formatBasculaTicketNumber, SERIE_EMERGENCIA, siguienteEmergencia } from "../../utils/manual-bascula-ticket.js";
 import { fechaDeTicket, hoyEc } from "../../utils/fechas.js";
 import { vieneDeInternet } from "../../utils/red-local.js";
+import { anotarCambioTablet, cambiosTabletDeTicket, cambiosTabletPorRevisar, marcarCambioTabletVisto, versionGuardada, type VersionTicket } from "../../services/tablet-cambios.js";
 
 export const mobileTicketsRouter = Router();
 
@@ -369,6 +370,8 @@ mobileTicketsRouter.get("/", requireAuth, resolveAccionista, exigirLecturaEn(["B
             t.raw_payload->>'placa' AS placa,
             t.raw_payload->>'calidad' AS calidad,
             (SELECT count(*)::int FROM ticket_fotos tf WHERE tf.mobile_ticket_id = t.id) AS fotos,
+            (SELECT count(*)::int FROM bascula_ticket_cambios bc WHERE bc.mobile_ticket_id = t.id) AS cambios_tablet,
+            EXISTS (SELECT 1 FROM bascula_ticket_cambios bc WHERE bc.mobile_ticket_id = t.id AND bc.grave) AS cambio_grave,
             fv.full_name AS farmer_vinculado
      FROM mobile_synced_tickets t
      LEFT JOIN farmers fv ON fv.id = t.farmer_id
@@ -575,6 +578,20 @@ mobileTicketsRouter.post("/:id/descartar-cambio", requireAuth, requirePermiso("A
   const user = (req as AuthenticatedRequest).user;
   await inTransaction((client) => descartarCambioBascula(client, String(req.params.id), user?.name ?? user?.username ?? null));
   res.json({ ok: true });
+}));
+
+// ✏️ Lo que la tablet le cambió a los tickets: los graves sin revisar (arriba en Báscula), el historial de uno y «Visto».
+mobileTicketsRouter.get("/cambios-tablet", requireAuth, resolveAccionista, exigirLecturaEn(["Bascula", "Liquidaciones"]), asyncRoute(async (_req, res) => {
+  res.json(await cambiosTabletPorRevisar(pool));
+}));
+mobileTicketsRouter.get("/:id/cambios-tablet", requireAuth, resolveAccionista, exigirLecturaEn(["Bascula", "Liquidaciones"]), asyncRoute(async (req, res) => {
+  res.json(await cambiosTabletDeTicket(pool, String(req.params.id)));
+}));
+mobileTicketsRouter.post("/cambios-tablet/:id/visto", requireAuth, requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const user = (req as AuthenticatedRequest).user;
+  if (!/^\d+$/.test(String(req.params.id))) throw new ApiError(400, "Cambio no válido");
+  const ok = await marcarCambioTabletVisto(pool, String(req.params.id), user?.name ?? user?.username ?? null);
+  res.json({ ok });
 }));
 
 mobileTicketsRouter.get("/corte", requireAuth, asyncRoute(async (_req, res) => {
@@ -1116,6 +1133,13 @@ export async function importBasculaTickets(
     // operador lo enlace manualmente desde el ERP.
     const clienteName = (t.cliente || "").trim();
     const farmer = await resolveFarmerHomologado(clienteName);
+    // ✏️ La versión que ya teníamos, para anotar qué cambió la tablet (otro cliente / placa / peso = posible otro camión).
+    const numeroNormal = String(t.numeroTicket).replace(/\D/g, "").replace(/^0+/, "") || "0";
+    const previo = await versionGuardada(pool, idScope || "principal", t.modo || "principal", numeroNormal).catch(() => null);
+    const nueva: VersionTicket = {
+      cliente: clienteName, placa: (t.placa ?? "").trim(), bruto: t.pesoBruto, tara: t.pesoTara, calificacion: t.calificacion,
+      calidad: (t.calidad ?? "").trim(), enEspera, fecha: (t.fecha ?? "").trim(),
+    };
 
     const saved = await pool.query(
       `INSERT INTO mobile_synced_tickets (
@@ -1177,6 +1201,10 @@ export async function importBasculaTickets(
     );
     if (saved.rowCount) {
       imported.push({ numeroTicket: t.numeroTicket, id: String(saved.rows[0].id) });
+      if (previo && previo.id === String(saved.rows[0].id)) {
+        await anotarCambioTablet(pool, { ticketId: previo.id, numero: t.numeroTicket, deviceId, antes: previo.version, despues: nueva, cambiadoEnMs: t.actualizadoEn })
+          .catch((e: Error) => console.warn(`[bascula-import] no se anotó el cambio del #${t.numeroTicket}: ${e.message}`));
+      }
     } else {
       // No se actualizó: o llegó un dato más viejo, o el ticket YA se ingresó/liquidó y la báscula lo cambió después.
       // En el segundo caso el ERP conserva lo que ya compró y paga, pero deja MARCADO el cambio para que se revise
