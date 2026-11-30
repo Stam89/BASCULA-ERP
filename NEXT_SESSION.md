@@ -2,7 +2,7 @@
 
 Actualizado: 2026-11-30
 
-## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.65 SIN compilar)
+## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.65 + 11.66 pantalla nueva SIN compilar)
 - Caso: el #577 nació para LUIS LOZANO (PFB-722, 9,280 kg en espera, 27/11 15:57); lo borraron en la tablet (era el ÚLTIMO) y la
   sincronización con Firebase bajó el contador a máx+1 = 577; a las 16:28 el mismo número fue LIBERATO (GHK-553, 3,710). El ERP lo
   tomó como versión nueva (quitó la marca de quitado) y no quedó rastro. #572 (MARGARO, vacío, borrado 15:55) no se reusó porque
@@ -16,6 +16,14 @@ Actualizado: 2026-11-30
   el contador local) en las dos sincronizaciones (Firestore y HTTPS); prueba JUnit OK con javac. **FALTA**: compilar el APK fuera del
   horario (a las 11:48 la PC tenía 1 GB libre), probar en emulador y publicar en backend/app-tablet. Respaldo de los 3 archivos en
   `$S/app-respaldo-1165`.
+- App 11.66 (257, encima de 11.65; pedido del dueño 30/11 «pantalla nueva para la tablet»): con la tablet ACOSTADA
+  (`esPantallaAncha`: ancho ≥720 dp y más ancho que alto, o ≥1000 dp) la tarjeta del ticket va en dos columnas: izquierda datos
+  (cliente, placa, bajada, foto, arroz) + pago; derecha bruto/tara grandes (32 sp, a la derecha), calificación con sus opciones y
+  un VISOR oscuro con NETO y TOTAL QUINTALES en verde neón (46 sp; neto negativo en rojo) + el resumen del día debajo.
+  PRINCIPAL/PARTICULAR sube a la fila de pestañas. Parada: una columna como antes (pago al final). Solo mueve vistas
+  (`aplicarDisposicion` en `enlazarPantallaNueva` y `onConfigurationChanged`), ningún id perdido. Tablet real: CCIT TabS9+.
+  Commit en `$S/bascula-app` 4079b9c; respaldo en `$S/app-respaldo-1166`. **FALTA** compilar fuera de horario, probar
+  en emulador parado y acostado (Pixel 6 Pro acostado = 891 dp → dos columnas) y publicar 11.66 en backend/app-tablet.
 - Visto en datos (para el dueño): #577 y #578 de LIBERATO en espera desde el 27/11; desde el 24/11 ningún ticket se ingresó como
   materia prima; nadie usa la foto del camión (0); nombres parecidos (LIBERATO/LIBERATO PLUAS, MELANY/MELANY JUANAZO, UFREDO SANTO/SANTOS).
 
