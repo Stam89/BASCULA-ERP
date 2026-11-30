@@ -11,7 +11,7 @@ Actualizado: 2026-11-30
   se compara con la versión guardada; completar 2º pesaje no cuenta; otro cliente/placa/peso con valor = «grave» → recuadro
   «✏️ La tablet cambió…» arriba en Báscula › Tickets (`BasculaCambiosTablet.tsx`, «Visto» con ANULAR) y ⚠️/✏️ junto al número
   (historial `HistorialTablet`). Rutas `/tickets/cambios-tablet`, `/tickets/:id/cambios-tablet`, `POST /tickets/cambios-tablet/:id/visto`.
-  Simulacro `cambios_tablet`. El #577 real NO tiene registro (fue antes): ofrecido cargarlo solo con orden del dueño.
+  Simulacro `cambios_tablet`. El #577 real se cargó a mano el 30/11 por orden del dueño (respaldo respaldo-bascula_erp-20261130-1243.dump, `$S/cambio577.mjs`).
 - App 11.65 (256) en `AndroidStudioProjects\BASCULA` + commit en `$S/bascula-app`: `TicketNumbering.nextAfterSync` (nunca menos que
   el contador local) en las dos sincronizaciones (Firestore y HTTPS); prueba JUnit OK con javac. **FALTA**: compilar el APK fuera del
   horario (a las 11:48 la PC tenía 1 GB libre), probar en emulador y publicar en backend/app-tablet. Respaldo de los 3 archivos en
