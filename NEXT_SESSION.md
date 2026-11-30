@@ -2,7 +2,7 @@
 
 Actualizado: 2026-11-30
 
-## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.65 + 11.66 pantalla nueva SIN compilar)
+## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.66 compilada, falta publicar)
 - Caso: el #577 nació para LUIS LOZANO (PFB-722, 9,280 kg en espera, 27/11 15:57); lo borraron en la tablet (era el ÚLTIMO) y la
   sincronización con Firebase bajó el contador a máx+1 = 577; a las 16:28 el mismo número fue LIBERATO (GHK-553, 3,710). El ERP lo
   tomó como versión nueva (quitó la marca de quitado) y no quedó rastro. #572 (MARGARO, vacío, borrado 15:55) no se reusó porque
@@ -22,8 +22,14 @@ Actualizado: 2026-11-30
   un VISOR oscuro con NETO y TOTAL QUINTALES en verde neón (46 sp; neto negativo en rojo) + el resumen del día debajo.
   PRINCIPAL/PARTICULAR sube a la fila de pestañas. Parada: una columna como antes (pago al final). Solo mueve vistas
   (`aplicarDisposicion` en `enlazarPantallaNueva` y `onConfigurationChanged`), ningún id perdido. Tablet real: CCIT TabS9+.
-  Commit en `$S/bascula-app` 4079b9c; respaldo en `$S/app-respaldo-1166`. **FALTA** compilar fuera de horario, probar
-  en emulador parado y acostado (Pixel 6 Pro acostado = 891 dp → dos columnas) y publicar 11.66 en backend/app-tablet.
+  Acostada además: camiones en espera de dos en dos; neto y quintales negativos en rojo.
+  Rendimiento: al abrir con 563 tickets la app daba «no responde» (ANR en el emulador): `masUsados`/`taraUsual`/
+  `historialFiltrado` ordenaban leyendo el número con regex en CADA comparación (también en cada letra del cliente).
+  Ahora `TicketNumbering.parse` sin regex y `sortHighestFirst` (lee cada número una vez; mismo orden estable). JUnit 9/9.
+  Probada 30/11 ~22:00 en emulador Tab2 (800×1280) sin red: parada, acostada, girar con el ticket a medio llenar (se
+  conserva), cuenta 5,680 kg / 225 = 55.54 QQ, tara mala en rojo, abre en 1.3 s sin ANR. Commits `$S/bascula-app`
+  4079b9c y e5a72a1; respaldo `$S/app-respaldo-1166`. APK real (clave real, firma 92da81b8) en `$S/Bascula-v11.66.apk`
+  sha256 deeb3dc7…918e, 11,222,736 bytes. **FALTA**: el OK del dueño para publicarla en backend/app-tablet.
 - Visto en datos (para el dueño): #577 y #578 de LIBERATO en espera desde el 27/11; desde el 24/11 ningún ticket se ingresó como
   materia prima; nadie usa la foto del camión (0); nombres parecidos (LIBERATO/LIBERATO PLUAS, MELANY/MELANY JUANAZO, UFREDO SANTO/SANTOS).
 
