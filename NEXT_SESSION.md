@@ -1,8 +1,25 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-11-27
+Actualizado: 2026-11-30
 
-## ▶ EMPEZAR AQUÍ (resumen al cerrar el 2026-11-26)
+## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.65 SIN compilar)
+- Caso: el #577 nació para LUIS LOZANO (PFB-722, 9,280 kg en espera, 27/11 15:57); lo borraron en la tablet (era el ÚLTIMO) y la
+  sincronización con Firebase bajó el contador a máx+1 = 577; a las 16:28 el mismo número fue LIBERATO (GHK-553, 3,710). El ERP lo
+  tomó como versión nueva (quitó la marca de quitado) y no quedó rastro. #572 (MARGARO, vacío, borrado 15:55) no se reusó porque
+  había #573. Tablet ya en v11.64.
+- ERP (commit 90c0385, publicado): tabla `bascula_ticket_cambios` (migración 20261154), `services/tablet-cambios.ts`: al importar,
+  se compara con la versión guardada; completar 2º pesaje no cuenta; otro cliente/placa/peso con valor = «grave» → recuadro
+  «✏️ La tablet cambió…» arriba en Báscula › Tickets (`BasculaCambiosTablet.tsx`, «Visto» con ANULAR) y ⚠️/✏️ junto al número
+  (historial `HistorialTablet`). Rutas `/tickets/cambios-tablet`, `/tickets/:id/cambios-tablet`, `POST /tickets/cambios-tablet/:id/visto`.
+  Simulacro `cambios_tablet`. El #577 real NO tiene registro (fue antes): ofrecido cargarlo solo con orden del dueño.
+- App 11.65 (256) en `AndroidStudioProjects\BASCULA` + commit en `$S/bascula-app`: `TicketNumbering.nextAfterSync` (nunca menos que
+  el contador local) en las dos sincronizaciones (Firestore y HTTPS); prueba JUnit OK con javac. **FALTA**: compilar el APK fuera del
+  horario (a las 11:48 la PC tenía 1 GB libre), probar en emulador y publicar en backend/app-tablet. Respaldo de los 3 archivos en
+  `$S/app-respaldo-1165`.
+- Visto en datos (para el dueño): #577 y #578 de LIBERATO en espera desde el 27/11; desde el 24/11 ningún ticket se ingresó como
+  materia prima; nadie usa la foto del camión (0); nombres parecidos (LIBERATO/LIBERATO PLUAS, MELANY/MELANY JUANAZO, UFREDO SANTO/SANTOS).
+
+## ▶ Resumen al cerrar el 2026-11-26
 Hecho y publicado el 26/11 (todo en main, integridad sin hallazgos):
 - Estado de cuenta (kardex) en Por Cobrar / Por Pagar, deuda manual, gasto a crédito, cuentas saldadas (detalle abajo).
 - Por Pagar: tras pagar/abonar a un agricultor ofrece imprimir la hoja de liquidación.
