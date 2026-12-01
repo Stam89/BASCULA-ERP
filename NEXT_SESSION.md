@@ -33,7 +33,22 @@ Actualizado: 2026-11-30
   23:48: el ícono ☰ (`ic_menu*.xml` → @color/brand_neon / brand_primary_dark) y la pista del visor (`visor_pista`) ya toman el
   color de cada marca; probado: CEYRO verde igual que antes, PesaYa naranja. Respaldo `$S/app-respaldo-pre-pesaya4`.
   OJO emulador: arranca con `-no-snapshot-save` desde la instantánea vieja, así que lo instalado se pierde al apagarlo: instalar siempre de nuevo.
-- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) licencias: prueba 15 días + código
+- 1/12 mañana · **Licencias** (tanda 4):
+  * ERP PUBLICADO (commit «Licencias de PesaYa…»): Configuración › Respaldos y seguridad › «📟 Licencias de PesaYa» (solo admin,
+    `components/PesaYaLicencias.tsx`), rutas `/pesaya/licencias` (GET lista, POST crear, POST `:id/anular`), tabla
+    `pesaya_licencias` (migración 20261155). `services/pesaya-licencias.ts` firma ECDSA P-256 (ieee-p1363) el texto
+    `PESAYA1|<8 letras de la tablet>|AAAAMMDD` (00000000 = no vence); código = fecha + firma base32 en grupos de 5 (~23 grupos).
+    Llave PRIVADA: `BASCULA-ERP\backend\.pesaya-licencias.pem` (gitignored) + copia `C:\BASCULA-Respaldos\pesaya-licencias.pem`.
+    NUNCA regenerarla: las apps traen la pública. vitest 4/4.
+  * App (espejo `$S/bascula-app` commit 1629e5d, **SIN COMPILAR y SIN copiar a AndroidStudioProjects**):
+    `LicenciaPesaYa.java` (llave pública embebida; código de tablet = SHA-256("PESAYA|"+ANDROID_ID) en base32, 8 letras;
+    prueba 15 días desde el primer uso; si atrasan el reloj se toma la última hora vista; base64 propio porque minSdk 24),
+    JUnit `LicenciaPesaYaTest` 5/5 con javac (vector de llave de PRUEBA); cruce con la llave real del ERP OK (misma tablet acepta,
+    otra rechaza). MainActivity: sin licencia, GUARDAR/IMPRIMIR/EN ESPERA abren la página de licencia (historial y reportes
+    sí); Menú › Licencia (copiar/WhatsApp el código de la tablet, Pegar, Activar); punto del menú con ≤5 días; «· Prueba: N
+    días» junto a la fecha. FALTA: compilar de noche, probar en emulador (prueba, vencer adelantando `primer_uso`, activar con un
+    código real del ERP para el código de la tablet del emulador), copiar a la fuente real.
+- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) (licencias: hecho arriba, falta compilar) prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
   de piladora/CEYRO que queden (Bajada X, «Báscula vX» del aviso, menús de ERP/Firebase) y manual de PesaYa.
