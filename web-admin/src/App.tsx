@@ -35,6 +35,7 @@ import { TEMAS, guardarTema, temaGuardado, type Tema } from "./tema";
 import { MaquinaBuscador, etiquetaMaquina } from "./components/MaquinaBuscador";
 import { BasculaCambios } from "./components/BasculaCambios";
 import { BasculaCambiosTablet, HistorialTablet } from "./components/BasculaCambiosTablet";
+import { PesaYaLicencias } from "./components/PesaYaLicencias";
 import { HistorialVentas } from "./components/HistorialVentas";
 import { TrabajoEquipo } from "./components/TrabajoEquipo";
 import { CruceSocios } from "./components/CruceSocios";
@@ -3244,6 +3245,7 @@ export function App() {
     { sub: "contabilidad", tarjeta: "📥 Saldos iniciales", claves: "arranque datos reales mes anterior corte fin de mes cuentas por cobrar pagar cxc cxp inventario cascara anticipos saldo anterior deudas" },
     { sub: "contabilidad", tarjeta: "📊 Parámetros contables", claves: "capital social resultados acumulados fecha de inicio contable apertura balance general estado de resultados estados financieros patrimonio precio de referencia quintal valorizar inventario" },
     { sub: "estado", tarjeta: "🧭 Ajustes dentro de otros módulos", claves: "flota maquinaria operadores choferes tarifa operador transporte cosechadora campo cuentas categorias de gasto contar tickets desde bascula bajada de carro rubros aparece en caja repuestos ubicacion bodega activos fijos vida util depreciacion" },
+    { sub: "sistema", tarjeta: "📟 Licencias de PesaYa", claves: "pesaya licencia licencias activar activacion codigo tablet vender app bascula cliente prueba 15 dias" },
     { sub: "sistema", tarjeta: "⚠️ Zona de peligro", claves: "borrar datos de prueba reiniciar operacion reset limpiar pruebas movimientos tickets" },
     { sub: "sistema", tarjeta: "💾 Respaldos de la base de datos", claves: "backup respaldo copia de seguridad onedrive pg_dump" },
     { sub: "nomina", tarjeta: "💲 Tarifas de pago", claves: "pilador estibador secador saca tulas 3 tulas arrocillo guardiania tunel costo de secado tendal cuadrilla nomina mano de obra" },
@@ -29719,6 +29721,16 @@ Motivo (obligatorio):`, ""));
                     Borrar datos de prueba definitivamente
                   </button>
                 </form>
+                </details>
+              </section>
+            )}
+
+            {/* ── 📟 Licencias de PesaYa (la app de báscula para vender): solo el administrador ── */}
+            {configSubTab === "sistema" && !esSocioActivoCfg && esMatrizActiva && isAdmin && (
+              <section className="panelGrid" style={{ order: 2 }}>
+                <details className="cfgCard formPanel" style={{ gridColumn: "1 / -1" }}>
+                  <summary>{cfgSum("📟", "Licencias de PesaYa", "Códigos de activación para las tablets de los clientes que compran la app")}</summary>
+                  <PesaYaLicencias avisar={addToast} />
                 </details>
               </section>
             )}

@@ -32,6 +32,8 @@ logs/
 
 # API key del endpoint externo de báscula (se genera sola, nunca se versiona)
 .external-api-key
+# Llave privada de las licencias de PesaYa (copia en C:\BASCULA-Respaldos)
+.pesaya-licencias.pem
 
 # Carpeta de respaldo previa a sync (no versionar)
 .respaldo-antes-sync-20260805/

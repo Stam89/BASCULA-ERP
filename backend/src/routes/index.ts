@@ -30,6 +30,7 @@ import { receivableRouter } from "./modules/receivable.js";
 import { equipmentRouter } from "./modules/equipment.js";
 import { enforceModulePermissions, requireAuth, resolveAccionista } from "../auth/require-auth.js";
 import { settingsRouter } from "./modules/settings.js";
+import { pesayaRouter } from "./modules/pesaya.js";
 import { auditRouter } from "./modules/audit.js";
 import { auditMiddleware } from "../audit/audit.js";
 import { envioUnicoMiddleware } from "../http/envio-unico.js";
@@ -116,6 +117,8 @@ routes.use("/deudas-manuales", deudasManualesRouter);
 routes.use("/estado-cuenta", estadoCuentaRouter);
 routes.use("/equipment", equipmentRouter);
 routes.use("/settings", settingsRouter);
+// 📟 Licencias de PesaYa (app de báscula para vender): solo administrador.
+routes.use("/pesaya", pesayaRouter);
 // 🖨️ Impresión directa a las impresoras de la PC del servidor (cualquier usuario con sesión).
 routes.use("/impresion", impresionRouter);
 routes.use("/audit", auditRouter);
