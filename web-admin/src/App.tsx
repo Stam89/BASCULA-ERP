@@ -9913,7 +9913,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const fail = (e: unknown) =>
       addToast(`No se pudo cargar la configuración: ${e instanceof Error ? e.message : "error"}`, "error");
     if (configSubTab === "estado") refreshSystemStatus(true).catch(fail);
-    if (configSubTab === "planta") loadMaintCategoriesAll().catch(fail);
+    if (configSubTab === "planta") { loadMaintCategoriesAll().catch(fail); reloadCashCategories().catch(fail); }
     if (configSubTab === "contabilidad") reloadCashCategories().catch(fail);
     if (configSubTab === "socios") loadBankAccounts().catch(fail);
     if (configSubTab === "nomina") refreshCuadrilla().catch(fail); // actividades de cuadrilla viven en Nómina
@@ -29253,6 +29253,13 @@ Motivo (obligatorio):`, ""));
                         <option value="SOCIO">Socio</option>
                       </select></label>
                   </div>
+                  {catForm.tipo === "EGRESO" && /mant|repar|repuest|arregl|soldad|taller|mec[aá]nic|torno|ruliman|rodamient|motor|m[aá]quina/i.test(catForm.nombre) && (
+                    <p role="alert" style={{ margin: "10px 0 0", padding: "8px 10px", borderRadius: 8, background: "#fff7ed", color: "#9a3412", fontSize: 13 }}>
+                      ⚠️ Para arreglos o repuestos de máquinas no cree una categoría nueva: use <b>«{cashCategories.find((c) => c.codigo === "MANTENIMIENTO_EQUIPO")?.nombre || "Mantenimiento"}»</b> o
+                      <b> «{cashCategories.find((c) => c.codigo === "REPUESTOS")?.nombre || "Repuestos"}»</b>. Esas piden la máquina y el gasto queda en su hoja de vida;
+                      una categoría nueva no. Si falta la máquina, agréguela en Configuración › Planta y productos › Categorías de Mantenimiento.
+                    </p>
+                  )}
                   {catForm.tipo === "EGRESO" && catForm.aplicable_a !== "SOCIO" && (
                     <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "10px 0" }}>
                       <input type="checkbox" checked={catForm.incluir_resultado}
@@ -29281,6 +29288,9 @@ Motivo (obligatorio):`, ""));
                         <div>
                           <strong>{c.nombre}</strong>
                           <small>{c.tipo} · {c.aplicable_a} · <code>{c.codigo}</code>{c.activo ? "" : " · inactiva"}</small>
+                          {(c.codigo === "MANTENIMIENTO_EQUIPO" || c.codigo === "REPUESTOS" || c.codigo === CATEGORIA_MATERIALES) && (
+                            <small style={{ color: "#9a3412" }}>🔧 {c.codigo === "REPUESTOS" ? "Si se instala ahora pide la máquina y queda en su hoja de vida; si va a bodega, entra al stock de repuestos" : "Pide la máquina: el gasto queda en su hoja de vida"} (máquinas en Configuración › Planta y productos › Categorías de Mantenimiento)</small>
+                          )}
                           <small style={{ color: c.rubro_nombre && c.rubro_activo ? "#15803d" : requiereRubro ? "#b45309" : undefined }}>
                             {c.rubro_nombre && c.rubro_activo ? "✓ " : requiereRubro ? "⚠ " : ""}{estadoResultado}
                           </small>
@@ -29315,9 +29325,7 @@ Motivo (obligatorio):`, ""));
                         en el formulario de Caja → Mantenimiento, pero no se borra y los reportes antiguos se conservan.
                       </p>
                       <p style={{ margin: "8px 0 0", padding: "8px 10px", borderRadius: 8, background: "#f0fdf4", color: "#166534", fontSize: 12.5 }}>
-                        <strong>Ruta contable:</strong> área, sección y tipo detallan la hoja de vida de la máquina. El dinero sale por Caja con
-                        <code style={{ margin: "0 4px" }}>MANTENIMIENTO_EQUIPO</code> y se contabiliza en
-                        <strong style={{ marginLeft: 4 }}>{cashCategories.find((c) => c.codigo === "MANTENIMIENTO_EQUIPO")?.rubro_nombre || "un rubro de Resultado mensual pendiente de asignar"}</strong>.
+                        <strong>🔗 Cómo se junta con Caja:</strong> aquí van las <b>máquinas</b> (área y parte) y el <b>tipo de trabajo</b>. El dinero sale por Caja con <b>«{cashCategories.find((c) => c.codigo === "MANTENIMIENTO_EQUIPO")?.nombre || "Mantenimiento"}»</b> o <b>«{cashCategories.find((c) => c.codigo === "REPUESTOS")?.nombre || "Repuestos"}»</b> (uso inmediato): las dos piden la máquina y el gasto queda en su hoja de vida. En el Resultado mensual va a <b>{cashCategories.find((c) => c.codigo === "MANTENIMIENTO_EQUIPO")?.rubro_nombre || "Mantenimiento"}</b>. No hace falta crear categorías de caja por cada máquina.
                       </p>
                     </div>
                     <button type="button" className="btnSecondary" onClick={() => loadMaintCategoriesAll().catch(() => undefined)}>↻ Actualizar</button>
