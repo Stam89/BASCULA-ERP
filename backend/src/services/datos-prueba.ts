@@ -123,7 +123,11 @@ export const WIPE_TABLES = [
   "prestamo_cuotas",
   "campo_compensaciones",
   "campo_mantenimientos",
-  "campo_nomina_pagos"
+  "campo_nomina_pagos",
+  // Deudas manuales y la bitácora de saldos: apuntan a CxC/CxP por id SIN llave foránea, así que el CASCADE no las
+  // alcanzaba y tras el reinicio del 30/11 quedaron 7 deudas sueltas (el dueño pidió borrarlas, 2026-12-01).
+  "deudas_manuales",
+  "cuenta_saldo_eventos"
 ];
 
 /**
