@@ -2,7 +2,7 @@
 
 Actualizado: 2026-11-30
 
-## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.66 PUBLICADA)
+## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.67 PUBLICADA)
 - Caso: el #577 nació para LUIS LOZANO (PFB-722, 9,280 kg en espera, 27/11 15:57); lo borraron en la tablet (era el ÚLTIMO) y la
   sincronización con Firebase bajó el contador a máx+1 = 577; a las 16:28 el mismo número fue LIBERATO (GHK-553, 3,710). El ERP lo
   tomó como versión nueva (quitó la marca de quitado) y no quedó rastro. #572 (MARGARO, vacío, borrado 15:55) no se reusó porque
@@ -30,7 +30,16 @@ Actualizado: 2026-11-30
   conserva), cuenta 5,680 kg / 225 = 55.54 QQ, tara mala en rojo, abre en 1.3 s sin ANR. Commits `$S/bascula-app`
   4079b9c y e5a72a1; respaldo `$S/app-respaldo-1166`. APK real (clave real, firma 92da81b8) en `$S/Bascula-v11.66.apk`
   sha256 deeb3dc7…918e, 11,222,736 bytes. PUBLICADA 30/11 ~22:10 con OK del dueño en backend/app-tablet
-  (`appPublicada` → 257 | 11.66). Falta ver que la tablet real la instale y cómo se ve en la CCIT TabS9+.
+  (`appPublicada` → 257 | 11.66). La tablet real ya reportó 11.66 a las 23:39.
+- App 11.67 (258) PUBLICADA 1/12 ~00:25 (pedido del dueño: imprimir más rápido + historial más claro):
+  * Imprimir: al guardar, `guardarTicketEnHistorial` llama al callback ANTES de `cargarDatosRoom`; en
+    `guardarEImprimirConfirmado` el trabajo de impresión sale antes de limpiar la pantalla; la cola de impresión
+    (`crearTrabajoImpresion`, `marcarTrabajoEnviando`) usa su propio hilo `colaImpresionExecutor`. Medido en emulador
+    con impresora falsa (`$S/impresora-falsa.mjs` puerto 9101 + `adb reverse`, `$S/medir.py`): de 3.1 s a 1.1 s desde
+    el toque hasta que llegan los bytes (incluye ~0.3–0.5 s de adb). El resto (~15–17 s) es la Epson L455 (medido 24/11).
+  * Historial: `TarjetasTickets.historial` con franja de color a la izquierda y etiqueta pintada (ámbar por enviar,
+    azul en el ERP, verde ingresado/liquidado, rojo quitado, gris particular); acostada en dos columnas.
+  * sha256 d5a22c93…96e2; commit `$S/bascula-app` 93296bf; respaldo de TarjetasTickets en `$S/app-respaldo-1166`.
 - Visto en datos (para el dueño): #577 y #578 de LIBERATO en espera desde el 27/11; desde el 24/11 ningún ticket se ingresó como
   materia prima; nadie usa la foto del camión (0); nombres parecidos (LIBERATO/LIBERATO PLUAS, MELANY/MELANY JUANAZO, UFREDO SANTO/SANTOS).
 
