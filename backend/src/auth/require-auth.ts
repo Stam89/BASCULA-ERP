@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { pool } from "../db/pool.js";
 import { ApiError } from "../http/error-handler.js";
 import { verifyToken, type AuthUser } from "./jwt.js";
+import { tienePaseCorregir } from "./clave-corregir.js";
 
 export type AuthenticatedRequest = Request & { user?: AuthUser; accionistaId?: string };
 
@@ -119,7 +120,9 @@ export const ESCRITURA_SIN_MODULO = new Set([
   "resumen-diario",    // el router exige administrador
   "saldos-iniciales",  // el router exige su permiso especial
   "notificaciones",    // marcar como leídos los avisos del accionista activo
-  "impresion"          // cualquier sesión imprime; solo manda a las impresoras de la PC del servidor
+  "impresion",         // cualquier sesión imprime; solo manda a las impresoras de la PC del servidor
+  "pesaya",            // el router exige administrador
+  "correccion"         // 🔒 escribir la clave del administrador para corregir (el router la comprueba)
 ]);
 
 // Módulos que en un prefijo abren SOLO algunas rutas (lo que usa su pestaña). El resto del prefijo no lo abren.
@@ -190,7 +193,9 @@ export const READ_MODULES_BY_PREFIX: Record<string, ReglaLectura> = {
 // rutas que traen su propio control. Un prefijo nuevo debe estar aquí o en READ_MODULES_BY_PREFIX (cobertura-permisos.test.ts).
 export const LECTURA_SIN_MODULO = new Set([
   "dashboard", "process-flow", "catalogs", "farmers", "lots", "inventory", "sacks", "repuestos", "products", "productos",
-  "settings", "impresion", "audit", "busqueda", "resumen-diario", "integridad", "notificaciones", "saldos-iniciales"
+  "settings", "impresion", "audit", "busqueda", "resumen-diario", "integridad", "notificaciones", "saldos-iniciales",
+  "pesaya",      // el router exige administrador
+  "correccion"   // 🔒 solo dice si hay clave para corregir
 ]);
 
 /** ¿Tiene alguno de estos módulos (Ver o Editar) en el accionista activo? */
@@ -494,7 +499,7 @@ async function aplicarPermisosDeEscritura(req: Request, _res: Response, next: Ne
  */
 type Permiso = "ANULAR" | "EDITAR_PRECIOS" | "SALDOS_INICIALES" | "FOMENTO_GASTO_ADM" | "FOMENTO_ELIMINAR";
 const SIN_PERMISO: Record<Permiso, string> = {
-  ANULAR: "Para anular, eliminar o reabrir registros necesitas el permiso «Anular» (lo da el administrador en Usuarios → permisos especiales).",
+  ANULAR: "Para anular, eliminar o corregir hay que escribir la clave del administrador arriba de la pantalla (🔒 Clave para corregir).",
   SALDOS_INICIALES: "No tienes permiso para cargar saldos iniciales en este accionista. Pide el permiso «Cargar Saldos iniciales» a un administrador.",
   EDITAR_PRECIOS: "No tienes permiso para editar precios y tarifas. Pide el permiso «Editar Precios y Tarifas» a un administrador.",
   FOMENTO_GASTO_ADM: "No tienes permiso para cambiar el gasto administrativo. Pide el permiso «Fomentos: cambiar gasto administrativo» a un administrador.",
@@ -518,7 +523,9 @@ export function requirePermiso(permiso: Permiso, alterno?: Permiso) {
       if (!row || !row.is_active) { next(new ApiError(401, "Tu usuario fue desactivado. Habla con un administrador.")); return; }
       // Anular / eliminar / reabrir: el administrador o quien tenga el permiso especial «Anular» en este accionista
       // (pedido del dueño 2026-11-13: «cada usuario con las mismas opciones que el administrador en sus permisos»).
-      const tiene = (p?: Permiso) => !!p && (row.allowed_modules ?? []).includes(`PERM:${p}`);
+      // 🔒 Desde 2026-12-01 «Anular» ya no se da por usuario: lo abre la clave del administrador (auth/clave-corregir.ts),
+      // escrita arriba de la pantalla en ese equipo. Los demás permisos especiales siguen por usuario.
+      const tiene = (p?: Permiso) => !!p && (p === "ANULAR" ? tienePaseCorregir(req) : (row.allowed_modules ?? []).includes(`PERM:${p}`));
       if (row.role_name === "ADMINISTRADOR" || tiene(permiso) || tiene(alterno)) { next(); return; }
       next(new ApiError(403, SIN_PERMISO[permiso]));
     }, next);
@@ -547,11 +554,8 @@ export async function puedeAnular(req: Request): Promise<boolean> {
   const user = (req as AuthenticatedRequest).user;
   if (!user) return false;
   if (user.role_name === "ADMINISTRADOR") return true;
-  const r = await pool.query(
-    "SELECT ua.allowed_modules FROM user_accionistas ua WHERE ua.user_id = $1 AND ua.accionista_id = $2",
-    [user.id, (req as AuthenticatedRequest).accionistaId ?? null]
-  );
-  return (r.rows[0]?.allowed_modules ?? []).includes("PERM:ANULAR");
+  // 🔒 Con la clave del administrador escrita en este equipo (auth/clave-corregir.ts).
+  return tienePaseCorregir(req);
 }
 
 export function requireAdmin(req: Request, _res: Response, next: NextFunction) {

@@ -2,6 +2,7 @@
 import { confirmar } from "./components/Dialogo";
 import { guardar, leer } from "./offline/almacen";
 import { marcarConConexion, marcarSinConexion } from "./offline/conexion";
+import { paseCorregir } from "./correccion";
 // En producción la web se sirve desde el propio backend, así que usamos rutas
 // relativas al mismo origen — esto permite entrar desde cualquier PC de la red
 // por http://IP-del-servidor:4000 sin configurar nada.
@@ -63,6 +64,9 @@ function authHeaders(opts?: OpcionesApi): Record<string, string> {
   }
   const accionistaId = opts?.accionistaId || getActiveAccionistaId();
   if (accionistaId) headers["X-Accionista-Id"] = accionistaId;
+  // 🔒 Corrección abierta con la clave del administrador (correccion.ts).
+  const pase = paseCorregir();
+  if (pase) headers["X-Clave-Corregir"] = pase;
   return headers;
 }
 

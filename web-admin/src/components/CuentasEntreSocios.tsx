@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiGet, apiPost, esAdministrador } from "../api";
+import { apiGet, apiPost } from "../api";
+import { puedeCorregir } from "../correccion";
 import { money } from "../format";
 import { confirmar, pedirTexto } from "./Dialogo";
 
@@ -40,7 +41,7 @@ export function CuentasEntreSocios({ accionistas, activoId, cajaAbiertaId, categ
 }) {
   const yo = accionistas.find((a) => a.id === activoId) ?? null;
   const otros = accionistas.filter((a) => a.id !== activoId);
-  const admin = puedeAnular ?? esAdministrador();
+  const admin = puedeAnular ?? puedeCorregir();
   const [pares, setPares] = useState<Par[] | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);

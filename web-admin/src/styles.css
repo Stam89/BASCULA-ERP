@@ -7408,3 +7408,11 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .mz__deben h3 { margin: 0 0 6px; font-size: 15px; }
 .mz__deben .cuentasTabla { margin-top: 0; }
 .mz__tabla td .mz__pagarFila { display: block; margin-top: 4px; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+
+/* 🔒 Clave para corregir (2026-12-01): arriba de cada pantalla. Cerrada = un botón pequeño a la derecha. */
+.corrBarra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 4px; padding: 6px 10px; border: 1px solid var(--c-border); border-left: 3px solid #b45309; border-radius: 8px; background: var(--c-surface); color: var(--c-text); font-size: 13px; }
+.corrBarra--cerrada { justify-content: flex-end; border: 0; background: transparent; padding: 0; margin: 4px 0 0; }
+.corrBarra--abierta { border-left-color: #b91c1c; background: #fff7ed; color: #7c2d12; }
+.corrBarra__abrir { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text-muted); cursor: pointer; }
+.corrBarra__abrir:hover { color: var(--c-text); border-color: #b45309; }
+.corrBarra__clave { width: 110px; letter-spacing: 4px; font-size: 16px; padding: 4px 8px; }

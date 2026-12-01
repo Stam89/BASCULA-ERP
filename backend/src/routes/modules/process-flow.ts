@@ -9,7 +9,7 @@ import { nextCode } from "../../utils/codes.js";
 import { nextSequentialLotCode } from "../../utils/lot-code.js";
 import { repartirPorPeso } from "../../utils/money.js";
 import { groupDryingEntries, isLastActiveDryingTunnel, normalizeDryingOperationType } from "../../utils/drying-groups.js";
-import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../auth/require-auth.js";
+import { puedeAnular, requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../auth/require-auth.js";
 import {
   createLotProcessReport,
   findStageReportId,
@@ -1462,6 +1462,11 @@ processFlowRouter.post("/drying-tendal", asyncRoute(async (req, res) => {
 processFlowRouter.put("/drying/:dryingId", asyncRoute(async (req, res) => {
   const dryingId = String(req.params.dryingId);
   const body = dryingUpdateSchema.parse(req.body);
+  // 🔒 Corregir un túnel YA TERMINADO: con la clave del administrador (pedido del dueño 2026-12-01). En proceso se edita libre.
+  const estado = (await pool.query("SELECT status FROM drying_tunnel_reports WHERE id = $1", [dryingId])).rows[0]?.status;
+  if (estado === "COMPLETED" && !(await puedeAnular(req))) {
+    throw new ApiError(403, "Este túnel ya terminó: para corregirlo escriba la clave del administrador arriba de la pantalla (🔒 Clave para corregir).");
+  }
   const result = await inTransaction((client) => updateDryingReport(client, dryingId, body));
   res.json(result);
 }));

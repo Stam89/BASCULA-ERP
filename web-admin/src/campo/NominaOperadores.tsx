@@ -1,7 +1,8 @@
 // Nómina de Operadores de Campo (cosechadoras y transporte/fletes) — MATRIZ de
 // entrada masiva estilo Excel — y el mantenedor de Tarifas por operador+máquina.
 import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { apiFetch, apiGet, apiPost, esAdministrador } from "../api";
+import { apiFetch, apiGet, apiPost } from "../api";
+import { adminPuedeCorregir } from "../correccion";
 import { money } from "../format";
 import { confirmar, pedirTexto } from "../components/Dialogo";
 
@@ -141,7 +142,7 @@ export function TarifasOperadorCatalogo({ activos, operadores, onError, onChange
               <td>{unidadLabel(t.unidad)}</td>
               <td style={{ whiteSpace: "nowrap" }}>
                 <button type="button" onClick={() => editar(t)} title="Editar tarifa" style={{ marginRight: 6 }}>✎</button>
-                {esAdministrador() && <button type="button" onClick={() => eliminar(t)} title="Eliminar" style={{ color: "#dc2626" }}>🗑</button>}
+                {adminPuedeCorregir() && <button type="button" onClick={() => eliminar(t)} title="Eliminar" style={{ color: "#dc2626" }}>🗑</button>}
               </td>
             </tr>
           ))}
@@ -619,7 +620,7 @@ Motivo (obligatorio):`, ""));
                   <td className="num">{money(p.monto)}</td>
                   <td>{p.cuenta_nombre ?? "—"}</td>
                   <td>{p.anulado_at ? <span title={p.anulado_motivo ?? ""}>Anulado</span> : "Pagado"}</td>
-                  <td>{!p.anulado_at && esAdministrador() && <button type="button" disabled={busy} onClick={() => anularPago(p)}>Anular</button>}</td>
+                  <td>{!p.anulado_at && adminPuedeCorregir() && <button type="button" disabled={busy} onClick={() => anularPago(p)}>Anular</button>}</td>
                 </tr>
               ))}
             </tbody>

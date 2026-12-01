@@ -7,7 +7,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTablasEnTarjetas } from "./tablasMovil";
-import { apiFetch, apiGet, apiOk, apiPost, apiPut, esAdministrador } from "../api";
+import { apiFetch, apiGet, apiOk, apiPost, apiPut } from "../api";
+import { adminPuedeCorregir } from "../correccion";
 
 // PATCH a la maquinaria (campo_activos): el endpoint es PATCH (no PUT).
 async function patchMaquina(id: string, body: unknown): Promise<void> {
@@ -2106,7 +2107,7 @@ Motivo (obligatorio):`, ""));
                   {pend
                     ? <>
                         <button type="button" className="primary" onClick={() => setLiquidando(v)}>🧾 Liquidar / Rendir</button>{" "}
-                        {esAdministrador() && <button type="button" title="Si el vale se entregó mal (monto o persona equivocados), devuelve el dinero a la cuenta" onClick={() => anularVale(v)}>↩ Anular</button>}
+                        {adminPuedeCorregir() && <button type="button" title="Si el vale se entregó mal (monto o persona equivocados), devuelve el dinero a la cuenta" onClick={() => anularVale(v)}>↩ Anular</button>}
                       </>
                     : <span className="chip ok">Liquidado</span>}
                 </td>
@@ -2314,7 +2315,7 @@ function LibroView({ cuentas, version, onReversed, onError }: {
                 <td className="num" style={{ color: r.entrada > 0 ? "#15803d" : undefined }}>{r.entrada > 0 ? money(r.entrada) : "—"}</td>
                 <td className="num" style={{ color: r.salida > 0 ? "#b91c1c" : undefined }}>{r.salida > 0 ? money(r.salida) : "—"}</td>
                 <td className="num" style={{ fontWeight: 700, color: r.saldo_corrido < 0 ? "#b91c1c" : undefined }}>{money(r.saldo_corrido)}</td>
-                <td>{r.reversible && esAdministrador() ? <button type="button" className="btnSecondary" disabled={reversando === r.id} onClick={() => reversar(r)}>{reversando === r.id ? "Reversando…" : "↩ Reversar"}</button> : <span className="muted">—</span>}</td>
+                <td>{r.reversible && adminPuedeCorregir() ? <button type="button" className="btnSecondary" disabled={reversando === r.id} onClick={() => reversar(r)}>{reversando === r.id ? "Reversando…" : "↩ Reversar"}</button> : <span className="muted">—</span>}</td>
               </tr>
             ))}
           </tbody>
@@ -2627,7 +2628,7 @@ function CxPView({ nombreOperacion, onNotify, onError }: { nombreOperacion: stri
                   </tr>
                   {expandido === g.clave && <tr><td colSpan={8} style={{ padding: 8, background: "var(--c-surface-2)" }}>
                     <table className="cajaTable" style={{ margin: 0 }}><thead><tr><th>Fecha</th><th>Concepto</th><th className="num">Original</th><th className="num">Pagado</th><th className="num">Pendiente</th><th></th></tr></thead><tbody>
-                      {g.cuentas.map((c) => <tr key={c.id}><td>{c.fecha?.slice(0, 10)}</td><td>{c.concepto || "—"}</td><td className="num">{money(c.monto)}</td><td className="num">{money(c.pagado)}</td><td className="num"><b>{money(c.saldo)}</b></td><td>{c.pagado <= 0.005 && esAdministrador() && <button type="button" className="btnSecondary" style={{ color: "#b91c1c" }} onClick={() => eliminar(c)}>🗑️</button>}</td></tr>)}
+                      {g.cuentas.map((c) => <tr key={c.id}><td>{c.fecha?.slice(0, 10)}</td><td>{c.concepto || "—"}</td><td className="num">{money(c.monto)}</td><td className="num">{money(c.pagado)}</td><td className="num"><b>{money(c.saldo)}</b></td><td>{c.pagado <= 0.005 && adminPuedeCorregir() && <button type="button" className="btnSecondary" style={{ color: "#b91c1c" }} onClick={() => eliminar(c)}>🗑️</button>}</td></tr>)}
                     </tbody></table>
                   </td></tr>}
                 </Fragment>
@@ -3284,7 +3285,7 @@ function SaldosArranqueCampo({ onChanged, onError }: { onChanged: (msg: string) 
             {data!.banco.map((b) => (
               <div key={b.id}>
                 <span>Al arrancar había en el banco <b>{money(b.monto)}</b> <small className="muted">(al {String(b.fecha).slice(0, 10)})</small></span>
-                {esAdministrador() && <button type="button" className="btnSecondary" disabled={busy} onClick={async () => (await quitar(`/campo/saldos-iniciales/banco/${b.id}`, money(b.monto)))}>🗑 Quitar</button>}
+                {adminPuedeCorregir() && <button type="button" className="btnSecondary" disabled={busy} onClick={async () => (await quitar(`/campo/saldos-iniciales/banco/${b.id}`, money(b.monto)))}>🗑 Quitar</button>}
               </div>
             ))}
           </div>
@@ -3316,7 +3317,7 @@ function TablaSaldos({ filas, vacio, movidoTxt }: {
               <td className="num">{money(f.monto)}</td>
               <td className="num" style={{ color: "#15803d" }}>{money(f.movido)}</td>
               <td className="num" style={{ fontWeight: 700 }}>{money(f.saldo)}</td>
-              <td>{f.quitar && esAdministrador() && <button type="button" className="btnGhost" title="Quitar (se cargó por error)" onClick={f.quitar}>🗑</button>}</td>
+              <td>{f.quitar && adminPuedeCorregir() && <button type="button" className="btnGhost" title="Quitar (se cargó por error)" onClick={f.quitar}>🗑</button>}</td>
             </tr>
           ))}
         </tbody>
@@ -3802,7 +3803,7 @@ function DocumentosFlotaCampo({ activos, onChanged, onError }: { activos: Activo
                 ) : (
                   <div className="campoDocs__acc">
                     <button type="button" className="btnSecondary" onClick={() => setRenovando({ id: d.id, vence: "", numero: d.numero ?? "" })}>🔄 Renovar</button>
-                    {esAdministrador() && <button type="button" className="btnGhost" disabled={busy} onClick={async () => (await quitar(d))}>Quitar</button>}
+                    {adminPuedeCorregir() && <button type="button" className="btnGhost" disabled={busy} onClick={async () => (await quitar(d))}>Quitar</button>}
                   </div>
                 )}
               </div>

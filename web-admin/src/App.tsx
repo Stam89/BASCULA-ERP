@@ -36,6 +36,8 @@ import { MaquinaBuscador, etiquetaMaquina } from "./components/MaquinaBuscador";
 import { BasculaCambios } from "./components/BasculaCambios";
 import { BasculaCambiosTablet, HistorialTablet } from "./components/BasculaCambiosTablet";
 import { PesaYaLicencias } from "./components/PesaYaLicencias";
+import { BarraCorregir, ConfigClaveCorregir } from "./components/BarraCorregir";
+import { EVENTO_CORRECCION, cerrarCorreccion, claveCorregirConfigurada, marcarClaveConfigurada, msCorreccion, puedeCorregir } from "./correccion";
 import { HistorialVentas } from "./components/HistorialVentas";
 import { TrabajoEquipo } from "./components/TrabajoEquipo";
 import { CruceSocios } from "./components/CruceSocios";
@@ -1872,7 +1874,6 @@ const PERM_MATRIX: Array<{ label: string; rows: Array<{ key: string; label: stri
   { label: "CONTABILIDAD", rows: [{ key: "Costos Operativos", label: "Costos Operativos" }, { key: "Estados Financieros", label: "Estados Financieros" }] },
   { label: "SISTEMA", rows: [{ key: "Reportes", label: "Reportes" }] },
   { label: "PERMISOS ESPECIALES", rows: [
-    { key: "PERM:ANULAR", label: "Anular y corregir", ayuda: "Anular cobros, pagos, ventas, despachos, compras y producción mal ingresados; reabrir túneles y deshacer movimientos. Configuración, usuarios y cierres siguen siendo del administrador." },
     { key: "PERM:EDITAR_PRECIOS", label: "Editar precios y tarifas", ayuda: "Precio de venta en Gana, bloquear liquidaciones, tarifa distinta en Selección y gasto administrativo de Fomentos. Las tarifas de Configuración siguen siendo del administrador." },
     { key: "PERM:SALDOS_INICIALES", label: "Cargar Saldos iniciales", ayuda: "La tarjeta le sale en su Inicio. Anular lo cargado es del administrador." },
     { key: "PERM:FOMENTO_GASTO_ADM", label: "Fomentos: cambiar gasto administrativo", ayuda: "Tasa, por entrega y cobrar hasta." },
@@ -2457,6 +2458,20 @@ export function App() {
     return user;
   });
   const [accionistas, setAccionistas] = useState<Accionista[]>(() => loadStoredAccionistas());
+  // 🔒 Clave para corregir (correccion.ts): ¿está puesta? y un «tic» para volver a pintar al abrirse, cerrarse o vencer.
+  const [, setTicCorreccion] = useState(0);
+  const claveCorregir = claveCorregirConfigurada();
+  useEffect(() => {
+    if (!authUser) return;
+    apiGet<{ configurada: boolean }>("/correccion/estado").then((r) => marcarClaveConfigurada(r.configurada)).catch(() => undefined);
+  }, [authUser?.id]);
+  useEffect(() => {
+    const tic = () => setTicCorreccion((n) => n + 1);
+    window.addEventListener(EVENTO_CORRECCION, tic);
+    // Cada 20 s: el aviso de minutos y que los botones se escondan solos al vencer.
+    const reloj = window.setInterval(() => { if (msCorreccion() > 0 || document.querySelector(".corrBarra--abierta")) tic(); }, 20_000);
+    return () => { window.removeEventListener(EVENTO_CORRECCION, tic); window.clearInterval(reloj); };
+  }, []);
   const [activeAccionistaId, setActiveAccionistaIdState] = useState<string | null>(() => getActiveAccionistaId());
 
   function switchAccionista(accionistaId: string) {
@@ -3245,6 +3260,7 @@ export function App() {
     { sub: "contabilidad", tarjeta: "📥 Saldos iniciales", claves: "arranque datos reales mes anterior corte fin de mes cuentas por cobrar pagar cxc cxp inventario cascara anticipos saldo anterior deudas" },
     { sub: "contabilidad", tarjeta: "📊 Parámetros contables", claves: "capital social resultados acumulados fecha de inicio contable apertura balance general estado de resultados estados financieros patrimonio precio de referencia quintal valorizar inventario" },
     { sub: "estado", tarjeta: "🧭 Ajustes dentro de otros módulos", claves: "flota maquinaria operadores choferes tarifa operador transporte cosechadora campo cuentas categorias de gasto contar tickets desde bascula bajada de carro rubros aparece en caja repuestos ubicacion bodega activos fijos vida util depreciacion" },
+    { sub: "sistema", tarjeta: "🔒 Clave para corregir", claves: "clave corregir anular eliminar borrar reabrir editar modificar administrador pin codigo seguridad" },
     { sub: "sistema", tarjeta: "📟 Licencias de PesaYa", claves: "pesaya licencia licencias activar activacion codigo tablet vender app bascula cliente prueba 15 dias" },
     { sub: "sistema", tarjeta: "⚠️ Zona de peligro", claves: "borrar datos de prueba reiniciar operacion reset limpiar pruebas movimientos tickets" },
     { sub: "sistema", tarjeta: "💾 Respaldos de la base de datos", claves: "backup respaldo copia de seguridad onedrive pg_dump" },
@@ -5513,7 +5529,9 @@ export function App() {
   const activeAllowedPerms = new Set(activeAccionista?.allowed_modules ?? []);
   // Anular, eliminar, reabrir, revertir o cancelar: el administrador o quien tenga el permiso especial «Anular» en el
   // accionista activo (pedido del dueño 2026-11-13: «cada usuario con las mismas opciones que el administrador»).
-  const canAnular = isAdmin || activeAllowedPerms.has("PERM:ANULAR");
+  // 🔒 Desde 2026-12-01 ya no es por usuario: los botones salen solo con la clave del administrador escrita arriba
+  // (sin clave puesta todavía, el administrador como antes). El servidor exige lo mismo.
+  const canAnular = puedeCorregir();
   // Leer liquidaciones (mismos módulos que READ_MODULES_BY_PREFIX.liquidations): para la hoja de liquidación en Por Pagar.
   const puedeLeerLiquidaciones = isAdmin || ["Liquidaciones", "Caja", "Fomentos", "Agricultores", "Transporte / Cosechadora", "Por Pagar"]
     .some((m) => activeAllowedPerms.has(m) || activeAllowedPerms.has(`EDIT:${m}`));
@@ -15299,6 +15317,7 @@ Motivo (obligatorio):`, ""));
   }
 
   function logout() {
+    cerrarCorreccion();
     localStorage.removeItem(authStorageKey);
     setAuthUser(null);
   }
@@ -15642,6 +15661,9 @@ Motivo (obligatorio):`, ""));
         </header>
         <div className="content">
         <BannerConexion conexion={conexionServidor} pendientes={pedidosEnCelular} onEnviarAhora={enviarPedidosAhora} />
+        {activeTab !== "Mostrador" && (
+          <BarraCorregir configurada={claveCorregir} isAdmin={isAdmin} avisar={addToast} onIrAConfig={() => irAConfig("🔒 Clave para corregir")} />
+        )}
         {pestanaSoloLectura && <div className="soloLecturaAviso" role="status">👁️ <strong>Solo lectura</strong> · puedes ver {tabLabel(activeTab)}, pero no registrar cambios.</div>}
 
         {/* 🛒 MOSTRADOR (pedido del dueño 2026-10-22): la tablet de báscula solo vende al detalle. La plata entra a la caja
@@ -17251,6 +17273,7 @@ Motivo (obligatorio):`, ""));
             })()}
 
             <DryingReportsPanel reports={dryingReports} onEdit={editDryingReport} onShare={compartirTunelWhatsApp} sharingId={tunelCompartiendoId}
+              puedeCorregirTerminado={canAnular}
               onReabrir={canAnular ? (r) => { reabrirTunel(r).catch((error) => addToast(error.message, "error")); } : undefined}
               onCuadrillaFuera={canAnular ? (r, fuera) => { cuadrillaPagadaFuera(r, fuera).catch((error) => addToast(error.message, "error")); } : undefined} />
 
@@ -29725,6 +29748,16 @@ Motivo (obligatorio):`, ""));
               </section>
             )}
 
+            {/* ── 🔒 Clave para corregir: solo el administrador la pone (pedido del dueño 2026-12-01) ── */}
+            {configSubTab === "sistema" && !esSocioActivoCfg && isAdmin && (
+              <section className="panelGrid" style={{ order: 1 }}>
+                <details className="cfgCard formPanel" style={{ gridColumn: "1 / -1" }}>
+                  <summary>{cfgSum("🔒", "Clave para corregir", "Solo con esta clave se corrige, anula o elimina; se escribe arriba de cada pantalla")}</summary>
+                  <ConfigClaveCorregir configurada={claveCorregir} avisar={addToast} />
+                </details>
+              </section>
+            )}
+
             {/* ── 📟 Licencias de PesaYa (la app de báscula para vender): solo el administrador ── */}
             {configSubTab === "sistema" && !esSocioActivoCfg && esMatrizActiva && isAdmin && (
               <section className="panelGrid" style={{ order: 2 }}>
@@ -30656,8 +30689,10 @@ function DryingReportsPanel({
   onShare,
   sharingId,
   onReabrir,
-  onCuadrillaFuera
+  onCuadrillaFuera,
+  puedeCorregirTerminado
 }: {
+  puedeCorregirTerminado: boolean;
   reports: DryingTunnelReport[];
   /** Solo administrador: reabre un túnel finalizado por error. */
   onReabrir?: (report: DryingTunnelReport) => void;
@@ -30755,7 +30790,7 @@ function DryingReportsPanel({
                   {sharingId === report.id ? "⏳…" : "📲 Compartir"}
                 </button>
               )}
-              <button type="button" onClick={() => onEdit(report)}>{done ? "Corregir" : "Editar"}</button>
+              {(!done || puedeCorregirTerminado) && <button type="button" onClick={() => onEdit(report)}>{done ? "Corregir" : "Editar"}</button>}
               {done && !esTendal && onReabrir && (
                 <button type="button" title="Vuelve el túnel a «en proceso» para corregir una finalización equivocada"
                   style={{ color: "#b45309", borderColor: "#f59e0b" }} onClick={() => onReabrir(report)}>↩ Reabrir</button>

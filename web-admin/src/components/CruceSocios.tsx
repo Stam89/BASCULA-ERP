@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiGet, apiPost, esAdministrador } from "../api";
+import { apiGet, apiPost } from "../api";
+import { puedeCorregir } from "../correccion";
 import { money } from "../format";
 import { confirmar, pedirTexto } from "./Dialogo";
 
@@ -10,7 +11,7 @@ type Par = { id: string; descripcion: string | null; fecha: string; saldo: numbe
 type Resumen = { me_debe: Par[]; le_debo: Par[]; total_me_debe: number; total_le_debo: number; maximo: number };
 type Cruce = { id: string; monto: number; nota: string | null; created_at: string; anulado_at: string | null; contraparte: string; hecho_por_mi: boolean };
 
-export function CruceSocios({ accionistas, activoId, avisar, onCambio, puedeAnular = esAdministrador() }: {
+export function CruceSocios({ accionistas, activoId, avisar, onCambio, puedeAnular = puedeCorregir() }: {
   /** Administrador o permiso «Anular». */
   puedeAnular?: boolean;
   accionistas: Array<{ id: string; name: string; tipo?: string | null }>;
