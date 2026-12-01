@@ -2,6 +2,18 @@
 
 Actualizado: 2026-11-30
 
+## ▶ 01/12 · Stock inicial cargado y «🔒 Clave para corregir» (PUBLICADO, commit be801f7)
+- **Stock inicial** (orden del dueño, fotos del Excel): 19 saldos iniciales de INVENTARIO al 30/11/2026, respaldo previo
+  15:05. STALYN (0.11 88.43, corr 2.93, 3/4 45.53, fino 14.90, polvillo 95.60, rechazo 23.50) + «Allá: Victor Jara»
+  (envejecido 155.60, 3/4 102.20, polvillo 43.80); ROVINSON (0.11 1.64, corr 0.50, 3/4 31.38, fino 1.11, polvillo
+  **-6.19** = tomado de un servicio de pilada, rechazo 2.00); CEYRO (0.11 9, 3/4 11, fino 1, polvillo 6.75).
+- **Clave para corregir**: el dueño quiere que SOLO él corrija/anule/elimine. Pone una clave de 4–8 números en
+  Configuración › Respaldos y seguridad; arriba de cada pantalla sale «🔒 Clave para corregir» → pase de 10 min para
+  ese usuario (cabecera X-Clave-Corregir, auth/clave-corregir.ts, web-admin/src/correccion.ts). `canAnular` y
+  requirePermiso("ANULAR")/puedeAnular ya NO usan PERM:ANULAR (quitado de la matriz). Sin clave puesta: el admin como antes.
+  Túnel de secadora terminado: «Corregir» también pide la clave. Falta (si lo pide): editar registros que hoy van por
+  EDIT:<módulo> (editar pedido, agricultor…), y los simulacros permisos.mjs/solo_admin_anula.mjs todavía hablan de PERM:ANULAR.
+
 ## ▶ 30/11 · PesaYa: la app de báscula para VENDER (tanda 1 HECHA; NO publicada ni entregada a nadie)
 - Pedido del dueño: vender SOLO la app de báscula; el nombre lo elegí yo: **PesaYa** («Pesa, imprime y listo»; naranja
   #FF6B00 + azul noche #10233F). Búsqueda web: no se vio otra app con ese nombre.
