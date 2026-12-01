@@ -30,8 +30,10 @@ Actualizado: 2026-11-30
   barra azul noche #10233F; éxito sigue verde); bordes del pesaje y del visor ahora son colores (`borde_bloque_peso`,
   `borde_visor`) que cada sabor pinta. En PesaYa recién instalada ya no sale «Se instaló bien» encima de la bienvenida
   (y el título usa la marca). Probado: PesaYa naranja, CEYRO sigue verde. Respaldo `$S/app-respaldo-pre-pesaya3`.
-  Queda verde el ícono ☰ del menú (buscar su tinte en `actualizarIconoMenu`) y los números del visor salen verdes en 0.
-- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 2) ícono ☰ y detalles de color que queden; 3) licencias: prueba 15 días + código
+  23:48: el ícono ☰ (`ic_menu*.xml` → @color/brand_neon / brand_primary_dark) y la pista del visor (`visor_pista`) ya toman el
+  color de cada marca; probado: CEYRO verde igual que antes, PesaYa naranja. Respaldo `$S/app-respaldo-pre-pesaya4`.
+  OJO emulador: arranca con `-no-snapshot-save` desde la instantánea vieja, así que lo instalado se pierde al apagarlo: instalar siempre de nuevo.
+- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) licencias: prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
   de piladora/CEYRO que queden (Bajada X, «Báscula vX» del aviso, menús de ERP/Firebase) y manual de PesaYa.
