@@ -167,10 +167,13 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     if (actual === false) { if (lineas.length > 0) lineaActual(true); return; }
     const todas = [...lineas, ...(actual ? [actual] : [])];
     if (todas.length === 0) { onAviso("Elige el producto"); productoRef.current?.focus(); return; }
-    if (compradorTexto.trim().length < 2) { onAviso("Escriba o seleccione el nombre del cliente"); return; }
+    // Cliente vacío = «Consumidor final» (pedido del dueño 2026-12-01); para fiar sí hace falta el nombre.
+    const sinNombre = compradorTexto.trim().length < 2;
+    if (sinNombre && formaPago !== "todo") { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
+    const nombreCliente = sinNombre ? "Consumidor final" : compradorTexto.trim();
     const totalVenta = Math.round(todas.reduce((s, l) => s + l.total, 0) * 100) / 100;
     if ((formaPago === "cuenta" || formaPago === "fomento") && dueno === "POR_ASIGNAR") { onAviso("Para cargar a su cuenta elige de quién es el arroz (no «Decidir después»)"); return; }
-    if (formaPago !== "todo" && /consumidor\s*final/i.test(compradorTexto)) { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
+    if (formaPago !== "todo" && /consumidor\s*final/i.test(nombreCliente)) { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
     const pagadoAhora = formaPago === "fiado" ? 0 : formaPago === "parte" ? Math.round(Number(pagadoTxt) * 100) / 100 : undefined;
     if (formaPago === "parte" && !(Number(pagadoAhora) > 0 && Number(pagadoAhora) < totalVenta)) {
       onAviso(`Escribe cuánto pagó ahora (más de $0 y menos de ${money(totalVenta)})`); return;
@@ -186,7 +189,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         ...(formaPago === "cuenta" ? { a_cuenta: "AGRICULTOR" as const } : formaPago === "fomento" ? { a_cuenta: "FOMENTO" as const } : {}),
         ...(pagadoAhora !== undefined ? { pagado: pagadoAhora } : {}),
         comprador: {
-          full_name: persona?.full_name ?? compradorTexto.trim(),
+          full_name: persona?.full_name ?? nombreCliente,
           ...(persona?.customer_id ? { customer_id: persona.customer_id } : {}),
           ...(persona?.farmer_id ? { farmer_id: persona.farmer_id } : {}),
           ...(persona?.staff_id ? { staff_id: persona.staff_id } : {}),
@@ -293,16 +296,16 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       <button type="button" className="vdAgregar" onClick={agregarLinea}>➕ Agregar otro producto a esta venta</button>
 
       <label>
-        <span>Cliente <strong aria-hidden="true">*</strong></span>
+        <span>Cliente <small className="muted" style={{ fontWeight: 400 }}>(vacío = Consumidor final)</small></span>
         <input name="cliente" list="venta-detalle-personas" value={compradorTexto} autoComplete="off"
-          placeholder="Buscar agricultor, fomentado o trabajador"
+          placeholder="Consumidor final · o busque agricultor, fomentado o trabajador"
           onChange={(e) => { setCompradorTexto(e.target.value); setDescuentoTxt(""); }} />
         <datalist id="venta-detalle-personas">
           {personas.map((p) => <option key={p.key} value={p.full_name} label={p.roles.join(" · ")} />)}
         </datalist>
       </label>
       {persona && <p className="vdPersona">{persona.roles.join(" · ")}{persona.phone ? ` · ${persona.phone}` : ""}</p>}
-      {!persona && compradorTexto.trim().length >= 2 && (
+      {!persona && compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto) && (
         <p className="vdCard__precio">Nombre nuevo: se guardará en el directorio al registrar la venta.</p>
       )}
       {enQQ && (
