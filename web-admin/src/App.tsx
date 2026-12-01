@@ -1877,7 +1877,7 @@ const PERM_MATRIX: Array<{ label: string; rows: Array<{ key: string; label: stri
     { key: "PERM:EDITAR_PRECIOS", label: "Editar precios y tarifas", ayuda: "Precio de venta en Gana, bloquear liquidaciones, tarifa distinta en Selección y gasto administrativo de Fomentos. Las tarifas de Configuración siguen siendo del administrador." },
     { key: "PERM:SALDOS_INICIALES", label: "Cargar Saldos iniciales", ayuda: "La tarjeta le sale en su Inicio. Anular lo cargado es del administrador." },
     { key: "PERM:FOMENTO_GASTO_ADM", label: "Fomentos: cambiar gasto administrativo", ayuda: "Tasa, por entrega y cobrar hasta." },
-    { key: "PERM:FOMENTO_ELIMINAR", label: "Fomentos: eliminar", ayuda: "Fomentos, entregas y pagos, si no movieron la caja. Es la única excepción a «anular solo el administrador»." },
+    { key: "PERM:FOMENTO_ELIMINAR", label: "Fomentos: eliminar", ayuda: "Fomentos, entregas y pagos, si no movieron la caja; también corregir la fecha o el valor de una entrega (✏️). Es la única excepción a «anular solo el administrador»." },
   ] },
 ];
 const PERM_ALL_KEYS: string[] = PERM_MATRIX.flatMap((g) => g.rows.map((r) => r.key));
@@ -3968,6 +3968,9 @@ export function App() {
   const [fomentoEntregaSinGasto, setFomentoEntregaSinGasto] = useState(false);
   // Confirmación de eliminación de una entrega (con su valor/fecha para el mensaje).
   const [confirmarEntrega, setConfirmarEntrega] = useState<{ fomentoId: string; entregaId: string; valor: number; fecha: string } | null>(null);
+  // ✏️ Corregir una entrega de fomento (fecha, valor, detalle) — pedido del dueño 2026-12-01.
+  const [editarEntrega, setEditarEntrega] = useState<{ fomentoId: string; entregaId: string; fecha: string; valor: string; concepto: string; valorAntes: number; fechaAntes: string } | null>(null);
+  const [guardandoEntrega, setGuardandoEntrega] = useState(false);
   const [borrandoEntrega, setBorrandoEntrega] = useState(false);
   const [fomentoFilter, setFomentoFilter] = useState<"TODOS"|"ACTIVOS"|"NO ACTIVOS"|"APROBADOS"|"ARCHIVADOS">("TODOS");
   const [fomentoSearch, setFomentoSearch] = useState("");
@@ -18991,7 +18994,7 @@ Motivo (obligatorio):`, ""));
 
               <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0 4px" }}>
                 <span style={{ fontWeight: 700 }}>📅 ¿Qué día se piló?</span>
-                <input type="date" value={fechaPilado} max={hoyLocal()}
+                <input type="date" value={fechaPilado} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)}
                   onChange={(e) => setFechaPilado(e.target.value || hoyLocal())} style={{ maxWidth: 170 }} />
                 {fechaPilado !== hoyLocal() && (
                   <small style={{ color: "#b45309", fontWeight: 600 }}>Producción de un día anterior: queda con fecha {fechaPilado.split("-").reverse().join("/")}</small>
@@ -19876,7 +19879,7 @@ Motivo (obligatorio):`, ""));
               </label>
               <label>
                 <span>Fecha del pedido</span>
-                <input type="date" value={pedidoFecha} max={hoyLocal()} onChange={(e) => setPedidoFecha(e.target.value || hoyLocal())} />
+                <input type="date" value={pedidoFecha} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)} onChange={(e) => setPedidoFecha(e.target.value || hoyLocal())} />
                 {pedidoFecha !== hoyLocal() && <small style={{ color: "#b45309", fontWeight: 700 }}>📅 Pedido de un día anterior</small>}
               </label>
               <Input name="delivery_date" label="Fecha de entrega" type="date" required={false} />
@@ -20460,7 +20463,7 @@ Motivo (obligatorio):`, ""));
                     {m.modo === "despacho" && (
                       <label className="despachoModal__fecha">
                         <span>📅 ¿Qué día salió el camión?</span>
-                        <input type="date" value={m.fecha || hoyLocal()} max={hoyLocal()}
+                        <input type="date" value={m.fecha || hoyLocal()} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)}
                           onChange={(e) => setFleteModal({ ...m, fecha: e.target.value || hoyLocal() })} />
                         {m.fecha && m.fecha !== hoyLocal() && <small style={{ color: "#b45309", fontWeight: 700 }}>Se registra con esa fecha: la venta, el cobro, el inventario y el flete.</small>}
                       </label>
@@ -24155,7 +24158,12 @@ Motivo (obligatorio):`, ""));
                                 <td style={{ padding: "4px 8px", textAlign: "right" }}>{money(Number(e.valor))}</td>
                                 <td style={{ padding: "4px 8px", textAlign: "right", color: "#b45309" }}>{money(Number(e.interes))}</td>
                                 <td style={{ padding: "4px 8px", textAlign: "right", fontWeight: 700 }}>{money(Number(e.suman))}</td>
-                                <td style={{ padding: "4px 8px" }}>
+                                <td style={{ padding: "4px 8px", whiteSpace: "nowrap" }}>
+                                  {(canAnular || canEliminarFomento) && !fomentoDetalle.liquidado_at && (
+                                    <button type="button" title="Corregir fecha, valor o detalle de esta entrega"
+                                      onClick={() => setEditarEntrega({ fomentoId: fomentoDetalle.id, entregaId: e.id, fecha: e.fecha?.slice(0, 10) ?? "", valor: String(Number(e.valor)), concepto: e.concepto ?? "", valorAntes: Number(e.valor), fechaAntes: e.fecha?.slice(0, 10) ?? "" })}
+                                      style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14 }}>✏️</button>
+                                  )}
                                   {canEliminarFomento && (
                                     <button type="button" title="Eliminar entrega"
                                       onClick={() => setConfirmarEntrega({ fomentoId: fomentoDetalle.id, entregaId: e.id, valor: Number(e.valor), fecha: e.fecha?.slice(0, 10) ?? "" })}
@@ -24183,6 +24191,59 @@ Motivo (obligatorio):`, ""));
                         )}
                       </table>
                     </div>
+
+                    {/* ✏️ Corregir una entrega */}
+                    {editarEntrega && (() => {
+                      const ed = editarEntrega;
+                      const valorNum = Number(ed.valor);
+                      const valido = /^\d{4}-\d{2}-\d{2}$/.test(ed.fecha) && valorNum > 0;
+                      const guardar = async () => {
+                        if (!valido) return;
+                        setGuardandoEntrega(true);
+                        try {
+                          await apiPatch(`/fomentos/${ed.fomentoId}/entregas/${ed.entregaId}`, {
+                            fecha: ed.fecha, valor: round2(valorNum), concepto: ed.concepto.trim() || null
+                          });
+                          setEditarEntrega(null);
+                          await loadFomentoDetalle(ed.fomentoId);
+                          await refreshFomentos();
+                          addToast(`✏️ Entrega corregida: ${money(round2(valorNum))} del ${ed.fecha.split("-").reverse().join("/")}`, "success");
+                        } catch (err) {
+                          addToast(err instanceof Error ? err.message : "No se pudo corregir la entrega", "error");
+                        } finally { setGuardandoEntrega(false); }
+                      };
+                      return (
+                        <div onClick={() => !guardandoEntrega && setEditarEntrega(null)}
+                          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+                          <form onClick={(ev) => ev.stopPropagation()} className="formPanel" style={{ maxWidth: 420, width: "100%", margin: 0, display: "grid", gap: 10 }}
+                            onSubmit={(ev) => { ev.preventDefault(); void guardar(); }}>
+                            <h3 style={{ margin: 0 }}>✏️ Corregir entrega</h3>
+                            <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                              Antes: <b>{money(ed.valorAntes)}</b> del <b>{ed.fechaAntes.split("-").reverse().join("/")}</b>. El gasto administrativo y la deuda se recalculan solos.
+                            </p>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>Fecha de la entrega
+                              <input type="date" required value={ed.fecha} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)}
+                                onChange={(ev) => setEditarEntrega({ ...ed, fecha: ev.target.value })}
+                                style={{ display: "block", width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 2 }} />
+                            </label>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>Valor ($)
+                              <input type="number" required step="0.01" min="0.01" inputMode="decimal" value={ed.valor}
+                                onChange={(ev) => setEditarEntrega({ ...ed, valor: ev.target.value })}
+                                style={{ display: "block", width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 2 }} />
+                            </label>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>Detalle
+                              <input value={ed.concepto} maxLength={450} placeholder="Crédito / insumo"
+                                onChange={(ev) => setEditarEntrega({ ...ed, concepto: ev.target.value })}
+                                style={{ display: "block", width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 2 }} />
+                            </label>
+                            <div className="buttonRow">
+                              <button type="button" onClick={() => setEditarEntrega(null)} disabled={guardandoEntrega}>Cancelar</button>
+                              <button type="submit" className="primary" disabled={guardandoEntrega || !valido}>{guardandoEntrega ? "Guardando…" : "Guardar corrección"}</button>
+                            </div>
+                          </form>
+                        </div>
+                      );
+                    })()}
 
                     {/* Modal de confirmación de eliminación de entrega */}
                     {confirmarEntrega && (

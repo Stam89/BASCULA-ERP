@@ -976,6 +976,76 @@ fomentosRouter.patch("/:id/entregas/:entregaId/interes-hasta", requirePermiso("F
   res.json(full.rows[0]);
 }));
 
+// ✏️ Corregir UNA entrega (fecha, valor o detalle). Pedido del dueño 2026-12-01: tras importar el Excel quedó una entrega
+// con valor y fecha equivocados y no había cómo arreglarla sin borrarla. Lo hace quien tiene la clave para corregir o
+// el permiso «Fomentos: eliminar» (el mismo que ya podía borrarla). Si movió la caja, el valor no se toca aquí: se anula
+// en Caja y se registra de nuevo (la fecha y el detalle sí se pueden corregir).
+fomentosRouter.patch("/:id/entregas/:entregaId", requirePermiso("ANULAR", "FOMENTO_ELIMINAR"), asyncRoute(async (req, res) => {
+  const accionistaId = getAccionistaId(req);
+  const body = z.object({
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    valor: z.number().positive().max(10_000_000).optional(),
+    concepto: z.string().trim().max(450).nullable().optional()
+  }).parse(req.body);
+  const fomentoId = String(req.params.id);
+  const entregaId = String(req.params.entregaId);
+  await inTransaction(async (client) => {
+    const fom = (await client.query<{ liquidado_at: string | null; inicio: string }>(
+      "SELECT liquidado_at, inicio::text AS inicio FROM fomentos WHERE id = $1 AND accionista_id = $2 FOR UPDATE",
+      [fomentoId, accionistaId]
+    )).rows[0];
+    if (!fom) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
+    if (fom.liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: sus entregas ya no se corrigen.");
+    const e = (await client.query<{ fecha: string; valor: string; interes_hasta: string | null }>(
+      "SELECT fecha::text AS fecha, valor, interes_hasta::text AS interes_hasta FROM fomento_entregas WHERE id = $2 AND fomento_id = $1 FOR UPDATE",
+      [fomentoId, entregaId]
+    )).rows[0];
+    if (!e) throw new ApiError(404, "Entrega no encontrada en este fomento");
+    const hoy = new Date().toISOString().slice(0, 10);
+    if (body.fecha && (body.fecha < "2000-01-01" || body.fecha > hoy)) throw new ApiError(400, "La fecha de la entrega no puede ser futura.");
+
+    const cambiaValor = body.valor !== undefined && Math.abs(body.valor - Number(e.valor)) > 0.004;
+    if (cambiaValor) {
+      const mov = await client.query(
+        `SELECT 1 FROM cash_movements
+          WHERE reference_type = 'fomento_entregas' AND reference_id = $1 AND reversal_of IS NULL AND reversed_at IS NULL LIMIT 1`,
+        [entregaId]
+      );
+      if (mov.rowCount) throw new ApiError(409, "Esta entrega salió de la caja: para cambiar el valor anule su movimiento en Caja y regístrela de nuevo. La fecha y el detalle sí se pueden corregir aquí.");
+      const otros = (await client.query<{ entregado: number; pagado: number }>(
+        `SELECT (SELECT COALESCE(SUM(valor),0)::float FROM fomento_entregas WHERE fomento_id = $1 AND id <> $2) AS entregado,
+                (SELECT COALESCE(SUM(valor),0)::float FROM fomento_pagos WHERE fomento_id = $1) AS pagado`,
+        [fomentoId, entregaId]
+      )).rows[0];
+      if (otros.pagado > 0.005 && otros.entregado + body.valor! < otros.pagado - 0.005) {
+        throw new ApiError(400, "Con ese valor lo entregado quedaría por debajo de lo que el agricultor ya pagó.");
+      }
+    }
+
+    const nuevaFecha = body.fecha ?? e.fecha.slice(0, 10);
+    // «Cobrar hasta» antes de la nueva fecha ya no tiene sentido: vuelve a «hasta hoy».
+    const hasta = e.interes_hasta && e.interes_hasta.slice(0, 10) < nuevaFecha ? null : e.interes_hasta;
+    await client.query(
+      `UPDATE fomento_entregas
+          SET fecha = $3::date, valor = $4, interes_hasta = $5::date,
+              concepto = CASE WHEN $6::boolean THEN NULLIF($7, '') ELSE concepto END
+        WHERE id = $2 AND fomento_id = $1`,
+      [fomentoId, entregaId, nuevaFecha, cambiaValor ? body.valor : e.valor, hasta, body.concepto !== undefined, body.concepto ?? null]
+    );
+    // Si era la entrega que marcaba el inicio del fomento, el inicio pasa a la primera entrega que quede.
+    if (body.fecha && e.fecha.slice(0, 10) === fom.inicio.slice(0, 10) && nuevaFecha !== fom.inicio.slice(0, 10)) {
+      await client.query(
+        `UPDATE fomentos f SET inicio = sub.primera
+           FROM (SELECT MIN(fecha) AS primera FROM fomento_entregas WHERE fomento_id = $1 AND NOT es_saldo_anterior) sub
+          WHERE f.id = $1 AND sub.primera IS NOT NULL`,
+        [fomentoId]
+      );
+    }
+  });
+  const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);
+  res.json(full.rows[0]);
+}));
+
 // 📦 Cerrar la cosecha a mano (sin liquidación): congela el gasto adm., archiva el fomento y, si se pide, pasa el saldo
 // pendiente a un fomento nuevo como «Saldo anterior» (pedido del dueño 2026-11-18). ↩ Reabrir lo deshace.
 fomentosRouter.post("/:id/cerrar-cosecha", requirePermiso("FOMENTO_GASTO_ADM", "EDITAR_PRECIOS"), asyncRoute(async (req, res) => {
