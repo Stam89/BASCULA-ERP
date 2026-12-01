@@ -26,8 +26,12 @@ Actualizado: 2026-11-30
   del ticket tiene Elegir/Quitar logo en PesaYa. El logo sale en el ticket de tinta (`InkTicketPrinter.prepararLogo`) y en la
   imagen para WhatsApp (`TicketImagen`, ya sin deformar logos anchos). Dirección/teléfono de CEYRO ya no son los de por defecto
   en PesaYa. Probado en emulador: datos guardados, vista previa y la imagen del ticket con logo. Respaldo `$S/app-respaldo-pre-pesaya2`.
-- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 2) colores naranja de PesaYa; el aviso «Báscula v1.0 Se
-  instaló bien» sale encima de la bienvenida (quitarlo en la primera instalación de PesaYa); 3) licencias: prueba 15 días + código
+- Tanda 3 HECHA 30/11 ~23:40: colores de PesaYa en `app/src/pesaya/res/values/colors.xml` (brand_* naranja #E85D00/#FF8A1F,
+  barra azul noche #10233F; éxito sigue verde); bordes del pesaje y del visor ahora son colores (`borde_bloque_peso`,
+  `borde_visor`) que cada sabor pinta. En PesaYa recién instalada ya no sale «Se instaló bien» encima de la bienvenida
+  (y el título usa la marca). Probado: PesaYa naranja, CEYRO sigue verde. Respaldo `$S/app-respaldo-pre-pesaya3`.
+  Queda verde el ícono ☰ del menú (buscar su tinte en `actualizarIconoMenu`) y los números del visor salen verdes en 0.
+- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 2) ícono ☰ y detalles de color que queden; 3) licencias: prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
   de piladora/CEYRO que queden (Bajada X, «Báscula vX» del aviso, menús de ERP/Firebase) y manual de PesaYa.
