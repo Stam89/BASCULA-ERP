@@ -2,6 +2,29 @@
 
 Actualizado: 2026-11-30
 
+## ▶ 30/11 · PesaYa: la app de báscula para VENDER (tanda 1 HECHA; NO publicada ni entregada a nadie)
+- Pedido del dueño: vender SOLO la app de báscula; el nombre lo elegí yo: **PesaYa** («Pesa, imprime y listo»; naranja
+  #FF6B00 + azul noche #10233F). Búsqueda web: no se vio otra app con ese nombre.
+- Mismo código, dos «sabores» de Gradle en `AndroidStudioProjects\BASCULA\app\build.gradle.kts` (dimensión `marca`):
+  `ceyro` (por defecto: MISMO paquete com.example.bascula, versión 11.67/258, misma firma, lleva DEVICE_SYNC_KEY) y `pesaya`
+  (paquete `ec.pesaya.bascula`, 1.0/1, DEVICE_SYNC_KEY vacía). BuildConfig `VERSION_VENTA` y `MARCA`; `resValue nombre_app`
+  (manifest usa `@string/nombre_app`). El google-services de CEYRO se apaga para pesaya (`tasks.configureEach`).
+- **OJO compilar la de CEYRO ahora es `assembleCeyroDebug`** (y `testCeyroDebugUnitTest`); el APK sale en
+  `app/build/outputs/apk/ceyro/debug/app-ceyro-debug.apk`. `assembleDebug` arma las dos (el doble de tiempo).
+- En PesaYa: sin ERP (DEFAULT_BASE_URL/INTERNET_URL vacíos → no envía nada), sin página de actualizaciones de CEYRO, sin nube
+  (Splash entra directo; `BasculaApplication.iniciarFirebaseSinNube` crea una app Firebase local de mentira para que el código
+  común no se caiga; nunca inicia sesión), botón «Conectar nube» oculto salvo que conecte un ERP propio, encabezado por defecto
+  «MI NEGOCIO», sin logo de CEYRO en el ticket de tinta ni en la imagen. Logo/ícono propios en `app/src/pesaya/res`
+  (`drawable/logo_marca.png`; en main `logo_marca.xml` apunta a ceyro_logo). Generador del logo: `$S/logo_pesaya.py`.
+- Probado 30/11 ~22:45 en emulador sin red: PesaYa abre (portada con su logo), guarda un ticket (55.54 QQ) sin ERP; la de
+  CEYRO compilada del mismo código abre igual que antes (título, 570 tickets de prueba, botón del ERP). Commits del espejo
+  `$S/bascula-app` rama `pesaya`; respaldo de los originales en `$S/app-respaldo-pre-pesaya`.
+- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 1) asistente de primer arranque (nombre, RUC, dirección,
+  teléfono, logo propio elegido de la galería → ticket); 2) colores naranja de PesaYa; 3) licencias: prueba 15 días + código
+  de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
+  4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
+  de piladora/CEYRO que queden (Bajada X, «Báscula vX» del aviso, menús de ERP/Firebase) y manual de PesaYa.
+
 ## ▶ 30/11 · Báscula: número #577 reusado (HECHO en el ERP; app 11.67 PUBLICADA)
 - Caso: el #577 nació para LUIS LOZANO (PFB-722, 9,280 kg en espera, 27/11 15:57); lo borraron en la tablet (era el ÚLTIMO) y la
   sincronización con Firebase bajó el contador a máx+1 = 577; a las 16:28 el mismo número fue LIBERATO (GHK-553, 3,710). El ERP lo
