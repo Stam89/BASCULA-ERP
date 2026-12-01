@@ -447,7 +447,7 @@ fomentosRouter.post("/import", upload.single("file"), asyncRoute(async (req, res
 
         // Dedup por (accionista, nombre, cuadras, límite, inicio).
         const dup = await client.query(
-          "SELECT 1 FROM fomentos WHERE accionista_id = $1 AND lower(farmer_name) = lower($2) AND cuadras = $3 AND COALESCE(limite_credito,0) = COALESCE($4,0) AND inicio = $5 LIMIT 1",
+          "SELECT 1 FROM fomentos WHERE accionista_id = $1 AND lower(farmer_name) = lower($2) AND cuadras = $3 AND COALESCE(limite_credito, 0) = COALESCE($4::numeric, 0) AND inicio = $5 LIMIT 1",
           [accionistaId, nombre, g.cuadras, g.limite, inicio]
         );
         if (dup.rowCount) { omitidos++; continue; }
@@ -725,7 +725,7 @@ fomentosRouter.post("/bulk-import", asyncRoute(async (req, res) => {
 
       // Dedup: evita duplicar si se re-sube el mismo mosaico.
       const dup = await client.query(
-        "SELECT 1 FROM fomentos WHERE accionista_id = $1 AND lower(farmer_name) = lower($2) AND cuadras = $3 AND COALESCE(limite_credito,0) = COALESCE($4,0) AND inicio = $5 LIMIT 1",
+        "SELECT 1 FROM fomentos WHERE accionista_id = $1 AND lower(farmer_name) = lower($2) AND cuadras = $3 AND COALESCE(limite_credito, 0) = COALESCE($4::numeric, 0) AND inicio = $5 LIMIT 1",
         [accionistaId, nombre, cuadras, limite, inicio]
       );
       if (dup.rowCount) { omitidos++; continue; }
