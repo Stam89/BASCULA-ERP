@@ -19,8 +19,15 @@ Actualizado: 2026-11-30
 - Probado 30/11 ~22:45 en emulador sin red: PesaYa abre (portada con su logo), guarda un ticket (55.54 QQ) sin ERP; la de
   CEYRO compilada del mismo código abre igual que antes (título, 570 tickets de prueba, botón del ERP). Commits del espejo
   `$S/bascula-app` rama `pesaya`; respaldo de los originales en `$S/app-respaldo-pre-pesaya`.
-- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 1) asistente de primer arranque (nombre, RUC, dirección,
-  teléfono, logo propio elegido de la galería → ticket); 2) colores naranja de PesaYa; 3) licencias: prueba 15 días + código
+- Tanda 2 HECHA 30/11 ~23:20 (el dueño pidió seguir de una): **bienvenida** la primera vez que abre PesaYa
+  (`mostrarBienvenidaPesaYa`, pref `pesaya_bienvenida_hecha`): nombre (obligatorio), RUC → subtítulo «RUC: …», dirección,
+  teléfono → «TELF.: …», y **logo** elegido de la galería (`LogoNegocio.java`: copia ≤512 px en files/logo_negocio.png;
+  `logoNegocioLauncher` GetContent; lo escrito se conserva al volver de la galería con `borradorBienvenida`). Menú › Encabezado
+  del ticket tiene Elegir/Quitar logo en PesaYa. El logo sale en el ticket de tinta (`InkTicketPrinter.prepararLogo`) y en la
+  imagen para WhatsApp (`TicketImagen`, ya sin deformar logos anchos). Dirección/teléfono de CEYRO ya no son los de por defecto
+  en PesaYa. Probado en emulador: datos guardados, vista previa y la imagen del ticket con logo. Respaldo `$S/app-respaldo-pre-pesaya2`.
+- **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 2) colores naranja de PesaYa; el aviso «Báscula v1.0 Se
+  instaló bien» sale encima de la bienvenida (quitarlo en la primera instalación de PesaYa); 3) licencias: prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
   de piladora/CEYRO que queden (Bajada X, «Báscula vX» del aviso, menús de ERP/Firebase) y manual de PesaYa.
