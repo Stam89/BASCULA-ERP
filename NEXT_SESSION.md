@@ -5,6 +5,7 @@ Actualizado: 2026-12-02
 ## ▶ 02/12 tarde · Vista previa al imprimir en la PC + venta detalle con efectivo y transferencia
 - Impresión (`web-admin/src/impresion.ts`, ajuste versión 3): en la PC (no Android/iPhone) «Al imprimir» queda por defecto en 👁️ «Ver antes de imprimir», y lo que estaba en «imprimir sin preguntar» pasó a vista previa una vez. En la tablet y el celular sigue igual. Se cambia por documento en 🖨️ Impresoras.
 - Venta detalle: casilla «💵🏦 Pagó una parte en efectivo y otra por transferencia» (con «Pagó todo» o «Pagó una parte»). El backend (`pago_banco` en POST /sales/retail) registra lo cobrado en EFECTIVO y luego hace el traspaso interno EFECTIVO→BANCO enlazado («Parte por transferencia de la venta detalle VEN-…»). Una caja solo de efectivo pasa a MIXTA; una solo de banco la rechaza. El ticket muestra efectivo y transferencia. Si se anula la venta, el traspaso se anula aparte.
+- Ventas (despacho de pedido con Transferencia o Cheque): casilla «💵🏦 Dio una parte en efectivo». `efectivo_ahora` en POST /orders/:id/deliver abona esa parte a la cuenta del pedido en la caja (EFECTIVO) y el resto sigue «por confirmar». Si el efectivo cubre todo, pide cambiar la forma de pago a Efectivo.
 - Pendiente del dueño: confirmar si se cambia el stock inicial de STALYN al 30/11 con la foto nueva (0.11 61.43, corriente 51.61, 3/4 81.53, fino 25.90, polvillo 168.80; Jara y rechazo igual). No se tocó nada.
 
 ## ▶ 02/12 · Liquidaciones y «Por pagar · mes a mes»: visto directo, abono al liquidar, imprimir, editar rubros

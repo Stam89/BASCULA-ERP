@@ -4242,6 +4242,8 @@ export function App() {
     parcial?: boolean; cargado?: Record<string, string>;
     /** 📅 Día en que salió el camión (vacío = hoy). */
     fecha?: string;
+    /** 💵🏦 Transferencia o cheque con una parte en efectivo: cuánto dio en efectivo (entra ya a la caja). */
+    efectivo?: string;
   } | null>(null);
   // Al abrir un despacho sin la lista de carros de Transporte (falló al iniciar), se vuelve a pedir.
   const fleteModalAbierto = !!fleteModal;
@@ -14217,7 +14219,8 @@ Motivo (obligatorio):`, ""));
     // Transferencia / cheque: no entra a la caja al despachar; queda «por confirmar» hasta que el de caja vea que llegó.
     const sinCaja = metodo === "CREDIT" || metodo === "TRANSFER" || metodo === "CHECK";
     const esDelActivo = !order.accionista_id || order.accionista_id === activeAccionistaId;
-    const registerId = sinCaja ? undefined : esDelActivo
+    // Transferencia / cheque: la caja solo hace falta si dio una parte en efectivo (se elige en la ventana).
+    const registerId = metodo === "CREDIT" ? undefined : esDelActivo
       ? dashboard.current_cash_register?.id
       : (await apiGet<{ id: string } | null>("/cash/registers/current", optsPedido(order)).catch(() => null))?.id;
     if (!sinCaja && !registerId) {
@@ -14267,12 +14270,17 @@ Motivo (obligatorio):`, ""));
       addToast("Lo cargado no puede ser más de lo pedido.", "error"); return;
     }
     if (cargado && !cargado.some((c) => c.quantity > 0)) { addToast("Si el camión no lleva nada, no despaches: el pedido sigue preparado en la Cola.", "error"); return; }
+    const porTransf = m.metodo === "TRANSFER" || m.metodo === "CHECK";
+    const efectivo = porTransf ? round2(Number(m.efectivo) || 0) : 0;
+    if (efectivo > 0 && !m.registerId) { addToast(m.esDelActivo ? "Abre una caja para recibir la parte en efectivo." : `${m.order.accionista_name ?? "El socio"} no tiene caja abierta para recibir la parte en efectivo.`, "error"); return; }
+    if (efectivo > 0 && efectivo >= Number(m.order.total_amount) - 0.005) { addToast("El efectivo cubre todo el pedido: entonces es pago en Efectivo (cámbialo en ✏️ Editar pedido).", "error"); return; }
     setFleteModal({ ...m, busy: true });
     try {
       const result = await apiPost<{ sale: { sale_number: string }; flete?: { monto: number; activo_nombre: string } | null; por_confirmar?: string | null;
         saldo?: { order_number: string; qq: number; total: number } | null; entrega_ya_cobrada?: boolean }>(`/orders/${m.order.id}/deliver`, {
         payment_method: m.metodo === "YA_COBRADO" ? "CREDIT" : m.metodo,
-        cash_register_id: m.metodo === "YA_COBRADO" ? undefined : m.registerId || undefined,
+        cash_register_id: m.metodo === "YA_COBRADO" || (porTransf && !(efectivo > 0)) ? undefined : m.registerId || undefined,
+        efectivo_ahora: efectivo > 0 ? efectivo : undefined,
         warehouse_id: finishedWarehouse.id,
         created_by: authUser?.id,
         flete: m.conFlete ? { activo_id: m.activoId, monto: total } : undefined,
@@ -14283,12 +14291,13 @@ Motivo (obligatorio):`, ""));
       addToast((m.metodo === "YA_COBRADO" ? `Saldo ${m.order.order_number} entregado (ya estaba cobrado en la venta ${result.sale.sale_number})` :
         `Pedido ${m.order.order_number} despachado → venta ${result.sale.sale_number}${m.esDelActivo ? "" : ` (${m.order.accionista_name})`}`)
         + (result.flete ? ` · Flete ${money(result.flete.monto)} a Transporte (${result.flete.activo_nombre})` : "")
-        + (result.por_confirmar ? ` · 📲 ${result.por_confirmar === "CHECK" ? "Cheque" : "Transferencia"} POR CONFIRMAR: entra a la caja cuando el de caja confirme que llegó` : "")
+        + (efectivo > 0 ? ` · 💵 ${money(efectivo)} en efectivo entraron a la caja` : "")
+        + (result.por_confirmar ? ` · 📲 ${result.por_confirmar === "CHECK" ? "Cheque" : "Transferencia"}${efectivo > 0 ? ` de ${money(round2(Number(m.order.total_amount) - efectivo))}` : ""} POR CONFIRMAR: entra a la caja cuando el de caja confirme que llegó` : "")
         + (result.saldo ? ` · 🚚 Quedó por entregar ${result.saldo.order_number} (${result.saldo.qq.enReal()} QQ, ya cobrado) en la Cola, ya preparado` : ""), "success");
       cargarPorConfirmar();
       await refreshCustomersAndSales();
       await refresh();
-      if (m.registerId && m.esDelActivo) await refreshCaja(m.registerId);
+      if (m.registerId && m.esDelActivo && (!porTransf || efectivo > 0)) await refreshCaja(m.registerId);
     } catch (e) {
       setFleteModal((cur) => cur && { ...cur, busy: false });
       addToast(e instanceof Error ? e.message : "No se pudo despachar", "error");
@@ -20515,6 +20524,33 @@ Motivo (obligatorio):`, ""));
                     {m.modo === "despacho" && <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{m.metodo === "YA_COBRADO"
                       ? "Es la entrega pendiente de un pedido que ya se cobró completo: no se cobra otra vez."
                       : "La mercadería sale del inventario. El cobro lo maneja Ventas con la forma de pago del pedido."}</p>}
+
+                    {/* 💵🏦 Transferencia o cheque con una parte en efectivo (pedido del dueño 2026-12-02). */}
+                    {m.modo === "despacho" && (m.metodo === "TRANSFER" || m.metodo === "CHECK") && (() => {
+                      const total = Number(o.total_amount);
+                      const ef = Math.max(0, Math.min(Number(m.efectivo) || 0, total));
+                      const nombreMedio = m.metodo === "CHECK" ? "cheque" : "transferencia";
+                      return (
+                        <div className="despachoModal__flete">
+                          <label className="vdPago__check">
+                            <input type="checkbox" checked={m.efectivo !== undefined} onChange={(e) => setFleteModal({ ...m, efectivo: e.target.checked ? "" : undefined })} />
+                            <span>💵🏦 Dio una parte en efectivo y el resto por {nombreMedio}</span>
+                          </label>
+                          {m.efectivo !== undefined && (
+                            <>
+                              <label className="vdPago__monto">
+                                <span>¿Cuánto dio en efectivo?</span>
+                                <input type="number" inputMode="decimal" min="0" step="0.01" value={m.efectivo} placeholder="0.00" onChange={(e) => setFleteModal({ ...m, efectivo: e.target.value })} />
+                              </label>
+                              <small className="muted">
+                                💵 Efectivo <b>{money(ef)}</b> entra ya a la caja{m.esDelActivo ? "" : ` de ${o.accionista_name}`} · 🏦 {nombreMedio === "cheque" ? "Cheque" : "Transferencia"} <b>{money(round2(total - ef))}</b> queda por confirmar hasta que llegue.
+                                {!m.registerId && <b style={{ color: "#b91c1c" }}> No hay caja abierta para recibir el efectivo.</b>}
+                              </small>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* 🚚 ¿El camión se lleva todo? Si no, lo que queda pasa a un pedido saldo ya preparado (2026-10-23). */}
                     {m.modo === "despacho" && (o.items ?? []).every((it) => it.id) && (

@@ -6,6 +6,7 @@ import { inTransaction } from "../../db/transaction.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
 import { exigirCajaAbiertaDelAccionista, fechaValidaDeCaja } from "../../services/caja.js";
+import { cobrarCuentasEnGrupo } from "./receivable.js";
 import { nextCode } from "../../utils/codes.js";
 import { round2 } from "../../utils/rice-formulas.js";
 import { requireAdmin, type AuthenticatedRequest, requirePermiso, puedeAnular } from "../../auth/require-auth.js";
@@ -939,7 +940,10 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     // 🚚 Despacho parcial: cuánto cargó el camión de cada línea (lo que falte queda como pedido saldo).
     cargado: z.array(z.object({ item_id: z.string().uuid(), quantity: z.number().nonnegative() })).max(100).optional(),
     // 📅 Día en que salió el camión, si se registra después (hasta 30 días atrás).
-    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    // 💵🏦 Transferencia (o cheque) con una parte en EFECTIVO (pedido del dueño 2026-12-02): esa parte entra ya a la
+    // caja (cash_register_id) y el resto sigue «por confirmar».
+    efectivo_ahora: z.number().positive().max(100000000).optional()
   }).parse(req.body);
   if (body.flete) validarFleteVenta(body.flete);
   const fechaDespacho = fechaDespachoValida(body.fecha);
@@ -953,7 +957,15 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     throw new ApiError(400, "Abre una caja para cobrar el pedido (o despáchalo a crédito).");
   }
 
+  const efectivoAhora = porConfirmar && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? 0)) : 0;
+  if (body.efectivo_ahora && !porConfirmar) throw new ApiError(400, "La parte en efectivo va con la forma de pago Transferencia o Cheque.");
+  if (efectivoAhora > 0 && !body.cash_register_id) throw new ApiError(400, "Abre una caja para recibir la parte en efectivo.");
+
   const result = await inTransaction(async (client) => {
+    if (efectivoAhora > 0) {
+      await exigirCajaAbiertaDelAccionista(client, body.cash_register_id!, accionistaId);
+      if (fechaDespacho) await fechaValidaDeCaja(client, body.cash_register_id!, fechaDespacho);
+    }
     // Un cobro de otro día solo entra a una caja que ya estaba abierta ese día (y en un mes sin cierre).
     if (fechaDespacho && body.cash_register_id && body.payment_method !== "CREDIT" && !porConfirmar) {
       await fechaValidaDeCaja(client, body.cash_register_id, fechaDespacho);
@@ -1061,6 +1073,22 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
         [sale.id, porConfirmar]
       );
     }
+    // 💵🏦 La parte en efectivo entra ya a la caja como abono a la cuenta del pedido; el resto sigue por confirmar.
+    if (efectivoAhora > 0) {
+      const cxc = (await client.query(
+        "SELECT id, balance::float AS balance FROM accounts_receivable WHERE (id = $1 OR sale_id = $2) AND status <> 'CANCELLED' ORDER BY created_at LIMIT 1",
+        [order.rows[0].receivable_id ?? null, sale.id]
+      )).rows[0] as { id: string; balance: number } | undefined;
+      if (!cxc) throw new ApiError(500, "No se encontró la cuenta del pedido para abonar el efectivo.");
+      if (efectivoAhora >= cxc.balance - 0.005) {
+        throw new ApiError(400, `El efectivo (${efectivoAhora.toFixed(2)}) cubre todo el pedido: despáchalo con la forma de pago Efectivo.`);
+      }
+      await client.query("SELECT set_config('app.medio_pago', 'EFECTIVO', true)");
+      await cobrarCuentasEnGrupo(client, { accionistaId, user: (req as AuthenticatedRequest).user } as AuthenticatedRequest, {
+        receivable_ids: [cxc.id], amount: efectivoAhora, cash_register_id: body.cash_register_id, medio_pago: "EFECTIVO",
+        concepto: `Parte en efectivo del pedido ${order.rows[0].order_number} (el resto por ${porConfirmar === "CHECK" ? "cheque" : "transferencia"})`
+      });
+    }
     await client.query(
       "UPDATE sales_orders SET status = 'DELIVERED', sale_id = $2, delivered_at = now() WHERE id = $1",
       [req.params.id, sale.id]
@@ -1108,7 +1136,7 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     // la matriz al CONFIRMAR LA PREPARACIÓN (descontarSacosPedido). En el despacho
     // solo se registra la venta y, si aplica, el CARGO financiero por empaque.
 
-    return { order_number: order.rows[0].order_number, sale, cargo_empaque: cargoEmpaque, flete, por_confirmar: yaCobrado ? null : porConfirmar,
+    return { order_number: order.rows[0].order_number, sale, cargo_empaque: cargoEmpaque, flete, por_confirmar: yaCobrado ? null : porConfirmar, efectivo_ahora: efectivoAhora,
       saldo: saldo ? { order_number: saldo.order_number, qq: saldo.qq, total: saldo.total } : null, entrega_ya_cobrada: yaCobrado };
   });
 
