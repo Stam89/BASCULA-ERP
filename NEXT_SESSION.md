@@ -80,6 +80,17 @@ Actualizado: 2026-11-30
   CEYRO compila igual (112 pruebas OK). 0/1/8 escritos a mano valen como O/I/B (app y ERP, commit 44ae60f).
   **COPIADO a AndroidStudioProjects** (respaldo del MainActivity original en `$S/app-respaldo-pre-licencia`).
   Debilidad conocida: desinstalar y reinstalar reinicia la prueba (se pierden también los tickets).
+- 2/12 mañana · **Tanda 5 en código, SIN COMPILAR** (espejo commits 914eb4f y 6923230; NO copiado a AndroidStudioProjects salvo `firma-pesaya\`):
+  * `Marca.java` (NOMBRE, ETIQUETA_BAJADA «DESCARGADO POR»/«BAJADA X», encabezadoPorDefecto, esColumnaBajada). FALLA ARREGLADA: las 3 impresoras
+    rellenaban dirección/teléfono en blanco con los de CEYRO; ahora PesaYa usa «MI NEGOCIO» y no imprime renglones vacíos.
+  * «Bajada X» → «Descargado por» en PesaYa (pantalla con @string/etiqueta_bajada, ticket, imagen, Excel; el Excel importa los dos nombres) y sin el aviso de campo vacío.
+  * FALLA ARREGLADA: en PesaYa el cierre del día daba ERROR «N tickets todavía no llegan al ERP» (countPendingErpSync cuenta todo lo no enviado).
+    `erpEnUso()` / `pendientesErpReales()` en MainActivity; `DailyClosingPolicy.Input.erpEnUso`; sin sección Red/ERP en «Revisar todo», sin aviso
+    del ERP en «lo que hay que revisar», sin cuadros Conexión y Fotos en el menú, Versión dice que las da el vendedor. DailyClosingPolicyTest 7/7 (javac, las 2 marcas).
+  * Firma de vendedor: `AndroidStudioProjects\BASCULAirma-pesaya\crear-firma-pesaya.ps1` (keytool; la contraseña la escribe el dueño; guarda
+    `C:\BASCULA-Respaldos\PesaYa\pesaya-vendedor.jks`, se niega a crear otra) y `firmar-pesaya.ps1` (zipalign + apksigner → Documentos\PesaYa\PesaYa-vX.apk).
+    Venderla como RELEASE (`assemblePesayaRelease`): la debug deja entrar con run-as y saltarse la licencia. Para probar en emulador firmar con una llave de prueba del scratchpad.
+  * FALTA (de noche): compilar CEYRO y PesaYa debug + PesaYa release, probar en emulador (ticket con dirección en blanco, cierre del día, menú), copiar a la fuente, manual con capturas.
 - **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) (licencias: hecho arriba, falta compilar) prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
