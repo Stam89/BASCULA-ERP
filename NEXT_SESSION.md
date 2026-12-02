@@ -2,6 +2,14 @@
 
 Actualizado: 2026-11-30
 
+## ▶ 01/12 noche · Datos de arranque de STALYN y corregir entregas de fomento
+- Fomentos: ✏️ por entrega (PATCH /fomentos/:id/entregas/:entregaId, clave o PERM:FOMENTO_ELIMINAR; valor bloqueado si movió caja). Commit 88e69d2.
+- Import de fomentos: COALESCE($4::numeric,0) (límite con centavos daba 22P02). Commit 23528fa.
+- Datos (orden del dueño, respaldo antes de cada carga): LUIS MACIAS entrega $60 del 17/11 repuesta (la de hoy por caja es real);
+  CxP de STALYN 63 filas al 30/11 = $72,579.35 (23 socio ROVINSON $19,674.83 con CxC espejo) desde «x pAGAR STALYN.xlsx»;
+  cáscara por pilar de STALYN 838.64 QQ al 30/11 en 11 lotes SI-301126-001…011 (un lote por color de la hoja, blancos solos;
+  corriente 210.46, 0.11 628.18). JORGE CANCLON lo borró ANGIE y el dueño dijo dejarlo borrado.
+
 ## ▶ 01/12 · Stock inicial cargado y «🔒 Clave para corregir» (PUBLICADO, commit be801f7)
 - **Stock inicial** (orden del dueño, fotos del Excel): 19 saldos iniciales de INVENTARIO al 30/11/2026, respaldo previo
   15:05. STALYN (0.11 88.43, corr 2.93, 3/4 45.53, fino 14.90, polvillo 95.60, rechazo 23.50) + «Allá: Victor Jara»
