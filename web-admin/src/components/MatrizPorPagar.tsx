@@ -1,11 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiGet } from "../api";
+import { apiGet, apiPost, apiPut } from "../api";
 import { hoyLocal, money } from "../format";
 
 // 📊 MATRIZ MENSUAL DE CUENTAS POR PAGAR A AGRICULTORES (pedido del dueño 2026-11-12: «como mi Excel, mes a mes»;
 // 2026-11-26: pestañas por mes como las hojas del Excel, orden por lote, tipo de operación y a quién se le debe el flete,
 // la cosechadora y la báscula). Una fila por liquidación o deuda del mes: QQ, precio, descuentos, neto, abonos y saldo.
-// Solo consulta: los cálculos de neto, abonos y saldo son los de la cuenta por pagar (no se recalcula nada aquí).
+// Los cálculos de neto, abonos y saldo son los de la cuenta por pagar. 2026-12-02: cada fila se puede pagar/abonar (con
+// impresión del recibo con el saldo que queda) y, con la clave para corregir, editar sus rubros (el servidor recalcula
+// neto y saldo y ajusta los cruces con Transporte, la Matriz, fomentos y anticipos).
 
 type Abono = { fecha: string; monto: number; medio: string; detalle: string | null };
 type Fila = {
@@ -55,7 +57,7 @@ function rubroBascula(f: Fila, esMatriz: boolean): Rubro {
   return { monto: f.bascula, destino: esMatriz ? "Queda en la Matriz" : "", falta: 0, conCuenta: false };
 }
 
-export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetalle, recarga }: {
+export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetalle, recarga, cajaAbierta, puedeCorregir = false, imprimirFila, onCambio }: {
   activoId: string | null;
   /** La cuenta activa es la Matriz: la báscula se queda en casa (no hay a quién pagarla). */
   esMatriz?: boolean;
@@ -64,6 +66,14 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   onVerDetalle?: (agricultor: string) => void;
   /** Cambia cuando cambian las cuentas por pagar (p. ej. tras un pago): se recarga sin perder filtros. */
   recarga?: string | number;
+  /** Caja abierta de la cuenta activa: de ahí salen los abonos de la fila. */
+  cajaAbierta?: { id: string; tipo: string } | null;
+  /** Clave para corregir abierta (o administrador): aparece «✏️ Editar» en las filas de liquidación. */
+  puedeCorregir?: boolean;
+  /** Hoja de liquidación (o recibo de la deuda) con el saldo que le queda. */
+  imprimirFila?: (f: { id: string; liquidation_id: string | null; agricultor: string }) => Promise<void> | void;
+  /** Tras pagar o editar: refresca caja y cuentas en el resto de la pantalla. */
+  onCambio?: () => Promise<unknown> | void;
 }) {
   const actual = hoyLocal().slice(0, 7);
   const [meses, setMeses] = useState<Mes[]>([]);
@@ -73,6 +83,8 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   const [tipo, setTipo] = useState("");
   const [estado, setEstado] = useState<"" | "debe" | "pagado">("");
   const [abierta, setAbierta] = useState<string | null>(null);
+  const [pagando, setPagando] = useState<Fila | null>(null);
+  const [editando, setEditando] = useState<Fila | null>(null);
 
   const cargarMeses = useCallback(async () => {
     try { setMeses(await apiGet<Mes[]>("/cash/payables/matriz-meses")); } catch { setMeses([{ mes: actual, filas: 0, saldo: 0 }]); }
@@ -84,6 +96,12 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   }, [mes, avisar]);
   useEffect(() => { void cargarMeses(); }, [cargarMeses, activoId]);
   useEffect(() => { void cargar(); }, [cargar, activoId]);
+  /** Tras un abono o una corrección: recarga sin «Cargando…» y avisa al resto de la pantalla. */
+  const recargarTodo = useCallback(async () => {
+    void cargarMeses();
+    await apiGet<Fila[]>(`/cash/payables/matriz-mensual?mes=${mes}`).then(setFilas).catch(() => undefined);
+    await Promise.resolve(onCambio?.()).catch(() => undefined);
+  }, [cargarMeses, mes, onCambio]);
   // Tras un pago o abono: se actualiza sin «Cargando…» ni perder mes, filtros ni la fila abierta.
   const primeraRecarga = useRef(true);
   useEffect(() => {
@@ -207,30 +225,6 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
         </div>
       </div>
 
-      {onVerDetalle && !agricultor && agricultores.some((a) => a.saldo > 0.005) && (
-        <div className="mz__deben">
-          <h3>💵 Pagar o abonar a un agricultor</h3>
-          <div style={{ overflowX: "auto" }}>
-            <table className="cajaTable cuentasTabla">
-              <thead><tr><th>Agricultor</th><th className="num">Liquidaciones</th><th className="num">Saldo del mes</th><th>Acciones</th></tr></thead>
-              <tbody>
-                {agricultores.filter((a) => a.saldo > 0.005).map((a) => (
-                  <tr key={a.id}>
-                    <td className="cuentasNombre" style={{ fontWeight: 600 }}>{a.nombre}</td>
-                    <td className="num" data-label="Liquidaciones">{a.n}</td>
-                    <td className="num cuentasSaldo" data-label="Saldo del mes" style={{ fontWeight: 700, color: "#b91c1c" }}>{money(a.saldo)}</td>
-                    <td className="cuentasAcciones" style={{ whiteSpace: "nowrap" }}>
-                      <button type="button" className="primary" onClick={() => onVerDetalle(a.nombre)}>📄 Ver detalle y pagar</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="muted" style={{ margin: "4px 0 0", fontSize: 12 }}>En «📄 Ver detalle y pagar» están <b>Pagar total</b>, <b>Abono parcial</b>, elegir qué liquidaciones pagar e imprimir la hoja con lo que le queda.</p>
-        </div>
-      )}
-
       {filas === null ? <p className="muted">Cargando…</p> : filas.length === 0 ? (
         <p className="muted">No hay liquidaciones ni deudas con agricultores en {titulo}.</p>
       ) : (
@@ -268,9 +262,14 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                         <td>
                           <button type="button" className="mz__nombre" aria-expanded={abierto} title={`${detalleDe(f)} · ${tipoDe(f)} — toque para ver el detalle`}
                             onClick={() => setAbierta(abierto ? null : f.id)}>{f.agricultor} <span aria-hidden="true">{abierto ? "▾" : "▸"}</span></button>
-                          {onVerDetalle && (f.saldo > 0.005
-                            ? <button type="button" className="primary mz__pagarFila" onClick={() => onVerDetalle(f.agricultor)} title={`Pagar total, abonar o imprimir la hoja de ${f.agricultor}`}>💵 Pagar / abonar</button>
-                            : <button type="button" className="btnGhost mz__pagarFila" onClick={() => onVerDetalle(f.agricultor)} title={`Estado de cuenta de ${f.agricultor}`}>📒 Historial</button>)}
+                          <span className="mz__accionesFila">
+                            {f.saldo > 0.005
+                              ? <button type="button" className="primary mz__pagarFila" onClick={() => setPagando(f)} title={`Pagar o abonar esta fila de ${f.agricultor} e imprimir con el saldo que queda`}>💵 Pagar / abonar</button>
+                              : <button type="button" className="btnGhost mz__pagarFila" onClick={() => setPagando(f)} title={`Abonos e impresión de ${f.agricultor}`}>📒 Historial</button>}
+                            {puedeCorregir && f.liquidation_id && (
+                              <button type="button" className="btnSecondary mz__pagarFila" onClick={() => setEditando(f)} title="Editar flete, cosechadora, báscula, fomento, anticipos u otros de esta liquidación">✏️ Editar</button>
+                            )}
+                          </span>
                         </td>
                         <td className="num">{f.qq ? f.qq.toFixed(2) : "—"}</td>
                         <td className="num">{f.precio_qq ? money(f.precio_qq) : "—"}</td>
@@ -339,6 +338,233 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
           </div>
         </>
       )}
+      {pagando && (
+        <PagarFilaModal fila={pagando} detalle={detalleDe(pagando)} cajaAbierta={cajaAbierta ?? null} avisar={avisar}
+          onCerrar={() => setPagando(null)} imprimir={imprimirFila}
+          onVerTodo={onVerDetalle ? () => { const nombre = pagando.agricultor; setPagando(null); onVerDetalle(nombre); } : undefined}
+          onPagado={recargarTodo} />
+      )}
+      {editando && (
+        <EditarRubrosModal fila={editando} detalle={detalleDe(editando)} esMatriz={esMatriz} avisar={avisar}
+          onCerrar={() => setEditando(null)} onGuardado={recargarTodo} />
+      )}
     </div>
   );
 }
+
+const medioInicial = (caja: { tipo: string } | null): "EFECTIVO" | "BANCO" => (caja?.tipo === "BANCO" ? "BANCO" : "EFECTIVO");
+
+/** 💵 Pagar / abonar UNA fila (liquidación o deuda) desde la caja o el banco, y 🖨️ imprimir con el saldo que queda. */
+function PagarFilaModal({ fila: f, detalle, cajaAbierta, avisar, onCerrar, imprimir, onVerTodo, onPagado }: {
+  fila: Fila; detalle: string; cajaAbierta: { id: string; tipo: string } | null;
+  avisar: (msg: string, tipo?: "success" | "error" | "warn") => void; onCerrar: () => void;
+  imprimir?: (f: { id: string; liquidation_id: string | null; agricultor: string }) => Promise<void> | void;
+  onVerTodo?: () => void; onPagado: () => Promise<void>;
+}) {
+  const [monto, setMonto] = useState("");
+  const [medio, setMedio] = useState<"EFECTIVO" | "BANCO">(medioInicial(cajaAbierta));
+  const [comentario, setComentario] = useState("");
+  const [imprimirAl, setImprimirAl] = useState(true);
+  const [ocupado, setOcupado] = useState(false);
+  const valor = r2(Number(monto) || 0);
+  const queda = r2(Math.max(0, f.saldo - valor));
+  const abonos = [
+    ...f.abonos.slice(0, ABONOS).map((a, i) => ({ t: `Abono ${i + 1}`, a })),
+    ...f.abonos.slice(ABONOS).map((a) => ({ t: "Otro abono", a }))
+  ];
+
+  async function guardar() {
+    if (!cajaAbierta) { avisar("Abre una caja para poder pagar o abonar.", "error"); return; }
+    if (!(valor > 0)) { avisar("Escribe cuánto se le paga o abona.", "error"); return; }
+    if (valor > f.saldo + 0.005) { avisar(`El abono pasa del saldo (${money(f.saldo)}).`, "error"); return; }
+    setOcupado(true);
+    try {
+      await apiPost("/cash/payables/pay-group", {
+        payable_ids: [f.id], cash_register_id: cajaAbierta.id, amount: valor, medio_pago: medio,
+        comentario: comentario.trim() || undefined
+      });
+      avisar(`${queda <= 0.005 ? "Pagado completo" : `Abono de ${money(valor)} registrado · quedan ${money(queda)}`}${medio === "BANCO" ? " (🏦 banco)" : ""}`, "success");
+      await onPagado();
+      if (imprimirAl && imprimir) {
+        await Promise.resolve(imprimir(f)).catch((e) => avisar(e instanceof Error ? e.message : "No se pudo imprimir", "error"));
+      }
+      onCerrar();
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : "No se pudo registrar el pago", "error");
+    } finally { setOcupado(false); }
+  }
+
+  return (
+    <div className="modalOverlay" role="dialog" aria-modal="true" aria-label={`Pagar o abonar a ${f.agricultor}`} onClick={ocupado ? undefined : onCerrar}>
+      <div className="modalCard formPanel mzModal" onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: 0 }}>💵 {f.saldo > 0.005 ? "Pagar / abonar" : "Abonos"} · {f.agricultor}</h3>
+        <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{dia(f.fecha)} · {detalle}{f.liquidation_number ? ` · ${f.liquidation_number}` : ""}</p>
+        <div className="mzModal__resumen">
+          <span><small>Neto a pagar</small><strong>{money(f.neto)}</strong></span>
+          <span><small>Abonado</small><strong>{money(r2(f.monto - f.saldo))}</strong></span>
+          <span className={f.saldo > 0.005 ? "is-debe" : "is-ok"}><small>Saldo</small><strong>{f.saldo > 0.005 ? money(f.saldo) : "✓ Pagado"}</strong></span>
+        </div>
+        {(abonos.length > 0 || f.otros_abonos > 0.005) && (
+          <ul className="mzModal__abonos">
+            {abonos.map(({ t, a }, i) => <li key={i}><b>{t}</b> · {dia(a.fecha)} · {money(a.monto)} · {a.medio === "BANCO" ? "banco" : "efectivo"}</li>)}
+            {f.otros_abonos > 0.005 && <li><b>Otros abonos</b> · {money(f.otros_abonos)} sin caja (anticipo aplicado, cruce o saldado a mano)</li>}
+          </ul>
+        )}
+        {f.saldo > 0.005 && (
+          <>
+            <div className="mzModal__fila">
+              <label><span>Monto ($)</span>
+                <input type="number" min="0" step="0.01" inputMode="decimal" value={monto} placeholder="0.00" autoFocus
+                  onChange={(e) => setMonto(e.target.value)} />
+              </label>
+              <button type="button" className="btnSecondary" onClick={() => setMonto(f.saldo.toFixed(2))}>Todo ({money(f.saldo)})</button>
+              <div className="mz__seg" role="group" aria-label="Origen del pago">
+                <button type="button" className={medio === "EFECTIVO" ? "is-on" : ""} onClick={() => setMedio("EFECTIVO")}>💵 Caja</button>
+                <button type="button" className={medio === "BANCO" ? "is-on" : ""} onClick={() => setMedio("BANCO")}>🏦 Banco</button>
+              </div>
+            </div>
+            <label><span>Comentario (opcional)</span>
+              <input type="text" maxLength={200} value={comentario} placeholder="p. ej. abono por transferencia" onChange={(e) => setComentario(e.target.value)} />
+            </label>
+            {valor > 0.005 && (
+              <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                {valor > f.saldo + 0.005 ? `⚠️ Pasa del saldo (${money(f.saldo)}).` : queda <= 0.005 ? "Queda pagado completo." : `Después del abono le quedan ${money(queda)}.`}
+              </p>
+            )}
+            {imprimir && (
+              <label className="mzModal__check"><input type="checkbox" checked={imprimirAl} onChange={(e) => setImprimirAl(e.target.checked)} /> 🖨️ Imprimir el recibo con el saldo que queda</label>
+            )}
+            {!cajaAbierta && <div className="alertBox">Abre una caja para poder pagar o abonar.</div>}
+          </>
+        )}
+        <div className="mzModal__botones">
+          {f.saldo > 0.005 && (
+            <button type="button" className="primary" disabled={ocupado || !cajaAbierta || !(valor > 0)} onClick={() => { void guardar(); }}>
+              {ocupado ? "Guardando…" : valor > 0 && valor >= f.saldo - 0.005 ? "💵 Pagar todo" : "💵 Guardar abono"}
+            </button>
+          )}
+          {imprimir && (
+            <button type="button" className="btnSecondary" disabled={ocupado}
+              onClick={() => { Promise.resolve(imprimir(f)).catch((e) => avisar(e instanceof Error ? e.message : "No se pudo imprimir", "error")); }}>
+              🖨️ Imprimir ahora
+            </button>
+          )}
+          {onVerTodo && <button type="button" className="btnGhost" disabled={ocupado} onClick={onVerTodo}>📄 Estado de cuenta completo</button>}
+          <button type="button" className="btnGhost" disabled={ocupado} onClick={onCerrar}>Cerrar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Destino = "transporte" | "tercero" | "ninguno";
+type Clave = "flete" | "cosecha" | "bascula" | "fomento" | "anticipos" | "otros";
+
+/** ✏️ Editar los rubros de una liquidación: el servidor recalcula neto y saldo y ajusta cada cruce. */
+function EditarRubrosModal({ fila: f, detalle, esMatriz, avisar, onCerrar, onGuardado }: {
+  fila: Fila; detalle: string; esMatriz: boolean;
+  avisar: (msg: string, tipo?: "success" | "error" | "warn") => void; onCerrar: () => void; onGuardado: () => Promise<void>;
+}) {
+  const ini: Record<Clave, number> = { flete: f.flete, cosecha: f.cosecha, bascula: f.bascula, fomento: f.fomento, anticipos: f.anticipos, otros: otrosDe(f) };
+  const [v, setV] = useState<Record<Clave, string>>(() => {
+    const out = {} as Record<Clave, string>;
+    for (const k of Object.keys(ini) as Clave[]) out[k] = Math.abs(ini[k]) > 0.004 ? r2(ini[k]).toFixed(2) : "";
+    return out;
+  });
+  const [fleteDest, setFleteDest] = useState<Destino>("transporte");
+  const [fletePrest, setFletePrest] = useState("");
+  const [cosechaDest, setCosechaDest] = useState<Destino>("transporte");
+  const [cosechaPrest, setCosechaPrest] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const num = (k: Clave) => r2(Number(v[k]) || 0);
+  const cambio = (k: Clave) => Math.abs(num(k) - r2(ini[k])) > 0.004;
+  const bruto = r2(f.bruto ?? 0);
+  const desc = r2(num("flete") + num("cosecha") + num("bascula") + num("fomento") + num("anticipos") + num("otros"));
+  const neto = r2(bruto - desc);
+  const abonado = r2(Math.max(0, f.monto - f.saldo));
+  const saldo = r2(Math.max(0, neto - abonado));
+  const fl = rubroFlete(f), co = rubroCosecha(f), ba = rubroBascula(f, esMatriz);
+  const pideDestFlete = !fl.conCuenta && ini.flete <= 0.004 && num("flete") > 0.004;
+  const pideDestCosecha = !co.conCuenta && ini.cosecha <= 0.004 && num("cosecha") > 0.004;
+  const hayCambio = (Object.keys(ini) as Clave[]).some(cambio);
+  const nota = (r: Rubro, k: Clave) => {
+    if (!r.conCuenta) return r.destino || "Solo se descuenta";
+    const cobrado = r2(r.monto - r.falta);
+    return `Se le debe a ${r.destino}${cobrado > 0.005 ? ` · ya cobró ${money(cobrado)} (no baja de eso)` : ""}${cambio(k) ? " · se ajusta su cuenta" : ""}`;
+  };
+
+  async function guardar() {
+    if (neto < -0.005) { avisar(`Los descuentos (${money(desc)}) pasan del bruto (${money(bruto)}).`, "error"); return; }
+    if (neto < abonado - 0.005) { avisar(`Ya se le abonaron ${money(abonado)}: el neto no puede quedar en ${money(neto)}. Reversa el abono primero.`, "error"); return; }
+    setOcupado(true);
+    try {
+      const r = await apiPut<{ neto: number; saldo: number; fomento_no_aplicado: number }>(`/liquidations/${f.liquidation_id}/rubros`, {
+        flete: num("flete"), cosecha: num("cosecha"), bascula: num("bascula"), fomento: num("fomento"), anticipos: num("anticipos"), otros: num("otros"),
+        ...(pideDestFlete ? { flete_destino: fleteDest, flete_prestador: fletePrest.trim() || undefined } : {}),
+        ...(pideDestCosecha ? { cosecha_destino: cosechaDest, cosecha_prestador: cosechaPrest.trim() || undefined } : {})
+      });
+      avisar(`Liquidación corregida · neto ${money(r.neto)} · saldo ${money(r.saldo)}`, "success");
+      if (r.fomento_no_aplicado > 0.005) avisar(`El fomento debía menos: ${money(r.fomento_no_aplicado)} no se descontaron y quedaron en el neto.`, "warn");
+      await onGuardado();
+      onCerrar();
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : "No se pudo corregir la liquidación", "error");
+    } finally { setOcupado(false); }
+  }
+
+  const campo = (k: Clave, titulo: string, ayuda?: string) => (
+    <label className="mzEdit__campo">
+      <span>{titulo}{cambio(k) && <small className="mzEdit__antes"> · antes {money(ini[k])}</small>}</span>
+      <input type="number" min="0" step="0.01" inputMode="decimal" value={v[k]} placeholder="0.00"
+        onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+      {ayuda && <small className="muted">{ayuda}</small>}
+    </label>
+  );
+  const destino = (valor: Destino, set: (d: Destino) => void, prest: string, setPrest: (x: string) => void, afuera: string) => (
+    <label className="mzEdit__campo mzEdit__destino">
+      <span>¿A quién se le debe?</span>
+      <select value={valor} onChange={(e) => set(e.target.value as Destino)}>
+        <option value="transporte">🚚 Transporte y Cosechadora</option>
+        <option value="tercero">{afuera}</option>
+        <option value="ninguno">Solo descontar</option>
+      </select>
+      {valor === "tercero" && <input type="text" maxLength={120} value={prest} placeholder="Nombre (opcional)" onChange={(e) => setPrest(e.target.value)} />}
+    </label>
+  );
+
+  return (
+    <div className="modalOverlay" role="dialog" aria-modal="true" aria-label={`Editar liquidación de ${f.agricultor}`} onClick={ocupado ? undefined : onCerrar}>
+      <div className="modalCard formPanel mzModal mzEdit" onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: 0 }}>✏️ Editar liquidación · {f.agricultor}</h3>
+        <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+          {dia(f.fecha)} · {detalle}{f.liquidation_number ? ` · ${f.liquidation_number}` : ""} · {f.qq ? `${f.qq.toFixed(2)} QQ × ${money(f.precio_qq ?? 0)} = ` : ""}bruto {money(bruto)}
+        </p>
+        <div className="mzEdit__grid">
+          {campo("flete", "Flete", pideDestFlete ? "Nuevo: elija abajo a quién se le debe" : nota(fl, "flete"))}
+          {pideDestFlete && destino(fleteDest, setFleteDest, fletePrest, setFletePrest, "🚛 Chofer de afuera")}
+          {campo("cosecha", "Cosechadora", pideDestCosecha ? "Nuevo: elija abajo a quién se le debe" : nota(co, "cosecha"))}
+          {pideDestCosecha && destino(cosechaDest, setCosechaDest, cosechaPrest, setCosechaPrest, "🌾 Cosechadora de afuera")}
+          {campo("bascula", "Báscula", ba.conCuenta ? nota(ba, "bascula") : esMatriz ? "Queda en la Matriz" : "Se cruza con la Matriz")}
+          {campo("fomento", "Fomento", "Se vuelve a abonar a sus fomentos con la fecha de la liquidación")}
+          {campo("anticipos", "Anticipos", "Se devuelve o se aplica la diferencia a sus anticipos")}
+          {campo("otros", "Otros descuentos")}
+        </div>
+        <div className="mzModal__resumen">
+          <span><small>Descuentos</small><strong>−{money(desc)}</strong></span>
+          <span><small>Neto a pagar</small><strong>{money(neto)}</strong>{Math.abs(neto - f.neto) > 0.004 && <small className="mzEdit__antes">antes {money(f.neto)}</small>}</span>
+          <span><small>Abonado</small><strong>{money(abonado)}</strong></span>
+          <span className={saldo > 0.005 ? "is-debe" : "is-ok"}><small>Saldo</small><strong>{money(saldo)}</strong></span>
+        </div>
+        {neto < -0.005 && <div className="alertBox">Los descuentos pasan del bruto.</div>}
+        {neto >= -0.005 && neto < abonado - 0.005 && <div className="alertBox">Ya se le abonaron {money(abonado)}: el neto no puede bajar de eso.</div>}
+        <div className="mzModal__botones">
+          <button type="button" className="primary" disabled={ocupado || !hayCambio || neto < abonado - 0.005 || neto < -0.005} onClick={() => { void guardar(); }}>
+            {ocupado ? "Guardando…" : "💾 Guardar cambios"}
+          </button>
+          <button type="button" className="btnGhost" disabled={ocupado} onClick={onCerrar}>Cancelar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

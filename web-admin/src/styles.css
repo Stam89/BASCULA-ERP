@@ -7423,3 +7423,37 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .corrBarra__abrir { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text-muted); cursor: pointer; }
 .corrBarra__abrir:hover { color: var(--c-text); border-color: #b45309; }
 .corrBarra__clave { width: 110px; letter-spacing: 4px; font-size: 16px; padding: 4px 8px; }
+
+/* ── 2026-12-02 · Liquidación: abono rápido opcional y «Liquidar e imprimir» ── */
+.liqAbonoRapido__fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.liqAbonoRapido__monto { min-width: 140px; }
+.liqAbonoRapido__fila > .btnSecondary { padding: 7px 10px; font-size: 12.5px; }
+.liqAbonoRapido__origen { display: inline-flex; border: 1px solid var(--c-border); border-radius: 10px; overflow: hidden; background: var(--c-surface); }
+.liqAbonoRapido__origen button { border: 0; border-right: 1px solid var(--c-border); background: transparent; padding: 7px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; color: var(--c-muted); }
+.liqAbonoRapido__origen button:last-child { border-right: 0; }
+.liqAbonoRapido__origen button.is-on { background: var(--c-brand); color: #fff; }
+.liqGuardarBotones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.liqGuardarBotones .primary { flex: 1 1 220px; }
+
+/* ── 2026-12-02 · Por pagar mes a mes: pagar/abonar e imprimir por fila, editar rubros ── */
+.mz__accionesFila { display: flex; flex-wrap: wrap; gap: 4px; }
+.mz__tabla td .mz__accionesFila .mz__pagarFila { display: inline-block; }
+.mzModal { max-width: 560px; }
+.mzModal label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; }
+.mzModal input[type="number"], .mzModal input[type="text"], .mzModal select { padding: 7px 9px; border: 1px solid var(--c-border-strong); border-radius: 8px; width: 100%; }
+.mzModal__resumen { display: flex; flex-wrap: wrap; gap: 8px; }
+.mzModal__resumen > span { border: 1px solid var(--c-border); border-radius: 10px; padding: 6px 10px; display: flex; flex-direction: column; min-width: 110px; flex: 1 1 110px; }
+.mzModal__resumen small { color: var(--c-muted); font-size: 11.5px; }
+.mzModal__resumen .is-debe strong { color: #b45309; } .mzModal__resumen .is-ok strong { color: #15803d; }
+.mzModal__abonos { margin: 0; padding-left: 18px; font-size: 12.5px; display: grid; gap: 2px; }
+.mzModal__fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.mzModal__fila > label { flex: 1 1 130px; }
+.mzModal__fila > .btnSecondary { padding: 7px 10px; font-size: 12.5px; }
+.mzModal label.mzModal__check { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.mzModal__check input { width: 18px; height: 18px; }
+.mzModal__botones { display: flex; flex-wrap: wrap; gap: 8px; }
+.mzModal__botones .primary { flex: 1 1 180px; }
+.mzEdit__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.mzEdit__campo small.muted { font-weight: 400; font-size: 11.5px; line-height: 1.3; }
+.mzEdit__antes { color: #b45309; font-weight: 600; font-size: 11px; }
+.mzEdit__destino { border: 1px dashed var(--c-border-strong); border-radius: 8px; padding: 6px; }

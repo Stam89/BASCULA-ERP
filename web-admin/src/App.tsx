@@ -2864,7 +2864,6 @@ export function App() {
   };
   const [liqFarmerId, setLiqFarmerId] = useState("");
   const [liqLines, setLiqLines] = useState<LiqLine[]>([]);
-  const [liqEntryMultiPick, setLiqEntryMultiPick] = useState<string[]>([]);
   const [liqEntryPickerOpen, setLiqEntryPickerOpen] = useState(false);
   // Ingresos de materia prima que aún no se le han pagado al agricultor.
   const [pendingEntries, setPendingEntries] = useState<PendingEntry[]>([]);
@@ -14748,23 +14747,27 @@ Motivo (obligatorio):`, ""));
     setNegativeStockOpen(true);
   }
 
-  function toggleLiqEntryPick(entryId: string) {
-    setLiqEntryMultiPick((current) => current.includes(entryId)
-      ? current.filter((id) => id !== entryId)
-      : [...current, entryId]);
-  }
-
-  function addSelectedLiqEntries() {
-    const alreadyAdded = new Set(liqLines.map((line) => line.lot_id));
-    const entries = liqEntryMultiPick
-      .filter((id) => !alreadyAdded.has(id))
-      .map((id) => farmerLots.find((entry) => entry.id === id))
-      .filter((entry): entry is PendingEntry => Boolean(entry));
-    if (entries.length === 0) {
-      addToast("Marca uno o mas ingresos de materia prima", "error");
+  // ✓ Marcar o desmarcar un ticket lo agrega o lo quita al instante de la liquidación (pedido del dueño 2026-12-02:
+  // sin el botón intermedio «+ Agregar seleccionados»). El bruto se recalcula solo con las filas.
+  function alternarIngresoLiq(entryId: string, lista: PendingEntry[] = farmerLots) {
+    if (liqLines.some((line) => line.lot_id === entryId)) {
+      setLiqLines((current) => current.filter((line) => line.lot_id !== entryId));
       return;
     }
-    setLiqLines((current) => {
+    const entry = lista.find((candidate) => candidate.id === entryId);
+    if (entry) agregarIngresosLiq([entry]);
+  }
+
+  function agregarIngresosLiq(entries: PendingEntry[]) {
+    if (entries.length === 0) return;
+    setLiqLines((prev) => {
+      const yaEstan = new Set(prev.map((line) => line.lot_id));
+      const nuevos = entries.filter((entry) => !yaEstan.has(entry.id));
+      return nuevos.length ? filasNuevasLiq(prev, nuevos) : prev;
+    });
+  }
+
+  function filasNuevasLiq(current: LiqLine[], entries: PendingEntry[]): LiqLine[] {
       // 💲 Cada ticket trae el precio/QQ que se escribió en la báscula (editable). Si no lo trae, hereda el precio de la
       // primera fila como siempre (o el del primer ticket que sí lo trae, si recién se empieza).
       const conPrecio = entries.find((e) => Number(e.precio_bascula) > 0);
@@ -14786,16 +14789,21 @@ Motivo (obligatorio):`, ""));
         if (line.flete_tarifa.trim()) line = aplicarTarifaFleteLiq(line, line.flete_tarifa);
         return line;
       })];
-    });
-    setLiqEntryMultiPick([]);
-    setLiqEntryPickerOpen(false);
   }
 
-  // 💵 Pagar o abonar al liquidar (pedido del dueño 2026-11-12). «No» = queda en Por Pagar, como siempre.
-  // Nada elegido por defecto (pedido del dueño 2026-11-18): hay que decir si se paga, quién paga y cómo.
-  // pagador: "" = sin elegir · "YO" = la caja abierta de quien liquida · id = otro socio (sale de SU caja).
-  const [liqPago, setLiqPago] = useState<{ modo: "" | "NO" | "TODO" | "ABONO"; monto: string; medio: "" | "EFECTIVO" | "BANCO"; pagador: string }>({ modo: "", monto: "", medio: "", pagador: "" });
-  async function submitLiquidations() {
+  // 💵 Abono al liquidar (pedido del dueño 2026-11-12; 2026-12-02: sección rápida y opcional). Monto en $ y origen
+  // Caja (efectivo) o Banco; en 0 el neto completo pasa a Por Pagar. Si cubre el neto, se paga todo.
+  // pagador: "YO" = la caja abierta de quien liquida · id = otro socio (sale de SU caja).
+  const LIQ_PAGO_VACIO = { monto: "", medio: "EFECTIVO" as "EFECTIVO" | "BANCO", pagador: "YO" };
+  const [liqPago, setLiqPago] = useState<{ monto: string; medio: "EFECTIVO" | "BANCO"; pagador: string }>(LIQ_PAGO_VACIO);
+  // Las liquidaciones recién guardadas: para el botón «🖨️ Imprimir comprobante» de la pantalla de resultado.
+  const [liqResultIds, setLiqResultIds] = useState<string[]>([]);
+  async function imprimirLiquidacionesGuardadas(ids: string[]) {
+    const hojas = await hojasDeLiquidacion(ids);
+    if (!hojas.length) { addToast("No se encontró la liquidación para imprimir", "error"); return; }
+    for (const b of hojas) await printLiqBatch(b);
+  }
+  async function submitLiquidations(imprimir = false) {
     const validLines = liqLines.filter((l) => l.lot_id && l.price);
     if (!liqFarmerId || validLines.length === 0) {
       setMessage("Seleccione agricultor y al menos un lote con precio");
@@ -14894,18 +14902,16 @@ Motivo (obligatorio):`, ""));
         batch_id: batchId
     }));
     let pago: { todo?: boolean; monto?: number; cash_register_id?: string; pagado_por?: string; medio_pago?: "EFECTIVO" | "BANCO" } | undefined;
-    if (!liqPago.modo) throw new Error("Elige en «¿Se le paga ahora?»: no, pagar todo o abonar una parte.");
-    if (liqPago.modo !== "NO") {
+    const montoAbono = round2(Number(liqPago.monto) || 0);
+    if (montoAbono < 0) throw new Error("El abono no puede ser negativo.");
+    if (montoAbono > 0.005) {
       const caja = dashboard.current_cash_register;
-      if (!liqPago.pagador) throw new Error("Elige quién le paga (o quién abona) esa plata.");
       const otro = liqPago.pagador !== "YO" ? liqPago.pagador : "";
-      if (!otro && !caja?.id) throw new Error("Para pagar ahora abre la caja (o elige «No, queda en Por Pagar»).");
-      const pideMedio = !!otro || caja?.tipo === "MIXTO";
-      if (pideMedio && !liqPago.medio) throw new Error("Elige cómo se le paga: 💵 Efectivo o 🏦 Transferencia.");
-      const monto = round2(Number(liqPago.monto));
-      if (liqPago.modo === "ABONO" && !(monto > 0)) throw new Error("Escribe cuánto se le abona ahora.");
-      pago = { ...(otro ? { pagado_por: otro } : { cash_register_id: caja!.id }), ...(liqPago.modo === "TODO" ? { todo: true } : { monto }),
-        ...(pideMedio && liqPago.medio ? { medio_pago: liqPago.medio } : {}) };
+      if (!otro && !caja?.id) throw new Error("Para abonar ahora abre la caja (o deja el abono en 0 y queda todo en Por Pagar).");
+      const netoEstimado = round2(Math.max(0, liqGrossTotal - liqDiscountsTotal - liqAnticipoDesc));
+      if (montoAbono > netoEstimado + 0.005) throw new Error(`El abono (${money(montoAbono)}) pasa del neto a pagar (${money(netoEstimado)}).`);
+      pago = { ...(otro ? { pagado_por: otro } : { cash_register_id: caja!.id }),
+        ...(montoAbono >= netoEstimado - 0.005 ? { todo: true } : { monto: montoAbono }), medio_pago: liqPago.medio };
     }
     const resultados = await apiPost<Array<LiqApiResult & { pago_inmediato?: { pagado: number; queda: number } }>>("/liquidations/lote", { lineas: cuerpos, pago });
     const pagoHecho = resultados[0]?.pago_inmediato;
@@ -14929,9 +14935,11 @@ Motivo (obligatorio):`, ""));
         net_amount: Number(result.net_amount),
       });
     }
+    const idsGuardados = (resultados as Array<{ id?: string }>).map((r) => r.id).filter((x): x is string => !!x);
+    setLiqResultIds(idsGuardados);
     setLiqResult(resultItems);
     setLiqLines([]);
-    setLiqEntryMultiPick([]);
+    setLiqEntryPickerOpen(false);
     setLiqDiscounts({ bascula: "", cosechadora: "" });
     const porAsignar = liqCosechadoras.filter((r) => r.pendiente && Number(r.qq) > 0 && Number(r.precio) > 0).length;
     const fomentoPendiente = liqSinFomento ? liqFomentoDeuda : 0;
@@ -14952,8 +14960,12 @@ Motivo (obligatorio):`, ""));
     if (fomentoCruceSocios > 0.005) cruceMsg += ` · Cruce inter-socios (fomento): ${money(fomentoCruceSocios)}`;
     if (saldoContraMonto > 0.005) cruceMsg += ` · ⚠️ Saldo en contra: nuevo fomento por ${money(saldoContraMonto)}${saldoContraAcreedor ? ` (a favor de ${saldoContraAcreedor})` : ""}`;
     if (pagoHecho) cruceMsg += ` · 💵 Pagado ahora ${money(pagoHecho.pagado)}${pagoHecho.queda > 0.005 ? ` · queda ${money(pagoHecho.queda)} en Por Pagar` : " (pagado completo)"}`;
-    setLiqPago({ modo: "", monto: "", medio: "", pagador: "" });
+    setLiqPago(LIQ_PAGO_VACIO);
     setMessage(`${resultItems.length} lote(s) liquidado(s)${cruceMsg}`);
+    // 🖨️ «Liquidar e imprimir»: el comprobante sale enseguida, sin tener que buscarlo después.
+    if (imprimir && idsGuardados.length) {
+      await imprimirLiquidacionesGuardadas(idsGuardados).catch((e) => addToast(e instanceof Error ? e.message : "No se pudo imprimir", "error"));
+    }
     await refresh();
     if (pagoHecho && dashboard.current_cash_register?.id) await refreshCaja(dashboard.current_cash_register.id);
   }
@@ -23136,6 +23148,12 @@ Motivo (obligatorio):`, ""));
                     </div>
                   </div>
                   <div className="liqResultActions">
+                    {liqResultIds.length > 0 && (
+                      <button type="button" className="primary"
+                        onClick={() => imprimirLiquidacionesGuardadas(liqResultIds).catch((e) => addToast(e instanceof Error ? e.message : "No se pudo imprimir", "error"))}>
+                        🖨️ Imprimir comprobante
+                      </button>
+                    )}
                     {farmerLots.length > 0 && (
                       <button type="button" className="liqAddBtn"
                         onClick={() => setLiqResult(null)}>
@@ -23160,7 +23178,6 @@ Motivo (obligatorio):`, ""));
                       onCambiar={(id) => {
                         setLiqFarmerId(id);
                         setLiqLines([]);
-                        setLiqEntryMultiPick([]);
                         setLiqEntryPickerOpen(false);
                         setLiqCosechadoras([]);
                         // Los fomentos del agricultor (de todos los socios) los carga el
@@ -23178,16 +23195,16 @@ Motivo (obligatorio):`, ""));
                       onClick={() => setLiqEntryPickerOpen((open) => !open)}
                       style={{ width: "100%", minHeight: 42, padding: "8px 12px", display: "flex", justifyContent: "space-between", alignItems: "center", textAlign: "left" }}
                     >
-                      <span>{liqEntryMultiPick.length > 0 ? `${liqEntryMultiPick.length} ticket(s) marcado(s)` : "Seleccionar uno o varios tickets"}</span>
+                      <span>{liqLines.length > 0 ? `✓ ${liqLines.length} ticket(s) en la liquidación · toca para marcar o quitar` : "Seleccionar uno o varios tickets"}</span>
                       <span aria-hidden="true">{liqEntryPickerOpen ? "▲" : "▼"}</span>
                     </button>
                     {liqEntryPickerOpen && (
                       <div style={{ maxHeight: 230, overflowY: "auto", border: "1px solid var(--c-border)", borderRadius: 8, background: "var(--c-surface)", marginTop: 6 }}>
-                        {farmerLots.filter((entry) => !liqLines.some((line) => line.lot_id === entry.id)).map((entry) => {
-                          const checked = liqEntryMultiPick.includes(entry.id);
+                        {farmerLots.map((entry) => {
+                          const checked = liqLines.some((line) => line.lot_id === entry.id);
                           return (
-                            <label key={entry.id} style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "8px 10px", margin: 0, borderBottom: "1px solid var(--c-border)", cursor: "pointer" }}>
-                              <input type="checkbox" checked={checked} onChange={() => toggleLiqEntryPick(entry.id)} style={{ width: 18, height: 18, marginTop: 1, flex: "0 0 auto" }} />
+                            <label key={entry.id} style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "8px 10px", margin: 0, borderBottom: "1px solid var(--c-border)", cursor: "pointer", background: checked ? "var(--c-accent-soft, rgba(34,197,94,.10))" : undefined }}>
+                              <input type="checkbox" checked={checked} onChange={() => alternarIngresoLiq(entry.id)} style={{ width: 18, height: 18, marginTop: 1, flex: "0 0 auto" }} />
                               <span style={{ fontSize: 13, lineHeight: 1.35 }}>
                                 <strong>{entryLabel(entry)}</strong> · {entry.placa?.trim() || "S/P"} · {entry.rice_type ?? "—"} · {Number(entry.quintals ?? 0).enReal()} QQ
                                 {Number(entry.precio_bascula) > 0 && <> · <span style={{ color: "#15803d", fontWeight: 700 }}>⚖️ {money(Number(entry.precio_bascula))}/QQ</span></>}
@@ -23195,14 +23212,11 @@ Motivo (obligatorio):`, ""));
                             </label>
                           );
                         })}
-                        {farmerLots.filter((entry) => !liqLines.some((line) => line.lot_id === entry.id)).length === 0 && (
-                          <div className="muted" style={{ padding: 10, fontSize: 13 }}>No hay mas ingresos pendientes de este agricultor.</div>
+                        {farmerLots.length === 0 && (
+                          <div className="muted" style={{ padding: 10, fontSize: 13 }}>No hay ingresos pendientes de este agricultor.</div>
                         )}
                       </div>
                     )}
-                    <button type="button" className="liqAddBtn" disabled={liqEntryMultiPick.length === 0} onClick={addSelectedLiqEntries}>
-                      + Agregar seleccionados ({liqEntryMultiPick.length})
-                    </button>
                   </div>
 
                   <div className="liqLinesHeader">
@@ -23569,57 +23583,62 @@ Motivo (obligatorio):`, ""));
                     )}
                   </div>
 
-                  {/* 💵 ¿Se le paga ahora? Sale de la caja abierta y baja lo que se le debe (lo que quede, a Por Pagar). */}
-                  <div className="liqPagoAhora">
-                    <label><span className="liqPagoAhora__t">💵 ¿Se le paga ahora?</span>
-                      <select value={liqPago.modo} aria-label="Pago al liquidar"
-                        onChange={(e) => setLiqPago({ ...liqPago, modo: e.target.value as typeof liqPago.modo })}>
-                        <option value="">— Elige —</option>
-                        <option value="NO">No, queda en Por Pagar</option>
-                        <option value="TODO">Pagar todo</option>
-                        <option value="ABONO">Abonar una parte</option>
-                      </select>
-                    </label>
-                    {(liqPago.modo === "TODO" || liqPago.modo === "ABONO") && (
-                      <label><span>¿Quién le paga (quién abona esa plata)?</span>
-                        <select value={liqPago.pagador} onChange={(e) => setLiqPago({ ...liqPago, pagador: e.target.value, medio: "" })}>
-                          <option value="">— Elige —</option>
-                          <option value="YO">{(accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "Yo")} · sale de esta caja</option>
-                          {accionistas.filter((a) => a.id !== activeAccionistaId && (a.tipo === "MATRIZ" || a.tipo === "SOCIO")).map((a) => (
-                            <option key={a.id} value={a.id}>{a.tipo === "MATRIZ" ? `${a.name} (Matriz)` : a.name} · sale de su caja</option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                    {liqPago.modo === "ABONO" && (
-                      <label><span>¿Cuánto se le abona? ($)</span>
-                        <input type="number" min="0" step="0.01" inputMode="decimal" value={liqPago.monto} placeholder="0.00"
-                          onChange={(e) => setLiqPago({ ...liqPago, monto: e.target.value })} />
-                      </label>
-                    )}
-                    {(liqPago.modo === "TODO" || liqPago.modo === "ABONO") && liqPago.pagador
-                      && (liqPago.pagador !== "YO" || dashboard.current_cash_register?.tipo === "MIXTO") && (
-                      <label><span>¿En efectivo o por transferencia?</span>
-                        <select value={liqPago.medio} onChange={(e) => setLiqPago({ ...liqPago, medio: e.target.value as typeof liqPago.medio })}>
-                          <option value="">— Elige —</option>
-                          <option value="EFECTIVO">💵 Efectivo</option>
-                          <option value="BANCO">🏦 Banco / transferencia</option>
-                        </select>
-                      </label>
-                    )}
-                    {(liqPago.modo === "TODO" || liqPago.modo === "ABONO") && liqPago.pagador && (
-                      <small className="muted">{liqPago.pagador !== "YO"
-                        ? `Sale de la caja abierta de ${accionistas.find((a) => a.id === liqPago.pagador)?.name ?? "ese socio"}; queda como cuenta entre socios (como en Por Pagar).${liqPago.modo === "ABONO" ? " Lo que falte queda en Por Pagar." : ""}`
-                        : dashboard.current_cash_register
-                        ? `Sale de la caja abierta${dashboard.current_cash_register.tipo === "BANCO" ? " (banco)" : dashboard.current_cash_register.tipo === "EFECTIVO" ? " (efectivo)" : ""} en el mismo momento.${liqPago.modo === "ABONO" ? " Lo que falte queda en Por Pagar." : ""}`
-                        : "⚠️ No hay caja abierta: ábrela para pagar ahora."}</small>
-                    )}
-                  </div>
+                  {/* 💵 Abono al liquidar (opcional): monto y origen Caja / Banco. En 0, el neto completo queda en Por Pagar. */}
+                  {(() => {
+                    const netoEst = round2(Math.max(0, liqGrossTotal - liqDiscountsTotal - liqAnticipoDesc));
+                    const abono = round2(Number(liqPago.monto) || 0);
+                    const caja = dashboard.current_cash_register;
+                    const otroSocio = liqPago.pagador !== "YO" ? accionistas.find((a) => a.id === liqPago.pagador) : undefined;
+                    return (
+                      <div className="liqPagoAhora liqAbonoRapido">
+                        <span className="liqPagoAhora__t">💵 Abono al liquidar <small className="muted" style={{ fontWeight: 400 }}>(opcional)</small></span>
+                        <div className="liqAbonoRapido__fila">
+                          <label className="liqAbonoRapido__monto"><span>Monto ($)</span>
+                            <input type="number" min="0" step="0.01" inputMode="decimal" value={liqPago.monto} placeholder="0.00"
+                              onChange={(e) => setLiqPago({ ...liqPago, monto: e.target.value })} />
+                          </label>
+                          <button type="button" className="btnSecondary" disabled={netoEst <= 0.005}
+                            onClick={() => setLiqPago({ ...liqPago, monto: netoEst.toFixed(2) })} title="Abonar todo el neto a pagar">Todo ({money(netoEst)})</button>
+                          <div className="liqAbonoRapido__origen" role="group" aria-label="Origen del abono">
+                            <button type="button" className={liqPago.medio === "EFECTIVO" ? "is-on" : ""} onClick={() => setLiqPago({ ...liqPago, medio: "EFECTIVO" })}>💵 Caja</button>
+                            <button type="button" className={liqPago.medio === "BANCO" ? "is-on" : ""} onClick={() => setLiqPago({ ...liqPago, medio: "BANCO" })}>🏦 Banco</button>
+                          </div>
+                        </div>
+                        {abono > 0.005 && (
+                          <label><span>¿De la caja de quién sale?</span>
+                            <select value={liqPago.pagador} onChange={(e) => setLiqPago({ ...liqPago, pagador: e.target.value })}>
+                              <option value="YO">{(accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "Yo")} · sale de esta caja</option>
+                              {accionistas.filter((a) => a.id !== activeAccionistaId && (a.tipo === "MATRIZ" || a.tipo === "SOCIO")).map((a) => (
+                                <option key={a.id} value={a.id}>{a.tipo === "MATRIZ" ? `${a.name} (Matriz)` : a.name} · sale de su caja</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <small className="muted">
+                          {abono <= 0.005
+                            ? `Sin abono: el neto completo (${money(netoEst)}) pasa a Por Pagar.`
+                            : abono > netoEst + 0.005
+                            ? `⚠️ El abono pasa del neto a pagar (${money(netoEst)}).`
+                            : otroSocio
+                            ? `Sale ${liqPago.medio === "BANCO" ? "del banco" : "de la caja"} de ${otroSocio.name}; queda como cuenta entre socios.${abono < netoEst - 0.005 ? ` Quedan ${money(round2(netoEst - abono))} en Por Pagar.` : " Queda pagado completo."}`
+                            : caja
+                            ? `Sale ${liqPago.medio === "BANCO" ? "del banco" : "de la caja (efectivo)"} en el mismo momento.${abono < netoEst - 0.005 ? ` Quedan ${money(round2(netoEst - abono))} en Por Pagar.` : " Queda pagado completo."}`
+                            : "⚠️ No hay caja abierta: ábrela para abonar ahora, o deja el abono en 0."}
+                        </small>
+                      </div>
+                    );
+                  })()}
 
-                  <button className="primary"
-                    onClick={() => submitLiquidations().catch((e: Error) => setMessage(e.message))}>
-                    Liquidar {liqLines.filter((l) => l.lot_id && l.price).length || ""} lote(s)
-                  </button>
+                  <div className="liqGuardarBotones">
+                    <button className="primary"
+                      onClick={() => submitLiquidations(true).catch((e: Error) => setMessage(e.message))}>
+                      🖨️ Liquidar e imprimir {liqLines.filter((l) => l.lot_id && l.price).length || ""} lote(s)
+                    </button>
+                    <button type="button" className="btnSecondary"
+                      onClick={() => submitLiquidations(false).catch((e: Error) => setMessage(e.message))}>
+                      Liquidar sin imprimir
+                    </button>
+                  </div>
                 </>
               )}
             </div>
@@ -23654,21 +23673,19 @@ Motivo (obligatorio):`, ""));
                         {filtrado.length === 0 ? (
                           <tr><td colSpan={6} className="muted" style={{ padding: 12, textAlign: "center" }}>Sin materia prima pendiente{nombreFiltro ? " para este agricultor" : ""}.</td></tr>
                         ) : filtrado.map((e, i) => (
-                          <tr key={i} className="liqPendRow" title="Toca para marcarlo en la liquidación"
-                            aria-selected={liqEntryMultiPick.includes(e.id) || liqLines.some((l) => l.lot_id === e.id)}
+                          <tr key={i} className="liqPendRow" title="Toca para agregarlo o quitarlo de la liquidación"
+                            aria-selected={liqLines.some((l) => l.lot_id === e.id)}
                             onClick={() => {
-                              if (liqLines.some((l) => l.lot_id === e.id)) return;
                               if (e.farmer_id && e.farmer_id !== liqFarmerId) {
                                 setLiqFarmerId(e.farmer_id);
-                                setLiqLines([]);
                                 setLiqCosechadoras([]);
-                                setLiqEntryMultiPick([e.id]);
+                                setLiqLines(filasNuevasLiq([], [e]));
                               } else {
-                                toggleLiqEntryPick(e.id);
+                                alternarIngresoLiq(e.id, filtrado);
                               }
                               setLiqEntryPickerOpen(true);
                             }}>
-                            <td style={td}>{liqLines.some((l) => l.lot_id === e.id) ? "✅ " : liqEntryMultiPick.includes(e.id) ? "☑️ " : ""}{entryLabel(e)}</td>
+                            <td style={td}>{liqLines.some((l) => l.lot_id === e.id) ? "✅ " : ""}{entryLabel(e)}</td>
                             <td style={td}>{e.rice_type ?? "—"}</td>
                             <td style={td}>{e.farmer_name ?? "—"}</td>
                             <td style={td}>{e.placa?.trim() || "S/P"}</td>
@@ -25167,7 +25184,7 @@ Motivo (obligatorio):`, ""));
                 <div className="apAgricultoresNota">
                   🌾 Las cuentas de agricultores ({gruposAgricultores.length}) — liquidaciones, compras y su saldo inicial — están abajo en
                   <button type="button" className="vdTarifaLink" onClick={irAlMesAMes}>«Por pagar a agricultores · mes a mes»</button>,
-                  cada fila con su botón «📄 Ver detalle y pagar». Aquí quedan las demás deudas.
+                  cada fila con su botón «💵 Pagar / abonar» (y «✏️ Editar» con la clave para corregir). Aquí quedan las demás deudas.
                 </div>
               )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 4px" }}>
@@ -25237,6 +25254,19 @@ Motivo (obligatorio):`, ""));
 
             {<MatrizPorPagar activoId={activeAccionistaId} esMatriz={esMatrizActiva} avisar={addToast}
               onVerDetalle={verDetalleAgricultor}
+              cajaAbierta={dashboard.current_cash_register ? { id: dashboard.current_cash_register.id, tipo: dashboard.current_cash_register.tipo ?? "EFECTIVO" } : null}
+              puedeCorregir={canAnular}
+              imprimirFila={async (f) => {
+                // 🖨️ Liquidación: su hoja con el saldo que le queda. Deuda suelta: recibo con su saldo.
+                if (f.liquidation_id && puedeLeerLiquidaciones) { await imprimirHojaDeCuenta(f.liquidation_id); return; }
+                const ap = cashPayables.find((p) => p.id === f.id);
+                if (ap) printCuentaStatement(f.agricultor, payableRows([ap]), "Recibo · cuenta por pagar");
+                else addToast("No se encontró la cuenta para imprimir", "error");
+              }}
+              onCambio={() => {
+                const id = dashboard.current_cash_register?.id;
+                return Promise.all([refreshPayables(), id ? refreshCaja(id) : Promise.resolve()]).catch(() => undefined);
+              }}
               recarga={`${cashPayables.length}-${round2(cashPayables.reduce((s, p) => s + Number(p.balance), 0))}`} />}
 
             {apHistorialAgr && (

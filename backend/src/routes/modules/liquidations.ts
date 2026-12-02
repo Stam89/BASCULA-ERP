@@ -16,6 +16,7 @@ import { getMatrizId } from "../../services/matriz.js";
 import { borrarPartesSinAsignar, crearParteDeLiquidacion } from "../../services/cosecha-por-asignar.js";
 import { precioDeBascula } from "../../utils/precio-bascula.js";
 import { pagarCuentasEnGrupo } from "./cash.js";
+import { editarRubrosLiquidacion, rubrosSchema } from "../../services/editar-rubros-liquidacion.js";
 
 export const liquidationsRouter = Router();
 
@@ -309,7 +310,7 @@ liquidationsRouter.post("/lote", asyncRoute(async (req, res) => {
 }));
 
 // Registra UNA liquidación dentro de la transacción recibida (la usan la ruta de una línea y la del lote).
-async function registrarLiquidacion(client: PoolClient, data: LiquidationInput, accionistaId: string | undefined) {
+export async function registrarLiquidacion(client: PoolClient, data: LiquidationInput, accionistaId: string | undefined) {
   const preview = await previewLiquidation(data, accionistaId, client);
   // El ingreso se liquida una sola vez y debe ser del agricultor indicado.
   let lotId = data.lot_id ?? null;
@@ -810,6 +811,16 @@ liquidationsRouter.put("/:id", asyncRoute(async (req, res) => {
   });
 
   res.json(result);
+}));
+
+// ✏️ Editar flete, cosechadora, báscula, fomento, anticipos y otros de una liquidación desde «Por pagar · mes a mes»
+// (pedido del dueño 2026-12-02). Es una corrección: solo con la clave del administrador. Cada rubro arrastra su cruce.
+liquidationsRouter.put("/:id/rubros", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const datos = rubrosSchema.parse(req.body);
+  const r = req as AuthenticatedRequest;
+  res.json(await inTransaction((client) => editarRubrosLiquidacion(client, {
+    liquidationId: String(req.params.id), accionistaId: r.accionistaId, datos, usuario: r.user?.id ?? null
+  })));
 }));
 
 // Aplicar anticipos pendientes del agricultor contra una liquidación ya realizada

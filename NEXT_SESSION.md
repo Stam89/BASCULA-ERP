@@ -1,6 +1,14 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-11-30
+Actualizado: 2026-12-02
+
+## ▶ 02/12 · Liquidaciones y «Por pagar · mes a mes»: visto directo, abono al liquidar, imprimir, editar rubros
+- Nueva liquidación: el ✓ del ticket (o tocar la fila de «Materia prima por liquidar») agrega o quita la línea al instante; ya no existe «+ Agregar seleccionados» (ni el estado `liqEntryMultiPick`). Helpers `alternarIngresoLiq` / `agregarIngresosLiq` / `filasNuevasLiq`.
+- «💵 Abono al liquidar (opcional)»: monto + 💵 Caja / 🏦 Banco (+ de la caja de qué socio). En 0 el neto completo va a Por Pagar (antes había que elegir «¿Se le paga ahora?»). Si cubre el neto manda `todo`. `medio_pago` siempre viaja (caja de efectivo + Banco → la caja pasa sola a MIXTA, regla de 20261108).
+- Botón principal «🖨️ Liquidar e imprimir» (+ «Liquidar sin imprimir»); en la pantalla de resultado, «🖨️ Imprimir comprobante» (`liqResultIds`, `imprimirLiquidacionesGuardadas`).
+- Mes a mes (`MatrizPorPagar`): se quitó el bloque de arriba «Pagar o abonar a un agricultor». Cada fila: «💵 Pagar / abonar» abre `PagarFilaModal` (abona ESA cuenta por `/cash/payables/pay-group`, Caja/Banco, comentario, «🖨️ Imprimir el recibo con el saldo que queda», «📄 Estado de cuenta completo») y, con la clave para corregir, «✏️ Editar» abre `EditarRubrosModal`.
+- `PUT /liquidations/:id/rubros` (requirePermiso ANULAR = clave) → `services/editar-rubros-liquidacion.ts`: flete/cosechadora ajustan su cuenta de Transporte (campo_servicios + espejo + `campo_sincronizar_cxp`) o de afuera, nunca bajo lo cobrado; si no tenían cuenta se elige destino. Báscula: pareja retencion_matriz CxP↔CxC. Fomento: revierte y re-abona a los MISMOS fomentos con saldo y fechas AL DÍA DE LA LIQUIDACIÓN (ajusta el traspaso de la renovación). Anticipos: devuelve o aplica la diferencia. Neto y CxP del agricultor = neto − ya abonado. Bloquea: varias cuentas en un rubro, saldo en contra, renovación con movimientos, cruce de fomento ya pagado, descuentos > bruto, neto < abonado.
+- Probado en la copia (16 casos en transacción con ROLLBACK + pantalla en servidor de prueba :4004 con usuario inventado). `registrarLiquidacion` quedó exportada (para pruebas).
 
 ## ▶ 01/12 · Fomentos: el abono baja el gasto adm. + editar a mano (PUBLICADO, commit 5ee3e2c)
 - Fórmula ÚNICA en la base (migración 20261157): `fomento_interes_entregas(id, corte)`, `fomento_gasto_adm(id, corte)` y `fomento_corte(status, liquidado_at)`. La usan SELECT_FOMENTO, el detalle, /intereses, liquidación, finanzas y resultado mensual. No volver a escribir la fórmula en línea.
