@@ -2475,7 +2475,7 @@ export function App() {
     const tic = () => setTicCorreccion((n) => n + 1);
     window.addEventListener(EVENTO_CORRECCION, tic);
     // Cada 20 s: el aviso de minutos y que los botones se escondan solos al vencer.
-    const reloj = window.setInterval(() => { if (msCorreccion() > 0 || document.querySelector(".corrBarra--abierta")) tic(); }, 20_000);
+    const reloj = window.setInterval(() => { if (msCorreccion() > 0 || document.querySelector(".corrTop--abierta")) tic(); }, 20_000);
     return () => { window.removeEventListener(EVENTO_CORRECCION, tic); window.clearInterval(reloj); };
   }, []);
   const [activeAccionistaId, setActiveAccionistaIdState] = useState<string | null>(() => getActiveAccionistaId());
