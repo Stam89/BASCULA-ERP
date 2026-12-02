@@ -7423,17 +7423,18 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .corrBarra__abrir { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text-muted); cursor: pointer; }
 .corrBarra__abrir:hover { color: var(--c-text); border-color: #b45309; }
 .corrBarra__clave { width: 110px; letter-spacing: 4px; font-size: 16px; padding: 4px 8px; }
-/* 2026-12-02: en la franja oscura de la izquierda (fija). Arriba de la pantalla solo en el celular. */
-.corrBarra--lateral { margin: 0 10px 8px; padding: 8px; border: 1px solid var(--c-sidebar-border); border-left: 3px solid #f59e0b; background: rgba(255,255,255,0.05); color: var(--c-sidebar-text); font-size: 12px; gap: 6px; }
-.corrBarra--lateral b { color: #fff; }
-.corrBarra--lateral .btnSecondary, .corrBarra--lateral .primary { padding: 4px 10px; font-size: 12px; }
-.corrBarra--lateral.corrBarra--cerrada { border: 0; background: transparent; padding: 0; justify-content: stretch; }
-.corrBarra--lateral .corrBarra__abrir { width: 100%; font-size: 13px; font-weight: 700; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(245,158,11,0.55); background: rgba(245,158,11,0.12); color: #fcd34d; text-align: left; }
-.corrBarra--lateral .corrBarra__abrir:hover { background: rgba(245,158,11,0.22); color: #fde68a; border-color: #f59e0b; }
-.corrBarra--lateral.corrBarra--abierta { border-left-color: #ef4444; background: rgba(239,68,68,0.14); color: #fecaca; }
-.corrBarra--lateral .corrBarra__clave { width: 100%; flex: 1 1 100%; }
-@media (min-width: 861px) { .corrBarra--arriba { display: none !important; } }
-@media (max-width: 860px) { .corrBarra--lateral { display: none !important; } }
+/* 2026-12-02: la clave para corregir va en la franja de arriba (fija), junto a «Actualizar». */
+.corrTop { border-color: rgba(245,158,11,0.7) !important; color: #f59e0b !important; font-weight: 700; white-space: nowrap; }
+.corrTop:hover { background: rgba(245,158,11,0.12); }
+.corrTop--abierta { border-color: #ef4444 !important; background: rgba(239,68,68,0.15) !important; color: #ef4444 !important; }
+.corrTopForm { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #f59e0b; border-radius: 10px; background: rgba(245,158,11,0.10); }
+.corrTopForm__clave { width: 74px; letter-spacing: 3px; font-size: 15px; padding: 5px 8px; }
+.corrTopForm .primary, .corrTopForm .btnSecondary { padding: 5px 9px; min-width: 0; }
+.corrTopForm { padding: 2px 4px; gap: 4px; }
+/* Para que el botón quepa en la misma línea en pantallas medianas: sin «Ctrl K» y la fecha sin el día de la semana. */
+@media (max-width: 1500px) { .topbarRight .busq-btn-kbd, .topbarDateDia { display: none; } }
+.topbarRight:has(.corrTopForm) .topbarDate, .topbarRight:has(.corrTopForm) .busq-btn-txt, .topbarRight:has(.corrTopForm) .topbarBtnTxt { display: none; }
+@media (max-width: 860px) { .topbarRight:has(.corrTopForm) > :not(.corrTopForm) { display: none !important; } }
 
 /* ── 2026-12-02 · Liquidación: abono rápido opcional y «Liquidar e imprimir» ── */
 .liqAbonoRapido__fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }

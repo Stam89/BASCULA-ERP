@@ -15558,9 +15558,6 @@ Motivo (obligatorio):`, ""));
             </div>
           );
         })()}
-        {activeTab !== "Mostrador" && (
-          <BarraCorregir lateral configurada={claveCorregir} isAdmin={isAdmin} avisar={addToast} onIrAConfig={() => irAConfig("🔒 Clave para corregir")} />
-        )}
         <div className="navSearchBox" style={{ padding: "0 10px 8px" }}>
           <input
             type="text"
@@ -15701,7 +15698,7 @@ Motivo (obligatorio):`, ""));
           </div>
           <div className="topbarRight">
             <span className="topbarDate">
-              {(() => { const t = new Date().toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long", year: "numeric" }); return t.charAt(0).toUpperCase() + t.slice(1); })()}
+              {(() => { const t = new Date().toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long", year: "numeric" }); const k = t.indexOf(", "); return k > 0 ? <><span className="topbarDateDia">{t.charAt(0).toUpperCase() + t.slice(1, k + 2)}</span>{t.slice(k + 2)}</> : t; })()}
             </span>
             <button
               className="btnSecondary"
@@ -15717,6 +15714,10 @@ Motivo (obligatorio):`, ""));
             >
               {loading ? "⟳" : "↻"} <span className="topbarBtnTxt">Actualizar</span>
             </button>
+            {/* 🔒 Clave para corregir en la franja de arriba, que se queda fija (pedido del dueño 2026-12-02). */}
+            {activeTab !== "Mostrador" && (
+              <BarraCorregir configurada={claveCorregir} isAdmin={isAdmin} avisar={addToast} onIrAConfig={() => irAConfig("🔒 Clave para corregir")} />
+            )}
             <button type="button" className="btnSecondary busq-btn" onClick={() => setBuscadorAbierto(true)} title="Buscar tickets, placas, nombres, lotes… (Ctrl+K)" aria-label="Buscar en el sistema">
               🔎 <span className="busq-btn-txt">Buscar</span> <kbd className="busq-btn-kbd">Ctrl K</kbd>
             </button>
@@ -15733,9 +15734,6 @@ Motivo (obligatorio):`, ""));
         </header>
         <div className="content">
         <BannerConexion conexion={conexionServidor} pendientes={pedidosEnCelular} onEnviarAhora={enviarPedidosAhora} />
-        {activeTab !== "Mostrador" && (
-          <BarraCorregir configurada={claveCorregir} isAdmin={isAdmin} avisar={addToast} onIrAConfig={() => irAConfig("🔒 Clave para corregir")} />
-        )}
         {pestanaSoloLectura && <div className="soloLecturaAviso" role="status">👁️ <strong>Solo lectura</strong> · puedes ver {tabLabel(activeTab)}, pero no registrar cambios.</div>}
 
         {/* 🛒 MOSTRADOR (pedido del dueño 2026-10-22): la tablet de báscula solo vende al detalle. La plata entra a la caja

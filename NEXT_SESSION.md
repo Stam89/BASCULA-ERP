@@ -2,8 +2,14 @@
 
 Actualizado: 2026-12-02
 
-## ▶ 02/12 noche · «🔒 Clave para corregir» en la barra oscura de la izquierda
-- Pedido del dueño: la barra lateral queda fija. `BarraCorregir lateral` se dibuja bajo el distintivo Matriz/Socio. En PC (>860 px) se esconde la de arriba; en el celular (menú cajón) sigue arriba de la pantalla.
+## ▶ 02/12 noche · «🔒 Corregir» en la FRANJA DE ARRIBA + ajuste de cuentas entre socios
+- El dueño aclaró que la quería en la franja de arriba, la que se queda fija; la barra lateral de 9c0a8f9 quedó descartada.
+- `BarraCorregir` es ahora un botón en `.topbarRight`, junto a Actualizar, en la PC y en el celular. Clases `.corrTop` y `.corrTopForm`.
+- Al escribir la clave se esconden la fecha y los textos de los otros botones. En el celular solo queda el cuadrito.
+- Con pantalla de 1500 px o menos se oculta «Ctrl K» y el día de la semana.
+- HECHO en datos reales, con respaldo previo:
+  - A lo que STALYN le debe a ROVINSON se le bajaron $17,556.00 sin caja. Fueron los saldos iniciales más viejos primero, en las dos caras; quedan $2,118.83.
+  - CEYRO le debe a STALYN $42,595.59 MÁS: un par AP/AR `saldo_inicial_socio` del 02/12. Total $43,865.09; neto $43,368.12.
 - En «mes a mes» las casillas vacías de rubros muestran «—». Con la clave abierta salen editables (verificado en la copia).
 
 ## ▶ 02/12 noche · «Por pagar · mes a mes»: descuentos y abonos editables EN la tabla
