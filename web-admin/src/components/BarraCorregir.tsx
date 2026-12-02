@@ -7,12 +7,16 @@ type Avisar = (msg: string, tipo?: "success" | "error" | "warn") => void;
 
 // 🔒 Arriba de cada pantalla (pedido del dueño 2026-12-01): «un espacio donde se pueda poner el código y salgan esas
 // opciones para corregir o modificar». Cerrada: un botón pequeño. Abierta: cuánto le queda y «Cerrar».
-export function BarraCorregir({ configurada, isAdmin, avisar, onIrAConfig }: {
+// 2026-12-02: el dueño la pidió en la franja oscura de la izquierda («esa se mantiene fija»): `lateral` la dibuja ahí,
+// compacta. En el celular (menú escondido) sigue arriba de la pantalla.
+export function BarraCorregir({ configurada, isAdmin, avisar, onIrAConfig, lateral = false }: {
   configurada: boolean | null;
   isAdmin: boolean;
   avisar: Avisar;
   onIrAConfig: () => void;
+  lateral?: boolean;
 }) {
+  const L = lateral ? " corrBarra--lateral" : " corrBarra--arriba";
   const [escribiendo, setEscribiendo] = useState(false);
   const [clave, setClave] = useState("");
   const [busy, setBusy] = useState(false);
@@ -22,7 +26,7 @@ export function BarraCorregir({ configurada, isAdmin, avisar, onIrAConfig }: {
   if (configurada === false) {
     if (!isAdmin) return null;
     return (
-      <div className="corrBarra" role="status">
+      <div className={"corrBarra" + L} role="status">
         🔒 <span>Para que <b>solo usted</b> pueda corregir, anular o eliminar, ponga una <b>clave para corregir</b>.</span>
         <button type="button" className="btnSecondary" onClick={onIrAConfig}>Poner la clave</button>
       </div>
@@ -32,7 +36,7 @@ export function BarraCorregir({ configurada, isAdmin, avisar, onIrAConfig }: {
   if (ms > 0) {
     const min = Math.ceil(ms / 60_000);
     return (
-      <div className="corrBarra corrBarra--abierta" role="status">
+      <div className={"corrBarra corrBarra--abierta" + L} role="status">
         🔓 <span><b>Corrección abierta</b> en este equipo · se cierra en {min} min</span>
         <button type="button" className="btnSecondary" onClick={() => cerrarCorreccion()}>🔒 Cerrar ya</button>
       </div>
@@ -61,7 +65,7 @@ export function BarraCorregir({ configurada, isAdmin, avisar, onIrAConfig }: {
 
   if (!escribiendo) {
     return (
-      <div className="corrBarra corrBarra--cerrada">
+      <div className={"corrBarra corrBarra--cerrada" + L}>
         <button type="button" className="corrBarra__abrir" onClick={() => setEscribiendo(true)}
           title="Escriba la clave del administrador para que aparezcan los botones de corregir, anular y eliminar">
           🔒 Clave para corregir
@@ -70,7 +74,7 @@ export function BarraCorregir({ configurada, isAdmin, avisar, onIrAConfig }: {
     );
   }
   return (
-    <form className="corrBarra" onSubmit={abrir}>
+    <form className={"corrBarra" + L} onSubmit={abrir}>
       🔒 <span>Clave del administrador:</span>
       <input type="password" inputMode="numeric" autoComplete="off" autoFocus maxLength={8} className="corrBarra__clave"
         value={clave} onChange={(e) => setClave(e.target.value.replace(/\D/g, ""))} aria-label="Clave para corregir" />
@@ -97,7 +101,7 @@ export function ConfigClaveCorregir({ configurada, avisar }: { configurada: bool
       cerrarCorreccion();
       marcarClaveConfigurada(true);
       setNueva(""); setRepetir("");
-      avisar("🔒 Clave para corregir guardada. Los botones de corregir quedan escondidos hasta escribirla arriba.", "success");
+      avisar("🔒 Clave para corregir guardada. Los botones de corregir quedan escondidos hasta escribirla en la barra de la izquierda.", "success");
     } catch (err) {
       avisar(err instanceof Error ? err.message : "No se pudo guardar", "error");
     } finally {
@@ -124,7 +128,7 @@ export function ConfigClaveCorregir({ configurada, avisar }: { configurada: bool
     <form onSubmit={guardar} style={{ display: "grid", gap: 10, maxWidth: 520 }}>
       <p className="muted" style={{ margin: 0 }}>
         Solo con esta clave se pueden <b>corregir, anular, eliminar o reabrir</b> registros (Secadoras, Producción, Caja,
-        Ventas, Báscula…). Arriba de cada pantalla sale <b>«🔒 Clave para corregir»</b>: se escribe ahí y los botones
+        Ventas, Báscula…). En la barra oscura de la izquierda (en el celular, arriba de la pantalla) sale <b>«🔒 Clave para corregir»</b>: se escribe ahí y los botones
         aparecen unos minutos en ese equipo, aunque sea el celular de un trabajador. Los trabajadores siguen registrando
         lo nuevo sin clave.
       </p>

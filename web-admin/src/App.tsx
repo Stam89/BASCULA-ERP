@@ -15558,6 +15558,9 @@ Motivo (obligatorio):`, ""));
             </div>
           );
         })()}
+        {activeTab !== "Mostrador" && (
+          <BarraCorregir lateral configurada={claveCorregir} isAdmin={isAdmin} avisar={addToast} onIrAConfig={() => irAConfig("🔒 Clave para corregir")} />
+        )}
         <div className="navSearchBox" style={{ padding: "0 10px 8px" }}>
           <input
             type="text"

@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-02
 
+## ▶ 02/12 noche · «🔒 Clave para corregir» en la barra oscura de la izquierda
+- Pedido del dueño: la barra lateral queda fija. `BarraCorregir lateral` se dibuja bajo el distintivo Matriz/Socio. En PC (>860 px) se esconde la de arriba; en el celular (menú cajón) sigue arriba de la pantalla.
+- En «mes a mes» las casillas vacías de rubros muestran «—». Con la clave abierta salen editables (verificado en la copia).
+
 ## ▶ 02/12 noche · «Por pagar · mes a mes»: descuentos y abonos editables EN la tabla
 - `web-admin/src/components/MatrizPorPagar.tsx`: con la clave para corregir, cada fila de liquidación tiene inputs en Flete, Cosechadora, Báscula, Fomento, Anticipos, Otros y Abono 1-3. Neto, saldo, totales y KPIs se recalculan al escribir; «✓ Guardar» (o Enter) y «↩︎». Orden al guardar: bajan abonos → PUT /liquidations/:id/rubros → suben abonos → abono nuevo (pay-group con la caja abierta, 💵/🏦). Flete o cosechadora NUEVOS abren la ventana ✏️ con lo escrito para elegir a quién se le debe. Sin clave: aviso 🔒 y la tabla como antes.
 - Backend `POST /cash/payables/:id/corregir-abono` (PERM ANULAR): anula ese pago (mismo día) y lo vuelve a registrar por el monto nuevo, mismo medio, en su caja si sigue abierta y en el día original; 0 = anular. Un pago que cubrió varias cuentas no se toca (se corrige en Caja). La lista mensual manda `movimiento_id` y `solo` por abono.

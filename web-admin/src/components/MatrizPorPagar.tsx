@@ -258,7 +258,7 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   };
 
   /** Campo numérico de la tabla (descuento o abono). */
-  const entrada = (f: Fila, valor: number, texto: string | undefined, poner: (t: string) => void, etiqueta: string, placeholder = "0.00") => (
+  const entrada = (f: Fila, valor: number, texto: string | undefined, poner: (t: string) => void, etiqueta: string, placeholder = "—") => (
     <input className="mz__in" type="number" inputMode="decimal" min="0" step="0.01"
       aria-label={`${etiqueta} de ${f.agricultor}`} disabled={guardandoFila === f.id}
       value={texto !== undefined ? texto : Math.abs(valor) > 0.004 ? r2(valor).toFixed(2) : ""} placeholder={placeholder}

@@ -7423,6 +7423,17 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .corrBarra__abrir { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text-muted); cursor: pointer; }
 .corrBarra__abrir:hover { color: var(--c-text); border-color: #b45309; }
 .corrBarra__clave { width: 110px; letter-spacing: 4px; font-size: 16px; padding: 4px 8px; }
+/* 2026-12-02: en la franja oscura de la izquierda (fija). Arriba de la pantalla solo en el celular. */
+.corrBarra--lateral { margin: 0 10px 8px; padding: 8px; border: 1px solid var(--c-sidebar-border); border-left: 3px solid #f59e0b; background: rgba(255,255,255,0.05); color: var(--c-sidebar-text); font-size: 12px; gap: 6px; }
+.corrBarra--lateral b { color: #fff; }
+.corrBarra--lateral .btnSecondary, .corrBarra--lateral .primary { padding: 4px 10px; font-size: 12px; }
+.corrBarra--lateral.corrBarra--cerrada { border: 0; background: transparent; padding: 0; justify-content: stretch; }
+.corrBarra--lateral .corrBarra__abrir { width: 100%; font-size: 13px; font-weight: 700; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(245,158,11,0.55); background: rgba(245,158,11,0.12); color: #fcd34d; text-align: left; }
+.corrBarra--lateral .corrBarra__abrir:hover { background: rgba(245,158,11,0.22); color: #fde68a; border-color: #f59e0b; }
+.corrBarra--lateral.corrBarra--abierta { border-left-color: #ef4444; background: rgba(239,68,68,0.14); color: #fecaca; }
+.corrBarra--lateral .corrBarra__clave { width: 100%; flex: 1 1 100%; }
+@media (min-width: 861px) { .corrBarra--arriba { display: none !important; } }
+@media (max-width: 860px) { .corrBarra--lateral { display: none !important; } }
 
 /* ── 2026-12-02 · Liquidación: abono rápido opcional y «Liquidar e imprimir» ── */
 .liqAbonoRapido__fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
