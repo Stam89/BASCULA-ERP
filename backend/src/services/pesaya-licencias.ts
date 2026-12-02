@@ -35,7 +35,8 @@ export function base32(bytes: Uint8Array): string {
 
 /** El código que muestra la tablet: 8 letras/números de base32, sin guiones ni espacios. */
 export function normalizarCodigoTablet(texto: string): string {
-  const limpio = String(texto ?? "").toUpperCase().replace(/[^A-Z2-7]/g, "");
+  // En base32 no hay 0, 1 ni 8: si los escriben es la O, la I o la B (en la tablet «6AO2» se lee como «6A02»).
+  const limpio = String(texto ?? "").toUpperCase().replace(/0/g, "O").replace(/1/g, "I").replace(/8/g, "B").replace(/[^A-Z2-7]/g, "");
   if (limpio.length !== 8) throw new Error("El código de la tablet tiene 8 letras o números (por ejemplo ABCD-EF23).");
   return limpio;
 }

@@ -31,6 +31,8 @@ describe("licencias de PesaYa", () => {
   it("lee el código de la tablet con guion, espacios o minúsculas", () => {
     expect(normalizarCodigoTablet(" abcd-ef23 ")).toBe("ABCDEF23");
     expect(() => normalizarCodigoTablet("ABC")).toThrow();
+    expect(normalizarCodigoTablet("XPRE-6A02")).toBe("XPRE6AO2");
+    expect(normalizarCodigoTablet("1B8C-DE23")).toBe("IBBCDE23");
   });
 
   it("el código lleva la fecha y una firma que la llave pública comprueba", () => {
