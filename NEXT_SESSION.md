@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-02
 
+## ▶ 02/12 tarde · Vista previa al imprimir en la PC + venta detalle con efectivo y transferencia
+- Impresión (`web-admin/src/impresion.ts`, ajuste versión 3): en la PC (no Android/iPhone) «Al imprimir» queda por defecto en 👁️ «Ver antes de imprimir», y lo que estaba en «imprimir sin preguntar» pasó a vista previa una vez. En la tablet y el celular sigue igual. Se cambia por documento en 🖨️ Impresoras.
+- Venta detalle: casilla «💵🏦 Pagó una parte en efectivo y otra por transferencia» (con «Pagó todo» o «Pagó una parte»). El backend (`pago_banco` en POST /sales/retail) registra lo cobrado en EFECTIVO y luego hace el traspaso interno EFECTIVO→BANCO enlazado («Parte por transferencia de la venta detalle VEN-…»). Una caja solo de efectivo pasa a MIXTA; una solo de banco la rechaza. El ticket muestra efectivo y transferencia. Si se anula la venta, el traspaso se anula aparte.
+- Pendiente del dueño: confirmar si se cambia el stock inicial de STALYN al 30/11 con la foto nueva (0.11 61.43, corriente 51.61, 3/4 81.53, fino 25.90, polvillo 168.80; Jara y rechazo igual). No se tocó nada.
+
 ## ▶ 02/12 · Liquidaciones y «Por pagar · mes a mes»: visto directo, abono al liquidar, imprimir, editar rubros
 - Nueva liquidación: el ✓ del ticket (o tocar la fila de «Materia prima por liquidar») agrega o quita la línea al instante; ya no existe «+ Agregar seleccionados» (ni el estado `liqEntryMultiPick`). Helpers `alternarIngresoLiq` / `agregarIngresosLiq` / `filasNuevasLiq`.
 - «💵 Abono al liquidar (opcional)»: monto + 💵 Caja / 🏦 Banco (+ de la caja de qué socio). En 0 el neto completo va a Por Pagar (antes había que elegir «¿Se le paga ahora?»). Si cubre el neto manda `todo`. `medio_pago` siempre viaja (caja de efectivo + Banco → la caja pasa sola a MIXTA, regla de 20261108).

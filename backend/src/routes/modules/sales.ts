@@ -98,6 +98,9 @@ const retailSaleInputSchema = z.object({
   mode: z.enum(["DOLARES", "LIBRA", "QQ"]),
   input_amount: z.number().positive(),
   medio: z.enum(["EFECTIVO", "BANCO"]).optional(),
+  // 💵🏦 Pagó una parte en efectivo y otra por transferencia (pedido del dueño 2026-12-02): cuánto fue por el banco.
+  // Lo cobrado entra en efectivo y esta parte pasa al banco de la caja (traspaso interno enlazado).
+  pago_banco: z.number().positive().max(100000000).optional(),
   // Día de la venta, si no es hoy (la hoja de Caja).
   fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   // «¿De quién es el arroz?»: la caja (casi siempre la Matriz) vende arroz de OTRO socio. La venta y el inventario son
@@ -507,9 +510,20 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
   if (body.por_asignar && (dueno || body.a_cuenta)) {
     throw new ApiError(400, "«Decidir después» no se carga a la cuenta de la persona: para eso elige de quién es el arroz.");
   }
+  const pagoBanco = round2(Number(body.pago_banco ?? 0));
+  if (pagoBanco > 0) {
+    if (body.a_cuenta) throw new ApiError(400, "Una venta a su cuenta no entra a la caja: no lleva transferencia.");
+    const cobradoAhora = aCredito ? round2(Number(body.pagado ?? 0)) : totalVenta;
+    if (pagoBanco > cobradoAhora + 0.005) {
+      throw new ApiError(400, `La transferencia (${dinero(pagoBanco)}) no puede ser más de lo que paga ahora (${dinero(cobradoAhora)}).`);
+    }
+    body.medio = "EFECTIVO"; // todo entra primero en efectivo; luego la parte del banco pasa al banco
+  }
   const result = await inTransaction(async (client) => {
     const fechaVenta = await fechaValidaDeCaja(client, body.cash_register_id, body.fecha);
+    if (pagoBanco > 0) await prepararCajaParaTransferencia(client, body.cash_register_id);
     const hecha = await ventaDetalleSegunPago(client);
+    if (pagoBanco > 0) await pasarParteAlBanco(client, body.cash_register_id, pagoBanco, hecha, req as AuthenticatedRequest);
     // Otro día: el dinero, la venta y su salida de inventario quedan en ese día.
     if (fechaVenta) {
       await fecharMovimientosDeCaja(client, body.cash_register_id, fechaVenta);
@@ -581,6 +595,39 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
     return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name };
   }
 }));
+
+// 💵🏦 Pago repartido: la caja tiene que llevar efectivo y banco. Una caja solo de efectivo pasa a mixta (como cuando
+// entra un cobro por transferencia); una caja solo de banco no recibe efectivo.
+async function prepararCajaParaTransferencia(client: PoolClient, cashRegisterId: string) {
+  const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1 FOR UPDATE", [cashRegisterId])).rows[0];
+  if (!caja) throw new ApiError(404, "Caja no disponible.");
+  if (caja.tipo === "BANCO") throw new ApiError(400, "Esta caja es solo de banco: no recibe la parte en efectivo.");
+  if (caja.tipo === "EFECTIVO") {
+    await client.query("UPDATE cash_movements SET medio = 'EFECTIVO' WHERE cash_register_id = $1 AND medio IS NULL", [cashRegisterId]);
+    await client.query(
+      `UPDATE cash_registers SET tipo = 'MIXTO', opening_balance_cash = COALESCE(opening_balance_cash, opening_balance, 0),
+              opening_balance_bank = COALESCE(opening_balance_bank, 0) WHERE id = $1`, [cashRegisterId]);
+  }
+}
+
+// La parte que llegó por transferencia sale del efectivo y entra al banco de la misma caja (dos líneas enlazadas, como
+// «Depósito del efectivo al banco»: anular una anula las dos). El total de la caja no cambia.
+async function pasarParteAlBanco(
+  client: PoolClient, cashRegisterId: string, monto: number,
+  hecha: { sale_number?: string; customer_name?: string }, req: AuthenticatedRequest
+) {
+  const txt = `Parte por transferencia de la venta detalle${hecha.sale_number ? ` ${hecha.sale_number}` : ""} · ${hecha.customer_name ?? "cliente"}`;
+  const sale = (await client.query(
+    `INSERT INTO cash_movements (cash_register_id, movement, category, amount, description, medio, reference_type, created_by)
+     VALUES ($1, 'EXPENSE', 'TRASPASO_INTERNO', $2, $3, 'EFECTIVO', 'traspaso_interno', $4) RETURNING id`,
+    [cashRegisterId, monto, txt, req.user?.id ?? null]
+  )).rows[0];
+  await client.query(
+    `INSERT INTO cash_movements (cash_register_id, movement, category, amount, description, medio, reference_type, reference_id, created_by)
+     VALUES ($1, 'INCOME', 'TRASPASO_INTERNO', $2, $3, 'BANCO', 'traspaso_interno', $4, $5)`,
+    [cashRegisterId, monto, txt, sale.id, req.user?.id ?? null]
+  );
+}
 
 async function crearVentaInterna(
   client: PoolClient,

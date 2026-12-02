@@ -7457,3 +7457,8 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .mzEdit__campo small.muted { font-weight: 400; font-size: 11.5px; line-height: 1.3; }
 .mzEdit__antes { color: #b45309; font-weight: 600; font-size: 11px; }
 .mzEdit__destino { border: 1px dashed var(--c-border-strong); border-radius: 8px; padding: 6px; }
+
+/* 💵🏦 Venta detalle: una parte en efectivo y otra por transferencia (2026-12-02). */
+.vdPago__mixto { display: grid; gap: 6px; margin-top: 6px; }
+.vdPago__check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.vdPago__check input { width: 18px; height: 18px; }

@@ -9240,7 +9240,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     type ACuenta = { tipo: "AGRICULTOR"; aplicado: number; anticipo: number; total: number; de: string } | { tipo: "FOMENTO"; fomento: string; total: number; de: string };
     let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta };
     try {
-      exigirMedio(cajaEsMixta && v.pagado !== 0);
+      // 💵🏦 Pago repartido: lo cobrado entra en efectivo y la parte de la transferencia pasa al banco (no se pregunta).
+      exigirMedio(cajaEsMixta && v.pagado !== 0 && !v.pago_banco);
       venta = await apiPost<typeof venta>("/sales/retail", {
         items: v.lineas.length > 1
           ? v.lineas.map((l) => ({ product_id: l.product_id, warehouse_id: finishedWarehouse.id, quantity_qq: l.qq, total_amount: l.total, product_name: l.producto }))
@@ -9249,6 +9250,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         dueno_id: duenoVenta,
         por_asignar: porAsignar || undefined,
         pagado: v.pagado,
+        pago_banco: v.pago_banco,
         cash_register_id: registerId,
         product_id: v.product_id,
         warehouse_id: finishedWarehouse.id,
@@ -9257,7 +9259,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         price_per_pound: v.precioLibra,
         mode: v.modo,
         input_amount: v.cantidad,
-        medio: cajaEsMixta ? medioOperacion : dashboard.current_cash_register?.tipo === "BANCO" ? "BANCO" : "EFECTIVO",
+        medio: v.pago_banco ? "EFECTIVO" : cajaEsMixta ? medioOperacion : dashboard.current_cash_register?.tipo === "BANCO" ? "BANCO" : "EFECTIVO",
         product_name: v.producto,
         buyer: v.comprador
       });
@@ -9278,6 +9280,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       (ac?.tipo === "AGRICULTOR" ? ` · 🌾 a su cuenta con ${ac.de}${ac.aplicado > 0 ? `: se descontaron ${money(ac.aplicado)} de lo que se le debe` : ""}${ac.anticipo > 0 ? ` · ${money(ac.anticipo)} se descuentan en su próxima liquidación` : ""}` : "") +
       (ac?.tipo === "FOMENTO" ? ` · 🌱 cargado a su fomento con ${ac.de}` : "") +
       (porAsignar ? " · 🕒 por asignar: al cierre decide de quién es el arroz" : "") +
+      (v.pago_banco ? ` · 💵 ${money(Math.round(((cr ? cr.pagado : v.total) - v.pago_banco) * 100) / 100)} en efectivo y 🏦 ${money(v.pago_banco)} por transferencia` : "") +
       (cr ? ` · 📝 ${cr.pagado > 0 ? `pagó ${money(cr.pagado)} y ` : ""}queda debiendo ${money(cr.debe)} a ${cr.de} (Por Cobrar)` : "") +
       (venta.dueno ? ` · arroz de ${venta.dueno}: salió de su inventario${(venta.se_lo_debes ?? 0) > 0 ? ` y le debes ${money(venta.se_lo_debes ?? 0)}` : ""}` : ""), "success");
     // Ticket térmico 80mm (comprobante de mostrador): las libras que se entregan (el cálculo ya las deja enteras por dólares).
@@ -9293,6 +9296,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       cantidad: v.modo === "QQ" ? qqStr : lbTicket(v.libras),
       precioUnitario: v.precioAplicado,
       ...(cr ? { pagado: cr.pagado, debe: cr.debe } : {}),
+      ...(v.pago_banco ? { efectivo: Math.round(((cr ? cr.pagado : v.total) - v.pago_banco) * 100) / 100, transferencia: v.pago_banco } : {}),
       ...(v.lineas.length > 1 ? { lineas: v.lineas.map((l) => ({ producto: l.producto, libras: lbTicket(l.libras), total: l.total })) } : {}),
       ...(ac ? { nota: ac.tipo === "AGRICULTOR" ? "A su cuenta de agricultor" : "Cargado a su fomento" } : {})
     });
@@ -9364,6 +9368,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     lineas?: Array<{ producto: string; libras: string; total: number }>;
     /** Forma de pago especial (a su cuenta / fomento). */
     nota?: string;
+    /** 💵🏦 Pago repartido: cuánto en efectivo y cuánto por transferencia. */
+    efectivo?: number; transferencia?: number;
   }) {
     const enQQ = t.unidad === "QQ";
     const esc = (s: string | null | undefined) => (s ?? "").replace(/</g, "&lt;");
@@ -9419,6 +9425,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         ${enQQ ? `<div class="row"><span class="k">Equivale a:</span> <span>${esc(t.libras)} lb</span></div>` : ""}
         <div class="tot"><span>TOTAL</span><span>${money(t.total)}</span></div>
         ${t.nota ? `<div class="row" style="font-weight:700"><span>${esc(t.nota)}</span></div>` : ""}
+        ${t.transferencia ? `<div class="row"><span class="k">En efectivo:</span> <span>${money(t.efectivo ?? 0)}</span></div>
+        <div class="row"><span class="k">Por transferencia:</span> <span>${money(t.transferencia)}</span></div>` : ""}
         ${t.debe != null && t.debe > 0.005 ? `<div class="row"><span class="k">Pagó:</span> <span>${money(t.pagado ?? 0)}</span></div>
         <div class="row" style="font-weight:900;font-size:15px"><span>QUEDA DEBIENDO:</span> <span>${money(t.debe)}</span></div>` : ""}
         <div class="foot">${appSettings?.receipt_footer?.trim() ? esc(appSettings.receipt_footer.trim()) : "¡Gracias por su compra!<br>Vuelva pronto 🌾"}</div>

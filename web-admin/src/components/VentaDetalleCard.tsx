@@ -44,6 +44,8 @@ export type VentaDetalleRegistro = VentaDetalleCalculo & {
   lineas: LineaVD[];
   /** 🌾 A cuenta de la persona: AGRICULTOR (se descuenta de lo que se le debe) o FOMENTO (se suma a su fomento). */
   a_cuenta?: "AGRICULTOR" | "FOMENTO";
+  /** 💵🏦 Parte que pagó por transferencia (el resto de lo cobrado fue en efectivo). */
+  pago_banco?: number;
 };
 
 const MODOS: Array<{ modo: ModoVentaDetalle; label: string }> = [
@@ -89,6 +91,9 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   // 📝 ¿Cómo paga? (pedido del dueño 2026-10-21): todo ahora, fiado, o una parte y el resto queda debiendo.
   const [formaPago, setFormaPago] = useState<FormaPago>("todo");
   const [pagadoTxt, setPagadoTxt] = useState("");
+  // 💵🏦 Una parte en efectivo y otra por transferencia (pedido del dueño 2026-12-02).
+  const [conTransferencia, setConTransferencia] = useState(false);
+  const [bancoTxt, setBancoTxt] = useState("");
   // 🛒 Productos ya agregados a esta venta (el de arriba es el que se está escribiendo).
   const [lineas, setLineas] = useState<LineaVD[]>([]);
   const enviandoRef = useRef(false); // candado contra el doble Enter
@@ -178,6 +183,11 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     if (formaPago === "parte" && !(Number(pagadoAhora) > 0 && Number(pagadoAhora) < totalVenta)) {
       onAviso(`Escribe cuánto pagó ahora (más de $0 y menos de ${money(totalVenta)})`); return;
     }
+    const cobradoAhora = pagadoAhora ?? totalVenta;
+    const pagoBanco = conTransferencia && (formaPago === "todo" || formaPago === "parte") ? Math.round(Number(bancoTxt) * 100) / 100 : 0;
+    if (conTransferencia && (formaPago === "todo" || formaPago === "parte") && !(pagoBanco > 0 && pagoBanco <= cobradoAhora + 0.005)) {
+      onAviso(`Escribe cuánto pagó por transferencia (más de $0 y hasta ${money(cobradoAhora)})`); return;
+    }
     const primera = todas[0];
     enviandoRef.current = true;
     setEnviando(true);
@@ -188,6 +198,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         lineas: todas,
         ...(formaPago === "cuenta" ? { a_cuenta: "AGRICULTOR" as const } : formaPago === "fomento" ? { a_cuenta: "FOMENTO" as const } : {}),
         ...(pagadoAhora !== undefined ? { pagado: pagadoAhora } : {}),
+        ...(pagoBanco > 0 ? { pago_banco: pagoBanco } : {}),
         comprador: {
           full_name: persona?.full_name ?? nombreCliente,
           ...(persona?.customer_id ? { customer_id: persona.customer_id } : {}),
@@ -204,6 +215,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         setDescuentoTxt("");
         setFormaPago("todo");
         setPagadoTxt("");
+        setConTransferencia(false);
+        setBancoTxt("");
         setLineas([]);
         productoRef.current?.focus();
       }
@@ -394,6 +407,33 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             <input type="number" inputMode="decimal" min="0" step="0.01" value={pagadoTxt} placeholder="0.00" onChange={(e) => setPagadoTxt(e.target.value)} />
           </label>
         )}
+        {(formaPago === "todo" || formaPago === "parte") && (() => {
+          const totalVenta = Math.round(([...lineas.map((l) => l.total), calculo && hayCantidad ? calculo.total : 0]).reduce((s, x) => s + x, 0) * 100) / 100;
+          const cobra = formaPago === "parte" ? Math.max(0, Math.min(Number(pagadoTxt) || 0, totalVenta)) : totalVenta;
+          const banco = Math.max(0, Math.min(Number(bancoTxt) || 0, cobra));
+          return (
+            <div className="vdPago__mixto">
+              <label className="vdPago__check">
+                <input type="checkbox" checked={conTransferencia} onChange={(e) => { setConTransferencia(e.target.checked); if (!e.target.checked) setBancoTxt(""); }} />
+                <span>💵🏦 Pagó una parte en efectivo y otra por transferencia</span>
+              </label>
+              {conTransferencia && (
+                <>
+                  <label className="vdPago__monto">
+                    <span>¿Cuánto por transferencia?</span>
+                    <input type="number" inputMode="decimal" min="0" step="0.01" value={bancoTxt} placeholder="0.00" onChange={(e) => setBancoTxt(e.target.value)} />
+                  </label>
+                  {cobra > 0 && (
+                    <p className="vdPago__info">
+                      💵 En efectivo <b>{money(Math.round((cobra - banco) * 100) / 100)}</b> · 🏦 Por transferencia <b>{money(banco)}</b>
+                      {Number(bancoTxt) > cobra + 0.005 ? <> · <b style={{ color: "#b91c1c" }}>la transferencia pasa de {money(cobra)}</b></> : null}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
         {(formaPago === "cuenta" || formaPago === "fomento") && (
           <p className="vdPago__info">
             {formaPago === "cuenta"

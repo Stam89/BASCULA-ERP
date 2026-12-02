@@ -79,7 +79,12 @@ export type AjusteImpresora = {
   version?: number;
 };
 
-export const AJUSTE_DEFECTO: AjusteImpresora = { directo: false, letra: 100, margen: "normal", docs: {}, version: 2 };
+export const AJUSTE_DEFECTO: AjusteImpresora = { directo: false, letra: 100, margen: "normal", docs: {}, version: 3 };
+
+/** 👁️ En la PC todo documento se ve ANTES de imprimir (pedido del dueño 2026-12-02); en la tablet y el celular sale
+ *  directo como antes. Cada documento se puede cambiar en 🖨️ Impresoras. */
+const ES_PC = typeof navigator !== "undefined" && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+const AL_REGISTRAR_DEFECTO: AlRegistrar = ES_PC ? "VISTA" : "IMPRIMIR";
 
 const CLAVE = "bascula-erp:impresora";
 
@@ -104,7 +109,13 @@ export function leerAjusteImpresora(): AjusteImpresora {
         if (doc && docs[id].salida !== "RAWBT") docs[id] = { ...docs[id], papel: doc.papel };
       }
     }
-    return { directo: !!a.directo, letra: Number(a.letra) || 100, margen: a.margen === "minimo" ? "minimo" : "normal", docs, version: 2 };
+    // Versión 3 (2026-12-02): en la PC lo que estaba en «imprimir sin preguntar» pasa a «ver antes de imprimir».
+    if ((a.version ?? 1) < 3 && ES_PC) {
+      for (const id of Object.keys(docs)) {
+        if (!docs[id].alRegistrar || docs[id].alRegistrar === "IMPRIMIR") docs[id] = { ...docs[id], alRegistrar: "VISTA" };
+      }
+    }
+    return { directo: !!a.directo, letra: Number(a.letra) || 100, margen: a.margen === "minimo" ? "minimo" : "normal", docs, version: 3 };
   } catch {
     return AJUSTE_DEFECTO;
   }
@@ -127,7 +138,8 @@ export function ajusteDe(id: string, a: AjusteImpresora = leerAjusteImpresora())
     salida: guardado?.salida === "RAWBT" && esRollo(papel) ? "RAWBT" : guardado?.salida === "DIRECTA" && guardado.impresora ? "DIRECTA" : "VENTANA",
     copias: Math.max(1, Math.min(5, Math.round(guardado?.copias || 1))),
     impresora: guardado?.salida === "DIRECTA" ? guardado.impresora : undefined,
-    alRegistrar: guardado?.alRegistrar === "VISTA" || guardado?.alRegistrar === "PREGUNTAR" || guardado?.alRegistrar === "NO" ? guardado.alRegistrar : "IMPRIMIR",
+    alRegistrar: guardado?.alRegistrar === "VISTA" || guardado?.alRegistrar === "PREGUNTAR" || guardado?.alRegistrar === "NO" || guardado?.alRegistrar === "IMPRIMIR"
+      ? guardado.alRegistrar : AL_REGISTRAR_DEFECTO,
     orientacion: guardado?.orientacion === "HORIZONTAL" ? "HORIZONTAL" : "VERTICAL"
   };
 }
