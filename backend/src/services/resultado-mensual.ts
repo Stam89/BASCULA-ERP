@@ -339,10 +339,8 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
   // en el mes, por operación (misma fórmula del módulo Fomentos).
   const fomentos = (await db.query(
     `SELECT a.name AS operacion,
-            SUM(CASE WHEN fe.es_saldo_anterior THEN fe.valor * f.renta * COALESCE(fe.meses_interes_fijo, 0)
-                     ELSE fe.valor * f.renta / 30.0 * GREATEST(LEAST(f.liquidado_at::date, COALESCE(fe.interes_hasta, f.liquidado_at::date)) - fe.fecha, 0) END)::float AS interes
+            SUM(fomento_gasto_adm(f.id, f.liquidado_at::date))::float AS interes
        FROM fomentos f
-       JOIN fomento_entregas fe ON fe.fomento_id = f.id
        JOIN accionistas a ON a.id = f.accionista_id
       WHERE f.liquidado_at IS NOT NULL AND ${enMes("f.liquidado_at")}
       GROUP BY a.name ORDER BY a.name`,

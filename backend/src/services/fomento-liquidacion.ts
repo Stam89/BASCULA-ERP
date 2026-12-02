@@ -11,15 +11,7 @@ import { ApiError } from "../http/error-handler.js";
 const SALDO_FOMENTO_SQL = `
   SELECT GREATEST(ROUND(
     COALESCE((SELECT SUM(fe.valor) FROM fomento_entregas fe WHERE fe.fomento_id = f.id), 0)
-    + COALESCE((SELECT SUM(
-        CASE WHEN fe.es_saldo_anterior
-             THEN fe.valor * f.renta * COALESCE(fe.meses_interes_fijo, 0)
-             ELSE fe.valor * f.renta / 30.0 * GREATEST(
-               LEAST((CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                     THEN f.liquidado_at::date ELSE CURRENT_DATE END), COALESCE(fe.interes_hasta, (CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                     THEN f.liquidado_at::date ELSE CURRENT_DATE END))) - fe.fecha, 0)
-        END)
-                FROM fomento_entregas fe WHERE fe.fomento_id = f.id), 0)
+    + COALESCE(fomento_gasto_adm(f.id, fomento_corte(f.status::text, f.liquidado_at)), 0)
     - COALESCE((SELECT SUM(fp.valor) FROM fomento_pagos fp WHERE fp.fomento_id = f.id), 0)
   , 2), 0)::float AS saldo
   FROM fomentos f WHERE f.id = $1`;

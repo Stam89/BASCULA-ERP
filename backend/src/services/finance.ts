@@ -303,10 +303,8 @@ export async function getEstadoResultados(
   // Interés de los fomentos a los que se les hizo la cuenta en el período (misma fórmula que el módulo Fomentos):
   // mientras el fomento sigue activo ese interés todavía no se ha ganado.
   const interesFomentos = await client.query(
-    `SELECT COALESCE(SUM(CASE WHEN fe.es_saldo_anterior THEN fe.valor * f.renta * COALESCE(fe.meses_interes_fijo, 0)
-                              ELSE fe.valor * f.renta / 30.0 * GREATEST(LEAST(f.liquidado_at::date, COALESCE(fe.interes_hasta, f.liquidado_at::date)) - fe.fecha, 0) END), 0) AS v
+    `SELECT COALESCE(SUM(fomento_gasto_adm(f.id, f.liquidado_at::date)), 0) AS v
        FROM fomentos f
-       JOIN fomento_entregas fe ON fe.fomento_id = f.id
       WHERE f.accionista_id = $1 AND f.liquidado_at IS NOT NULL AND f.liquidado_at::date BETWEEN $2 AND $3`,
     rango
   );

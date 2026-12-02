@@ -116,29 +116,18 @@ export const SELECT_FOMENTO = `
     ROUND(f.cuadras * 800, 2) AS monto_limite,
     COALESCE(e.total_pedido, 0) AS total_pedido,
     COALESCE(p.total_pagado, 0) AS total_pagado,
-    -- Interés HÍBRIDO: suma por fila (ver subconsulta e.gasto_adm) — filas normales
-    -- por días + filas de saldo arrastrado con N meses fijos.
-    COALESCE(e.gasto_adm, 0) AS gasto_adm,
+    -- Gasto administrativo: UNA fórmula en la base (migración 20261157): por días (los abonos restan a la entrega más
+    -- vieja desde su fecha) + saldo arrastrado con meses fijos, o el puesto a mano (fomentos.gasto_adm_manual).
+    -- REGLA DE ORO: el reloj se detiene el día de la cuenta (fomento_corte).
+    COALESCE(g.gasto_adm, 0) AS gasto_adm,
     ROUND(f.cuadras * 800 - COALESCE(e.total_pedido, 0), 2) AS falta_por_pedir,
-    ROUND(COALESCE(e.total_pedido, 0) + COALESCE(e.gasto_adm, 0) - COALESCE(p.total_pagado, 0), 2) AS deuda_total,
+    ROUND(COALESCE(e.total_pedido, 0) + COALESCE(g.gasto_adm, 0) - COALESCE(p.total_pagado, 0), 2) AS deuda_total,
     CASE WHEN f.cuadras * 800 - COALESCE(e.total_pedido, 0) > 0
          THEN 'HABILITADO' ELSE 'DESABILITADO' END AS estado_credito
   FROM fomentos f
   LEFT JOIN (
-    SELECT
-      fomento_id,
-      SUM(valor) AS total_pedido,
-      -- REGLA DE ORO: el reloj del interés se detiene el día que el arroz entró a
-      -- la planta. Si el fomento está en cierre (CERRADO_LIQUIDACION) se usa su
-      -- liquidado_at como corte; si sigue activo, la fecha actual.
-      SUM(CASE WHEN fe.es_saldo_anterior
-               THEN fe.valor * f2.renta * COALESCE(fe.meses_interes_fijo, 0)
-               ELSE fe.valor * f2.renta / 30.0 * GREATEST(
-                    LEAST((CASE WHEN f2.status = 'CERRADO_LIQUIDACION' AND f2.liquidado_at IS NOT NULL
-                          THEN f2.liquidado_at::date ELSE CURRENT_DATE END), COALESCE(fe.interes_hasta, (CASE WHEN f2.status = 'CERRADO_LIQUIDACION' AND f2.liquidado_at IS NOT NULL
-                          THEN f2.liquidado_at::date ELSE CURRENT_DATE END))) - fe.fecha, 0) END) AS gasto_adm
-    FROM fomento_entregas fe
-    JOIN fomentos f2 ON f2.id = fe.fomento_id
+    SELECT fomento_id, SUM(valor) AS total_pedido
+    FROM fomento_entregas
     GROUP BY fomento_id
   ) e ON e.fomento_id = f.id
   LEFT JOIN (
@@ -146,6 +135,7 @@ export const SELECT_FOMENTO = `
     FROM fomento_pagos
     GROUP BY fomento_id
   ) p ON p.fomento_id = f.id
+  CROSS JOIN LATERAL (SELECT fomento_gasto_adm(f.id, fomento_corte(f.status::text, f.liquidado_at)) AS gasto_adm) g
 `;
 
 fomentosRouter.get("/", asyncRoute(async (req, res) => {
@@ -221,9 +211,7 @@ fomentosRouter.get("/intereses", asyncRoute(async (req, res) => {
        LEFT JOIN LATERAL (
          SELECT SUM(fe.valor) FILTER (WHERE NOT fe.es_saldo_anterior) AS capital,
                 SUM(fe.valor) FILTER (WHERE fe.es_saldo_anterior) AS saldo_anterior,
-                SUM(CASE WHEN fe.es_saldo_anterior
-                         THEN fe.valor * c.renta * COALESCE(fe.meses_interes_fijo, 0)
-                         ELSE fe.valor * c.renta / 30.0 * GREATEST(LEAST(c.corte, COALESCE(fe.interes_hasta, c.corte)) - fe.fecha, 0) END) AS interes
+                fomento_gasto_adm(c.id, c.corte) AS interes
            FROM fomento_entregas fe WHERE fe.fomento_id = c.id
        ) e ON true
        LEFT JOIN LATERAL (
@@ -255,8 +243,7 @@ fomentosRouter.get("/intereses", asyncRoute(async (req, res) => {
        FROM fomentos f
        LEFT JOIN LATERAL (
          SELECT sum(fe.valor) AS capital,
-                sum(CASE WHEN fe.es_saldo_anterior THEN fe.valor * f.renta * COALESCE(fe.meses_interes_fijo, 0)
-                         ELSE fe.valor * f.renta / 30.0 * GREATEST(LEAST(CURRENT_DATE, COALESCE(fe.interes_hasta, CURRENT_DATE)) - fe.fecha, 0) END) AS interes
+                fomento_gasto_adm(f.id, CURRENT_DATE) AS interes
            FROM fomento_entregas fe WHERE fe.fomento_id = f.id
        ) e ON true
        LEFT JOIN LATERAL (SELECT sum(fp.valor) AS pagado FROM fomento_pagos fp WHERE fp.fomento_id = f.id) p ON true
@@ -766,25 +753,17 @@ fomentosRouter.get("/:id", asyncRoute(async (req, res) => {
 
   const [entregas, pagos, liquidaciones] = await Promise.all([
     pool.query(
-      `SELECT e.*,
-        GREATEST(
-          LEAST((CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                THEN f.liquidado_at::date ELSE CURRENT_DATE END), COALESCE(e.interes_hasta, (CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                THEN f.liquidado_at::date ELSE CURRENT_DATE END))) - e.fecha, 0) AS dias_corte,
-        ROUND(CASE WHEN e.es_saldo_anterior
-                   THEN e.valor * f.renta * COALESCE(e.meses_interes_fijo, 0)
-                   ELSE e.valor * f.renta / 30.0 * GREATEST(
-                        LEAST((CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                              THEN f.liquidado_at::date ELSE CURRENT_DATE END), COALESCE(e.interes_hasta, (CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                              THEN f.liquidado_at::date ELSE CURRENT_DATE END))) - e.fecha, 0) END, 2) AS interes,
-        ROUND(e.valor + CASE WHEN e.es_saldo_anterior
-                   THEN e.valor * f.renta * COALESCE(e.meses_interes_fijo, 0)
-                   ELSE e.valor * f.renta / 30.0 * GREATEST(
-                        LEAST((CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                              THEN f.liquidado_at::date ELSE CURRENT_DATE END), COALESCE(e.interes_hasta, (CASE WHEN f.status = 'CERRADO_LIQUIDACION' AND f.liquidado_at IS NOT NULL
-                              THEN f.liquidado_at::date ELSE CURRENT_DATE END))) - e.fecha, 0) END, 2) AS suman
+      // Gasto adm. de cada entrega con la fórmula única (los abonos restan a la más vieja desde su fecha).
+      `WITH x AS (
+         SELECT * FROM fomento_interes_entregas($1,
+           (SELECT fomento_corte(status::text, liquidado_at) FROM fomentos WHERE id = $1))
+       )
+       SELECT e.*,
+        COALESCE(x.dias, 0) AS dias_corte,
+        ROUND(COALESCE(x.interes, 0), 2) AS interes,
+        ROUND(e.valor + COALESCE(x.interes, 0), 2) AS suman
        FROM fomento_entregas e
-       JOIN fomentos f ON f.id = e.fomento_id
+       LEFT JOIN x ON x.entrega_id = e.id
        WHERE e.fomento_id = $1
        ORDER BY e.fecha`,
       [req.params.id]
@@ -1338,6 +1317,90 @@ fomentosRouter.post("/:id/pagos", asyncRoute(async (req, res) => {
   });
 
   res.status(201).json(result);
+}));
+
+// ✏️ Corregir un ABONO (fecha, valor o detalle). Pedido del dueño 2026-12-01. Igual que las entregas: con la clave o el
+// permiso «Fomentos: eliminar». Los pagos de una liquidación o un traspaso son la cuenta misma: esos no. Si entró a la caja,
+// el valor no se toca aquí (se anula en Caja y se registra de nuevo); la fecha y el detalle sí.
+fomentosRouter.patch("/:id/pagos/:pagoId", requirePermiso("ANULAR", "FOMENTO_ELIMINAR"), asyncRoute(async (req, res) => {
+  const accionistaId = getAccionistaId(req);
+  const body = z.object({
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    valor: z.number().positive().max(10_000_000).optional(),
+    concepto: z.string().trim().max(450).nullable().optional()
+  }).parse(req.body);
+  const fomentoId = String(req.params.id);
+  const pagoId = String(req.params.pagoId);
+  await inTransaction(async (client) => {
+    const fom = (await client.query<{ liquidado_at: string | null }>(
+      "SELECT liquidado_at FROM fomentos WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [fomentoId, accionistaId]
+    )).rows[0];
+    if (!fom) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
+    if (fom.liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: sus abonos ya no se corrigen.");
+    const p = (await client.query<{ valor: string; liquidation_id: string | null; concepto: string | null }>(
+      "SELECT valor, liquidation_id, concepto FROM fomento_pagos WHERE id = $2 AND fomento_id = $1 FOR UPDATE", [fomentoId, pagoId]
+    )).rows[0];
+    if (!p) throw new ApiError(404, "Abono no encontrado en este fomento");
+    if (p.liquidation_id || (p.concepto ?? "").startsWith("Traspaso a fomento nuevo")) {
+      throw new ApiError(409, "Este pago salió de la cuenta (liquidación): se corrige desde la liquidación, no aquí.");
+    }
+    const hoy = new Date().toISOString().slice(0, 10);
+    if (body.fecha && (body.fecha < "2000-01-01" || body.fecha > hoy)) throw new ApiError(400, "La fecha del abono no puede ser futura.");
+    const cambiaValor = body.valor !== undefined && Math.abs(body.valor - Number(p.valor)) > 0.004;
+    if (cambiaValor) {
+      const mov = await client.query(
+        `SELECT 1 FROM cash_movements
+          WHERE reference_type = 'fomento_pagos' AND reference_id = $1 AND reversal_of IS NULL AND reversed_at IS NULL LIMIT 1`,
+        [pagoId]
+      );
+      if (mov.rowCount) throw new ApiError(409, "Este abono entró a la caja: para cambiar el valor anule su movimiento en Caja y regístrelo de nuevo. La fecha y el detalle sí se pueden corregir aquí.");
+    }
+    await client.query(
+      `UPDATE fomento_pagos
+          SET fecha = COALESCE($3::date, fecha), valor = $4,
+              concepto = CASE WHEN $5::boolean THEN NULLIF($6, '') ELSE concepto END
+        WHERE id = $2 AND fomento_id = $1`,
+      [fomentoId, pagoId, body.fecha ?? null, cambiaValor ? body.valor : p.valor, body.concepto !== undefined, body.concepto ?? null]
+    );
+    if (cambiaValor) {
+      // Lo abonado no puede pasar de lo que debe (entregas + gasto adm.).
+      const d = (await client.query<{ deuda_total: string }>(`${SELECT_FOMENTO} WHERE f.id = $1`, [fomentoId])).rows[0];
+      if (Number(d.deuda_total) < -0.005) throw new ApiError(400, "Con ese valor el abono pasa de lo que debe el agricultor.");
+    }
+  });
+  const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);
+  res.json(full.rows[0]);
+}));
+
+// ✋ Si un abono baja o no el gasto administrativo (viene marcado). Mismo permiso que cambiar el gasto adm.
+fomentosRouter.patch("/:id/pagos/:pagoId/baja-interes", requirePermiso("FOMENTO_GASTO_ADM", "EDITAR_PRECIOS"), asyncRoute(async (req, res) => {
+  const accionistaId = getAccionistaId(req);
+  const { baja } = z.object({ baja: z.boolean() }).parse(req.body);
+  const fomentoId = String(req.params.id);
+  await inTransaction(async (client) => {
+    const fom = (await client.query("SELECT liquidado_at FROM fomentos WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [fomentoId, accionistaId])).rows[0];
+    if (!fom) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
+    if (fom.liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: su gasto administrativo quedó cerrado.");
+    const r = await client.query("UPDATE fomento_pagos SET baja_interes = $3 WHERE id = $2 AND fomento_id = $1", [fomentoId, req.params.pagoId, baja]);
+    if (!r.rowCount) throw new ApiError(404, "Abono no encontrado en este fomento");
+  });
+  const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);
+  res.json(full.rows[0]);
+}));
+
+// ✋ Gasto administrativo del fomento puesto A MANO (null = volver al calculado). Pedido del dueño 2026-12-01.
+fomentosRouter.patch("/:id/gasto-adm-manual", requirePermiso("FOMENTO_GASTO_ADM", "EDITAR_PRECIOS"), asyncRoute(async (req, res) => {
+  const accionistaId = getAccionistaId(req);
+  const { monto } = z.object({ monto: z.number().min(0).max(10_000_000).nullable() }).parse(req.body);
+  const fomentoId = String(req.params.id);
+  await inTransaction(async (client) => {
+    const fom = (await client.query("SELECT liquidado_at FROM fomentos WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [fomentoId, accionistaId])).rows[0];
+    if (!fom) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
+    if (fom.liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: su gasto administrativo quedó cerrado.");
+    await client.query("UPDATE fomentos SET gasto_adm_manual = $2 WHERE id = $1", [fomentoId, monto === null ? null : Math.round(monto * 100) / 100]);
+  });
+  const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);
+  res.json(full.rows[0]);
 }));
 
 fomentosRouter.delete("/:fomentoId/pagos/:id", requirePermiso("FOMENTO_ELIMINAR"), asyncRoute(async (req, res) => {

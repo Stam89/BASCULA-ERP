@@ -1699,6 +1699,8 @@ type Fomento = {
   estado_credito: "HABILITADO" | "DESABILITADO";
   modo_interes?: "DINAMICO" | "FIJO_1_MES" | "MANUAL";
   interes_fijo_monto?: number | null;
+  /** Gasto administrativo puesto a mano (null = el calculado). */
+  gasto_adm_manual?: number | string | null;
 };
 
 // Caja › Fomentos: en la caja de la Matriz también salen los fomentos de los socios (GET /fomentos/para-caja).
@@ -1729,6 +1731,8 @@ type FomentoPago = {
   concepto: string | null;
   created_at: string;
   liquidation_id?: string | null;
+  /** ¿Este abono baja el gasto administrativo desde su fecha? (viene marcado) */
+  baja_interes?: boolean;
 };
 
 type FomentoLiquidacionRef = { liquidation_number: string; created_at: string; gross_amount: number; quintals: number; price_per_quintal: number; flete: number; cosechadora: number; bascula: number; abono_fomento: number };
@@ -3971,6 +3975,10 @@ export function App() {
   // ✏️ Corregir una entrega de fomento (fecha, valor, detalle) — pedido del dueño 2026-12-01.
   const [editarEntrega, setEditarEntrega] = useState<{ fomentoId: string; entregaId: string; fecha: string; valor: string; concepto: string; valorAntes: number; fechaAntes: string } | null>(null);
   const [guardandoEntrega, setGuardandoEntrega] = useState(false);
+  // ✏️ Corregir un abono, y ✋ gasto adm. a mano (pedido del dueño 2026-12-01).
+  const [editarPago, setEditarPago] = useState<{ fomentoId: string; pagoId: string; fecha: string; valor: string; concepto: string; valorAntes: number; fechaAntes: string } | null>(null);
+  const [gastoManualInput, setGastoManualInput] = useState<string | null>(null);
+  const [fomentoAjusteBusy, setFomentoAjusteBusy] = useState(false);
   const [borrandoEntrega, setBorrandoEntrega] = useState(false);
   const [fomentoFilter, setFomentoFilter] = useState<"TODOS"|"ACTIVOS"|"NO ACTIVOS"|"APROBADOS"|"ARCHIVADOS">("TODOS");
   const [fomentoSearch, setFomentoSearch] = useState("");
@@ -10185,6 +10193,22 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     await loadFomentoDetalle(fomentoDetalle.id);
     await refreshFomentos();
     if (dashboard.current_cash_register?.id) await refreshCaja(dashboard.current_cash_register.id);
+  }
+
+  async function ajusteFomento(fomentoId: string, ruta: string, cuerpo: unknown, ok: string) {
+    setFomentoAjusteBusy(true);
+    try {
+      await apiPatch(`/fomentos/${fomentoId}${ruta}`, cuerpo);
+      await loadFomentoDetalle(fomentoId);
+      await refreshFomentos();
+      addToast(ok, "success");
+      return true;
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "No se pudo guardar", "error");
+      return false;
+    } finally {
+      setFomentoAjusteBusy(false);
+    }
   }
 
   async function deleteFomentoPago(fomentoId: string, pagoId: string) {
@@ -24112,6 +24136,42 @@ Motivo (obligatorio):`, ""));
                           )}
                         </>
                       )}
+                      {/* ✋ Gasto adm. a mano */}
+                      {(() => {
+                        const manual = fomentoDetalle.gasto_adm_manual != null && fomentoDetalle.gasto_adm_manual !== "";
+                        const cerrado = !!fomentoDetalle.liquidado_at;
+                        if (gastoManualInput !== null) {
+                          return (
+                            <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                              <span style={{ fontSize: 12, fontWeight: 600 }}>Gasto adm. a mano $</span>
+                              <input type="number" step="0.01" min="0" autoFocus value={gastoManualInput} onChange={(e) => setGastoManualInput(e.target.value)}
+                                style={{ width: 100, padding: "3px 6px", borderRadius: 5, border: "1px solid #d1d5db", fontSize: 13 }} />
+                              <button type="button" disabled={fomentoAjusteBusy || gastoManualInput.trim() === "" || Number(gastoManualInput) < 0}
+                                onClick={async () => { if (await ajusteFomento(fomentoDetalle.id, "/gasto-adm-manual", { monto: round2(Number(gastoManualInput)) }, `✋ Gasto adm. puesto a mano: ${money(round2(Number(gastoManualInput)))}`)) setGastoManualInput(null); }}
+                                style={{ background: "var(--c-brand)", color: "#fff", border: "none", borderRadius: 5, padding: "3px 10px", cursor: "pointer", fontSize: 12, fontWeight: 700 }}>Guardar</button>
+                              <button type="button" onClick={() => setGastoManualInput(null)}
+                                style={{ background: "none", border: "1px solid #d1d5db", borderRadius: 5, padding: "3px 8px", cursor: "pointer", fontSize: 12 }}>Cancelar</button>
+                            </span>
+                          );
+                        }
+                        return (
+                          <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                            {manual && <span style={{ fontSize: 12, fontWeight: 700, color: "#92400e" }}>✋ Gasto adm. a mano: {money(Number(fomentoDetalle.gasto_adm_manual))}</span>}
+                            {canGastoAdmFomento && !cerrado && (
+                              <button type="button" disabled={fomentoAjusteBusy} title="Poner a mano el gasto administrativo de este fomento"
+                                onClick={() => setGastoManualInput(String(round2(Number(fomentoDetalle.gasto_adm) || 0)))}
+                                style={{ background: "none", border: "1px solid #fcd34d", borderRadius: 5, padding: "3px 8px", cursor: "pointer", fontSize: 11, color: "#92400e" }}>
+                                ✋ {manual ? "Cambiar" : "Gasto adm. a mano"}
+                              </button>
+                            )}
+                            {canGastoAdmFomento && !cerrado && manual && (
+                              <button type="button" disabled={fomentoAjusteBusy} title="Volver a calcularlo solo"
+                                onClick={() => { ajusteFomento(fomentoDetalle.id, "/gasto-adm-manual", { monto: null }, "Gasto adm.: vuelve a calcularse solo").catch(() => undefined); }}
+                                style={{ background: "none", border: "1px solid #d1d5db", borderRadius: 5, padding: "3px 8px", cursor: "pointer", fontSize: 11 }}>↺ Calculado</button>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Resumen */}
@@ -24206,12 +24266,25 @@ Motivo (obligatorio):`, ""));
                               <td style={{ padding: "4px 8px", whiteSpace: "nowrap" }}>
                                 {p.fecha?.slice(0, 10) ?? "—"}
                                 <small style={{ display: "block", color: "#15803d", maxWidth: 170, whiteSpace: "normal" }}>{p.concepto || "Abono del agricultor"}</small>
+                                {!p.liquidation_id && !(p.concepto ?? "").startsWith("Traspaso a fomento nuevo") && (
+                                  <label title="Si está marcado, desde la fecha del abono esa parte ya no cobra gasto administrativo (resta a la entrega más vieja)."
+                                    style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 10.5, color: p.baja_interes === false ? "#b45309" : "#15803d", cursor: canGastoAdmFomento && !fomentoDetalle.liquidado_at ? "pointer" : "default" }}>
+                                    <input type="checkbox" checked={p.baja_interes !== false} disabled={!canGastoAdmFomento || !!fomentoDetalle.liquidado_at || fomentoAjusteBusy}
+                                      onChange={(ev) => { ajusteFomento(fomentoDetalle.id, `/pagos/${p.id}/baja-interes`, { baja: ev.target.checked }, ev.target.checked ? "📉 Este abono baja el gasto adm." : "Este abono ya no baja el gasto adm.").catch(() => undefined); }} />
+                                    {p.baja_interes === false ? "no baja el gasto adm." : "baja el gasto adm."}
+                                  </label>
+                                )}
                               </td>
                               <td></td><td></td><td></td>
                               <td style={{ padding: "4px 8px", textAlign: "right", color: "#15803d", fontWeight: 700 }}>−{money(Number(p.valor))}</td>
                               <td></td>
                               <td style={{ padding: "4px 8px", textAlign: "right", color: "#15803d", fontWeight: 700 }}>−{money(Number(p.valor))}</td>
                               <td style={{ padding: "4px 8px" }}>
+                                {(canAnular || canEliminarFomento) && !p.liquidation_id && !fomentoDetalle.liquidado_at && !(p.concepto ?? "").startsWith("Traspaso a fomento nuevo") && (
+                                  <button type="button" title="Corregir fecha, valor o detalle de este abono"
+                                    onClick={() => setEditarPago({ fomentoId: fomentoDetalle.id, pagoId: p.id, fecha: p.fecha?.slice(0, 10) ?? "", valor: String(Number(p.valor)), concepto: p.concepto ?? "", valorAntes: Number(p.valor), fechaAntes: p.fecha?.slice(0, 10) ?? "" })}
+                                    style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14 }}>✏️</button>
+                                )}
                                 {canEliminarFomento && !p.liquidation_id && (
                                   <button type="button" title="Eliminar abono"
                                     onClick={() => deleteFomentoPago(fomentoDetalle.id, p.id).catch((e) => addToast(e instanceof Error ? e.message : "No se pudo eliminar el pago", "error"))}
@@ -24231,7 +24304,8 @@ Motivo (obligatorio):`, ""));
                           return (
                             <tfoot>
                               <tr style={{ fontWeight: 700, borderTop: "2px solid #e5e7eb" }}>
-                                <td colSpan={3} style={{ padding: "4px 8px" }}>{abonado > 0 ? "TOTAL ENTREGADO" : "TOTALES"}</td>
+                                <td colSpan={3} style={{ padding: "4px 8px" }}>{abonado > 0 ? "TOTAL ENTREGADO" : "TOTALES"}
+                                  {fomentoDetalle.gasto_adm_manual != null && fomentoDetalle.gasto_adm_manual !== "" && <small style={{ display: "block", color: "#92400e", fontWeight: 600 }}>✋ Gasto adm. puesto a mano</small>}</td>
                                 <td></td><td></td>
                                 <td style={celda}>{money(entregado)}</td>
                                 <td style={{ ...celda, color: "#b45309" }}>{money(gasto)}</td>
@@ -24263,6 +24337,49 @@ Motivo (obligatorio):`, ""));
                         })()}
                       </table>
                     </div>
+
+                    {/* ✏️ Corregir un abono */}
+                    {editarPago && (() => {
+                      const ed = editarPago;
+                      const valorNum = Number(ed.valor);
+                      const valido = /^\d{4}-\d{2}-\d{2}$/.test(ed.fecha) && valorNum > 0;
+                      const guardar = async () => {
+                        if (!valido) return;
+                        if (await ajusteFomento(ed.fomentoId, `/pagos/${ed.pagoId}`, { fecha: ed.fecha, valor: round2(valorNum), concepto: ed.concepto.trim() || null },
+                          `✏️ Abono corregido: ${money(round2(valorNum))} del ${ed.fecha.split("-").reverse().join("/")}`)) setEditarPago(null);
+                      };
+                      return (
+                        <div onClick={() => !fomentoAjusteBusy && setEditarPago(null)}
+                          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 16 }}>
+                          <form onClick={(ev) => ev.stopPropagation()} className="formPanel" style={{ maxWidth: 420, width: "100%", margin: 0, display: "grid", gap: 10 }}
+                            onSubmit={(ev) => { ev.preventDefault(); void guardar(); }}>
+                            <h3 style={{ margin: 0, color: "#15803d" }}>✏️ Corregir abono</h3>
+                            <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                              Antes: <b>{money(ed.valorAntes)}</b> del <b>{ed.fechaAntes.split("-").reverse().join("/")}</b>. La deuda y el gasto administrativo se recalculan solos.
+                            </p>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>Fecha del abono
+                              <input type="date" required value={ed.fecha} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)}
+                                onChange={(ev) => setEditarPago({ ...ed, fecha: ev.target.value })}
+                                style={{ display: "block", width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 2 }} />
+                            </label>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>Valor ($)
+                              <input type="number" required step="0.01" min="0.01" inputMode="decimal" value={ed.valor}
+                                onChange={(ev) => setEditarPago({ ...ed, valor: ev.target.value })}
+                                style={{ display: "block", width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 2 }} />
+                            </label>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>Detalle
+                              <input value={ed.concepto} maxLength={450} placeholder="Abono"
+                                onChange={(ev) => setEditarPago({ ...ed, concepto: ev.target.value })}
+                                style={{ display: "block", width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 2 }} />
+                            </label>
+                            <div className="buttonRow">
+                              <button type="button" onClick={() => setEditarPago(null)} disabled={fomentoAjusteBusy}>Cancelar</button>
+                              <button type="submit" className="primary" disabled={fomentoAjusteBusy || !valido}>{fomentoAjusteBusy ? "Guardando…" : "Guardar corrección"}</button>
+                            </div>
+                          </form>
+                        </div>
+                      );
+                    })()}
 
                     {/* ✏️ Corregir una entrega */}
                     {editarEntrega && (() => {
@@ -24569,7 +24686,8 @@ Motivo (obligatorio):`, ""));
                 if (meses != null) return round2(Number(e.valor) * renta * meses);
                 return round2(Number(e.valor) * renta / 30 * obtenerDiasEntregaFomento(fomentoDetalle, e));
               };
-              const total = entregas.reduce((a, e) => a + interesDe(e, e.es_saldo_anterior && e.meses_interes_fijo != null ? Number(e.meses_interes_fijo) : null), 0);
+              // Lo vigente viene del servidor (ya cuenta los abonos y el gasto puesto a mano); las otras opciones son estimadas.
+              const total = Number(fomentoDetalle.gasto_adm) || 0;
               return (
                 <div className="modalOverlay" onClick={() => !fomentoInteresFijoBusy && setFomentoInteresFijoModalOpen(false)}>
                   <div className="modalCard interesFijoModal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
@@ -24620,7 +24738,7 @@ Motivo (obligatorio):`, ""));
                                 <option key={m} value={m}>{m} {m === 1 ? "mes fijo" : "meses fijos"} ({money(interesDe(e, m))})</option>
                               ))}
                             </select>
-                            <b className="interesFijoModal__int">{money(interesDe(e, meses))}</b>
+                            <b className="interesFijoModal__int">{money(Number(e.interes ?? interesDe(e, meses)))}</b>
                           </div>
                         );
                       })}
