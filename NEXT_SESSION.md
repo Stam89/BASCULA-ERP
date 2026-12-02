@@ -87,7 +87,7 @@ Actualizado: 2026-11-30
   * FALLA ARREGLADA: en PesaYa el cierre del día daba ERROR «N tickets todavía no llegan al ERP» (countPendingErpSync cuenta todo lo no enviado).
     `erpEnUso()` / `pendientesErpReales()` en MainActivity; `DailyClosingPolicy.Input.erpEnUso`; sin sección Red/ERP en «Revisar todo», sin aviso
     del ERP en «lo que hay que revisar», sin cuadros Conexión y Fotos en el menú, Versión dice que las da el vendedor. DailyClosingPolicyTest 7/7 (javac, las 2 marcas).
-  * Firma de vendedor: `AndroidStudioProjects\BASCULAirma-pesaya\crear-firma-pesaya.ps1` (keytool; la contraseña la escribe el dueño; guarda
+  * Firma de vendedor: `AndroidStudioProjects\BASCULA\firma-pesaya\crear-firma-pesaya.ps1` (keytool; la contraseña la escribe el dueño; guarda
     `C:\BASCULA-Respaldos\PesaYa\pesaya-vendedor.jks`, se niega a crear otra) y `firmar-pesaya.ps1` (zipalign + apksigner → Documentos\PesaYa\PesaYa-vX.apk).
     Venderla como RELEASE (`assemblePesayaRelease`): la debug deja entrar con run-as y saltarse la licencia. Para probar en emulador firmar con una llave de prueba del scratchpad.
   * FALTA (de noche): compilar CEYRO y PesaYa debug + PesaYa release, probar en emulador (ticket con dirección en blanco, cierre del día, menú), copiar a la fuente, manual con capturas.
