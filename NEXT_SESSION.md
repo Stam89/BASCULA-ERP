@@ -2,6 +2,12 @@
 
 Actualizado: 2026-11-30
 
+## ▶ 01/12 · Fomentos: el abono baja el gasto adm. + editar a mano (PUBLICADO, commit 5ee3e2c)
+- Fórmula ÚNICA en la base (migración 20261157): `fomento_interes_entregas(id, corte)`, `fomento_gasto_adm(id, corte)` y `fomento_corte(status, liquidado_at)`. La usan SELECT_FOMENTO, el detalle, /intereses, liquidación, finanzas y resultado mensual. No volver a escribir la fórmula en línea.
+- Desde la fecha del abono el gasto corre solo sobre lo que queda: el abono resta a la entrega más vieja (FIFO); lo que sobra es crédito para entregas siguientes. Pagos de liquidación y «Traspaso a fomento nuevo» no cuentan.
+- A mano: casilla «baja el gasto adm.» por abono (`fomento_pagos.baja_interes`, viene marcada), «✋ Cambiar / ↺ Calculado» del gasto (`fomentos.gasto_adm_manual`) — ambos con permiso FOMENTO_GASTO_ADM o EDITAR_PRECIOS; ✏️ del abono (fecha/valor/detalle) con la clave o FOMENTO_ELIMINAR; si entró a Caja el valor no se cambia.
+- Sin abonos da lo mismo que antes (49 fomentos reales comparados; BELEN PIZA subió 1 centavo porque la cuenta exacta es $34.125).
+
 ## ▶ 01/12 noche · Datos de arranque de STALYN y corregir entregas de fomento
 - Fomentos: ✏️ por entrega (PATCH /fomentos/:id/entregas/:entregaId, clave o PERM:FOMENTO_ELIMINAR; valor bloqueado si movió caja). Commit 88e69d2.
 - Import de fomentos: COALESCE($4::numeric,0) (límite con centavos daba 22P02). Commit 23528fa.
