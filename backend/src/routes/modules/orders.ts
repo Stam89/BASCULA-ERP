@@ -226,6 +226,8 @@ ordersRouter.post("/", asyncRoute(async (req, res) => {
     created_by: z.string().uuid().optional(),
     // Forma de pago acordada al tomar el pedido (la Cola la trae puesta al despachar).
     payment_method: z.enum(["CASH", "TRANSFER", "CARD", "CHECK", "CREDIT"]).optional(),
+    // 💵🏦 Con transferencia o cheque: cuánto da en efectivo (entra a la caja al despachar).
+    efectivo_parte: z.number().nonnegative().max(100000000).nullable().optional(),
     items: z.array(orderItemSchema).min(1),
     // 📴 Pedido tomado SIN CONEXIÓN en el celular: llave única del celular (si el envío se repite, se devuelve el
     // mismo pedido) y cuándo se tomó.
@@ -251,11 +253,11 @@ ordersRouter.post("/", asyncRoute(async (req, res) => {
     await validarRespaldoDelPedido(client, accionistaId, body.items);
     const total = round2(body.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0));
     const order = await client.query(
-      `INSERT INTO sales_orders (order_number, customer_id, accionista_id, delivery_date, notes, total_amount, created_by, payment_method, client_key, tomado_sin_conexion_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO sales_orders (order_number, customer_id, accionista_id, delivery_date, notes, total_amount, created_by, payment_method, client_key, tomado_sin_conexion_at, efectivo_parte)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING *`,
       [nextCode("PED"), body.customer_id, accionistaId, body.delivery_date ?? null, body.notes ?? null, total, body.created_by ?? null, body.payment_method ?? null,
-       body.client_key ?? null, body.tomado_sin_conexion_at ?? null]
+       body.client_key ?? null, body.tomado_sin_conexion_at ?? null, efectivoParteValido(body.payment_method, body.efectivo_parte, total)]
     );
     for (const item of body.items) {
       await client.query(
@@ -657,6 +659,7 @@ ordersRouter.put("/:id", asyncRoute(async (req, res) => {
     delivery_date: z.string().optional(),
     notes: z.string().optional(),
     payment_method: z.enum(["CASH", "TRANSFER", "CARD", "CHECK", "CREDIT"]).optional(),
+    efectivo_parte: z.number().nonnegative().max(100000000).nullable().optional(),
     items: z.array(orderItemSchema).min(1),
     // 🔁 Pasar el pedido a OTRO socio (pedido del dueño 2026-11-10): su inventario lo respalda y la cuenta por cobrar es suya.
     nuevo_dueno_id: z.string().uuid().optional(),
@@ -704,7 +707,9 @@ ordersRouter.put("/:id", asyncRoute(async (req, res) => {
       }
     }
     if (body.payment_method) {
-      await client.query("UPDATE sales_orders SET payment_method = $2 WHERE id = $1", [req.params.id, body.payment_method]);
+      const totalNuevo = round2(body.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0));
+      await client.query("UPDATE sales_orders SET payment_method = $2, efectivo_parte = $3 WHERE id = $1",
+        [req.params.id, body.payment_method, efectivoParteValido(body.payment_method, body.efectivo_parte, totalNuevo)]);
     }
     if (body.fecha) await ponerFechaPedido(client, req.params.id as string, body.fecha);
 
@@ -926,6 +931,15 @@ async function separarSaldoDelPedido(
   };
 }
 
+// 💵🏦 Parte en efectivo de un pedido: solo con transferencia o cheque, y menos que el total.
+function efectivoParteValido(metodo: string | undefined, valor: number | null | undefined, total: number): number | null {
+  const v = round2(Number(valor ?? 0));
+  if (!(v > 0)) return null;
+  if (metodo !== "TRANSFER" && metodo !== "CHECK") throw new ApiError(400, "La parte en efectivo va con la forma de pago Transferencia o Cheque.");
+  if (v >= total - 0.005) throw new ApiError(400, "Si paga todo en efectivo, elige la forma de pago Efectivo.");
+  return v;
+}
+
 // Despachar y cobrar: el pedido se convierte en venta en UNA transacción.
 // Si algo falla (stock, caja), el pedido sigue PENDIENTE y se puede reintentar.
 ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
@@ -943,7 +957,7 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     // 💵🏦 Transferencia (o cheque) con una parte en EFECTIVO (pedido del dueño 2026-12-02): esa parte entra ya a la
     // caja (cash_register_id) y el resto sigue «por confirmar».
-    efectivo_ahora: z.number().positive().max(100000000).optional()
+    efectivo_ahora: z.number().nonnegative().max(100000000).optional()
   }).parse(req.body);
   if (body.flete) validarFleteVenta(body.flete);
   const fechaDespacho = fechaDespachoValida(body.fecha);
@@ -957,9 +971,12 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     throw new ApiError(400, "Abre una caja para cobrar el pedido (o despáchalo a crédito).");
   }
 
-  const efectivoAhora = porConfirmar && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? 0)) : 0;
+  // Sin dato en el despacho: la parte en efectivo que anotó quien tomó el pedido.
+  const anotado = body.efectivo_ahora === undefined && porConfirmar
+    ? Number((await pool.query("SELECT efectivo_parte FROM sales_orders WHERE id = $1", [req.params.id])).rows[0]?.efectivo_parte ?? 0) : 0;
+  const efectivoAhora = porConfirmar && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? anotado)) : 0;
   if (body.efectivo_ahora && !porConfirmar) throw new ApiError(400, "La parte en efectivo va con la forma de pago Transferencia o Cheque.");
-  if (efectivoAhora > 0 && !body.cash_register_id) throw new ApiError(400, "Abre una caja para recibir la parte en efectivo.");
+  if (efectivoAhora > 0 && !body.cash_register_id) throw new ApiError(400, "Este pedido trae una parte en efectivo: abre una caja para recibirla.");
 
   const result = await inTransaction(async (client) => {
     if (efectivoAhora > 0) {

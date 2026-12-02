@@ -1428,6 +1428,8 @@ type SalesOrder = {
   notes: string | null;
   // Forma de pago acordada al tomar el pedido (CASH/TRANSFER/CARD/CHECK/CREDIT). null = pedido viejo.
   payment_method?: string | null;
+  /** 💵🏦 Con transferencia o cheque: la parte que da en efectivo (la anota quien toma el pedido). */
+  efectivo_parte?: string | number | null;
   total_amount: string | number;
   sale_id: string | null;
   sale_number: string | null;
@@ -4262,6 +4264,10 @@ export function App() {
   // Forma de pago que se escoge al TOMAR el pedido (la Cola de Despachos la trae puesta).
   // Forma de pago del pedido: EN BLANCO hasta que se elija (pedido del dueño: se enviaban de contado los que eran a crédito).
   const [pedidoFormaPago, setPedidoFormaPago] = useState("");
+  // 💵🏦 Transferencia o cheque con una parte en efectivo (pedido del dueño 2026-12-02): la anota quien toma el pedido.
+  const [pedidoEfectivo, setPedidoEfectivo] = useState("");
+  const efectivoDelPedido = () => (pedidoFormaPago === "TRANSFER" || pedidoFormaPago === "CHECK") && Number(pedidoEfectivo) > 0
+    ? Math.round(Number(pedidoEfectivo) * 100) / 100 : null;
   const [saleLineForm, setSaleLineForm] = useState({
     product_id: "",
     presentation_id: "",
@@ -13981,6 +13987,7 @@ Motivo (obligatorio):`, ""));
       fecha: pedidoFecha && pedidoFecha !== hoyLocal() ? pedidoFecha : undefined,
       created_by: authUser?.id,
       payment_method: pedidoFormaPago,
+      efectivo_parte: efectivoDelPedido(),
       items
     };
     try {
@@ -13988,6 +13995,7 @@ Motivo (obligatorio):`, ""));
       if (ES_CLIENTE_TEMPORAL(selectedCustomerId)) throw new Error(SIN_CONEXION);
       pedido = await apiPost<{ order_number: string; total_amount: string | number; created_at?: string }>("/orders", datosPedido, { ...ventaOpts, silencioSinConexion: true });
       setPedidoFormaPago("");
+      setPedidoEfectivo("");
     } catch (e) {
       if (!(e instanceof Error && e.message === SIN_CONEXION)) throw e;
       // 📴 SIN CONEXIÓN: el pedido queda en este celular y se envía solo cuando vuelva el servidor.
@@ -14001,6 +14009,7 @@ Motivo (obligatorio):`, ""));
         clienteNuevo: ES_CLIENTE_TEMPORAL(selectedCustomerId) ? (await clientesTemporales()).find((t) => t.tempId === selectedCustomerId) : undefined
       });
       setPedidoFormaPago("");
+      setPedidoEfectivo("");
       safeResetForm(formElement);
       setSaleLineItems([]);
       setSaleLineForm({ product_id: "", presentation_id: "", quantity: "", unit_price: "" });
@@ -14233,7 +14242,9 @@ Motivo (obligatorio):`, ""));
       return;
     }
     // Ventana de despacho: resumen + ¿lo lleva un carro de Transporte y Cosechadora? (flete al que vende).
-    setFleteModal({ order, modo: "despacho", conFlete: false, activoId: "", porQq: "", total: "", metodo, registerId, esDelActivo });
+    // 💵🏦 La parte en efectivo viene anotada en el pedido: el que despacha no tiene que saberla.
+    const efectivoAnotado = (metodo === "TRANSFER" || metodo === "CHECK") && Number(order.efectivo_parte) > 0 ? String(Number(order.efectivo_parte)) : undefined;
+    setFleteModal({ order, modo: "despacho", conFlete: false, activoId: "", porQq: "", total: "", metodo, registerId, esDelActivo, efectivo: efectivoAnotado });
     sugerirTarifaFlete(order);
   }
 
@@ -14280,7 +14291,7 @@ Motivo (obligatorio):`, ""));
         saldo?: { order_number: string; qq: number; total: number } | null; entrega_ya_cobrada?: boolean }>(`/orders/${m.order.id}/deliver`, {
         payment_method: m.metodo === "YA_COBRADO" ? "CREDIT" : m.metodo,
         cash_register_id: m.metodo === "YA_COBRADO" || (porTransf && !(efectivo > 0)) ? undefined : m.registerId || undefined,
-        efectivo_ahora: efectivo > 0 ? efectivo : undefined,
+        efectivo_ahora: porTransf ? efectivo : undefined,
         warehouse_id: finishedWarehouse.id,
         created_by: authUser?.id,
         flete: m.conFlete ? { activo_id: m.activoId, monto: total } : undefined,
@@ -14658,8 +14669,9 @@ Motivo (obligatorio):`, ""));
    * y al guardar se reemplazan; la cuenta por cobrar se ajusta sola.
    */
   async function editarPedido(order: SalesOrder) {
-    const detalle = await apiGet<{ items: Array<{ product_id: string; presentation_id: string | null; presentation_name: string | null; quantity: string | number; unit_price: string | number; sobrante_saco_lb?: string | number | null; sack_id?: string | null }>; delivery_date: string | null; notes: string | null; customer_id: string; payment_method?: string | null }>(`/orders/${order.id}`, optsPedido(order));
+    const detalle = await apiGet<{ items: Array<{ product_id: string; presentation_id: string | null; presentation_name: string | null; quantity: string | number; unit_price: string | number; sobrante_saco_lb?: string | number | null; sack_id?: string | null }>; delivery_date: string | null; notes: string | null; customer_id: string; payment_method?: string | null; efectivo_parte?: string | number | null }>(`/orders/${order.id}`, optsPedido(order));
     setPedidoFormaPago(detalle.payment_method ?? "");
+    setPedidoEfectivo(Number(detalle.efectivo_parte) > 0 ? String(Number(detalle.efectivo_parte)) : "");
     // La sesión de ventas pasa al dueño del pedido (su inventario respalda la edición).
     const dueno = order.accionista_id || activeAccionistaId || "";
     setPedidoEditandoDueno(dueno || null);
@@ -14708,10 +14720,11 @@ Motivo (obligatorio):`, ""));
     }
     const otroDueno = pedidoEditandoDueno && ventaSocioId && ventaSocioId !== pedidoEditandoDueno ? ventaSocioId : undefined;
     const r = await apiPut<{ order_number: string; total_amount: string | number }>(`/orders/${pedidoEditando}`,
-      { items, payment_method: pedidoFormaPago, nuevo_dueno_id: otroDueno, fecha: pedidoFecha || undefined },
+      { items, payment_method: pedidoFormaPago, efectivo_parte: efectivoDelPedido(), nuevo_dueno_id: otroDueno, fecha: pedidoFecha || undefined },
       { accionistaId: pedidoEditandoDueno || ventaSocioId || null });
     if (otroDueno) addToast(`El pedido pasó a ${accionistas.find((a) => a.id === otroDueno)?.name ?? "otro socio"}`, "success");
     setPedidoFormaPago("");
+    setPedidoEfectivo("");
     addToast(`Pedido ${r.order_number} actualizado: ${money(Number(r.total_amount))}`, "success");
     cancelarEdicionPedido();
     await refreshCustomersAndSales();
@@ -19930,6 +19943,18 @@ Motivo (obligatorio):`, ""));
                   <option value="CREDIT">📋 Crédito</option>
                 </select>
               </label>
+              {(pedidoFormaPago === "TRANSFER" || pedidoFormaPago === "CHECK") && (
+                <label>
+                  <span>💵 ¿Da una parte en efectivo? (opcional)</span>
+                  <input type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00 = todo por el banco" value={pedidoEfectivo} onChange={(e) => setPedidoEfectivo(e.target.value)} />
+                  {Number(pedidoEfectivo) > 0 && (() => {
+                    const total = Math.round(saleLineItems.reduce((s, l) => s + l.quantity * l.unit_price, 0) * 100) / 100;
+                    const ef = Number(pedidoEfectivo);
+                    return <small className="muted">💵 Efectivo {money(ef)} al despachar · 🏦 {pedidoFormaPago === "CHECK" ? "Cheque" : "Transferencia"} {total > ef ? money(Math.round((total - ef) * 100) / 100) : "—"}
+                      {total > 0 && ef >= total ? <b style={{ color: "#b91c1c" }}> · si paga todo en efectivo, elige «Efectivo»</b> : null}</small>;
+                  })()}
+                </label>
+              )}
               <label>
                 <span>Fecha del pedido</span>
                 <input type="date" value={pedidoFecha} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)} onChange={(e) => setPedidoFecha(e.target.value || hoyLocal())} />
