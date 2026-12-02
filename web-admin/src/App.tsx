@@ -23825,6 +23825,29 @@ Motivo (obligatorio):`, ""));
               <FomentoIntereses key={activeAccionistaId ?? ""} accionistaNombre={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "el accionista activo"} />
             ) : (<>
 
+            {/* 📂 Cartera activa arriba de la lista (pedido del dueño 2026-12-01): lo prestado NETO (entregas − abonos), el gasto
+                administrativo que va acumulado y la deuda total. Sale de la misma lista, así se actualiza al registrar algo. */}
+            {(() => {
+              const activos = fomentos.filter((f) => f.status === "ACTIVOS" && !f.liquidado_at);
+              if (!activos.length) return null;
+              const suma = (k: "total_pedido" | "total_pagado" | "gasto_adm") => round2(activos.reduce((a, f) => a + (Number(f[k]) || 0), 0));
+              const entregado = suma("total_pedido");
+              const abonado = suma("total_pagado");
+              const neto = round2(entregado - abonado);
+              const gasto = suma("gasto_adm");
+              return (
+                <div className="fomInt__activos fomCartera">
+                  <h4>📂 Cartera activa <small>({activos.length} fomento{activos.length === 1 ? "" : "s"} activo{activos.length === 1 ? "" : "s"} · hoy)</small></h4>
+                  <div className="fomInt__activosGrid fomCartera__grid">
+                    <span><small>💵 Capital prestado neto</small><strong>{money(neto)}</strong>
+                      <em>Entregado {money(entregado)}{abonado > 0 ? ` − abonos ${money(abonado)}` : ""}</em></span>
+                    <span><small>📈 Gasto adm. acumulado</small><strong>{money(gasto)}</strong><em>Se gana al hacer la cuenta</em></span>
+                    <span className="fomCartera__deuda"><small>🧾 Deuda total por cobrar</small><strong>{money(round2(neto + gasto))}</strong><em>Capital neto + gasto adm.</em></span>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Barra de Fomentos (auditoría fase 4): filtros con su conteo, archivos en un menú y «Nuevo fomento». */}
             {(() => {
               const cuenta = (f: "TODOS" | "ACTIVOS" | "NO ACTIVOS" | "APROBADOS" | "ARCHIVADOS") => fomentos.filter((x) =>
@@ -24176,19 +24199,68 @@ Motivo (obligatorio):`, ""));
                           {fomentoDetalle.entregas.length === 0 && (
                             <tr><td colSpan={9} style={{ textAlign: "center", color: "var(--c-muted)", padding: 12 }}>Sin entregas registradas</td></tr>
                           )}
-                        </tbody>
-                        {fomentoDetalle.entregas.length > 0 && (
-                          <tfoot>
-                            <tr style={{ fontWeight: 700, borderTop: "2px solid #e5e7eb" }}>
-                              <td colSpan={3} style={{ padding: "4px 8px" }}>TOTALES</td>
-                              <td></td><td></td>
-                              <td style={{ padding: "4px 8px", textAlign: "right" }}>{money(Number(fomentoDetalle.total_pedido))}</td>
-                              <td style={{ padding: "4px 8px", textAlign: "right", color: "#b45309" }}>{money(Number(fomentoDetalle.gasto_adm))}</td>
-                              <td style={{ padding: "4px 8px", textAlign: "right" }}>{money((Number(fomentoDetalle.total_pedido)+Number(fomentoDetalle.gasto_adm)))}</td>
+                          {/* 💵 Abonos del agricultor: restan en la misma tabla (pedido del dueño 2026-12-01). */}
+                          {(fomentoDetalle.pagos ?? []).map((p) => (
+                            <tr key={`pago-${p.id}`} style={{ background: "#f0fdf4" }}>
+                              <td style={{ padding: "4px 8px", textAlign: "center", color: "#15803d", fontWeight: 700 }}>Abono</td>
+                              <td style={{ padding: "4px 8px", whiteSpace: "nowrap" }}>
+                                {p.fecha?.slice(0, 10) ?? "—"}
+                                <small style={{ display: "block", color: "#15803d", maxWidth: 170, whiteSpace: "normal" }}>{p.concepto || "Abono del agricultor"}</small>
+                              </td>
+                              <td></td><td></td><td></td>
+                              <td style={{ padding: "4px 8px", textAlign: "right", color: "#15803d", fontWeight: 700 }}>−{money(Number(p.valor))}</td>
                               <td></td>
+                              <td style={{ padding: "4px 8px", textAlign: "right", color: "#15803d", fontWeight: 700 }}>−{money(Number(p.valor))}</td>
+                              <td style={{ padding: "4px 8px" }}>
+                                {canEliminarFomento && !p.liquidation_id && (
+                                  <button type="button" title="Eliminar abono"
+                                    onClick={() => deleteFomentoPago(fomentoDetalle.id, p.id).catch((e) => addToast(e instanceof Error ? e.message : "No se pudo eliminar el pago", "error"))}
+                                    style={{ background: "none", border: "none", cursor: "pointer", color: "#dc2626", fontSize: 14 }}>✕</button>
+                                )}
+                              </td>
                             </tr>
-                          </tfoot>
-                        )}
+                          ))}
+                        </tbody>
+                        {fomentoDetalle.entregas.length > 0 && (() => {
+                          const entregado = Number(fomentoDetalle.total_pedido) || 0;
+                          const gasto = Number(fomentoDetalle.gasto_adm) || 0;
+                          const abonado = round2((fomentoDetalle.pagos ?? []).reduce((a, p) => a + (Number(p.valor) || 0), 0));
+                          const neto = round2(entregado - abonado);
+                          const saldo = round2(entregado + gasto - abonado);
+                          const celda = { padding: "4px 8px", textAlign: "right" as const };
+                          return (
+                            <tfoot>
+                              <tr style={{ fontWeight: 700, borderTop: "2px solid #e5e7eb" }}>
+                                <td colSpan={3} style={{ padding: "4px 8px" }}>{abonado > 0 ? "TOTAL ENTREGADO" : "TOTALES"}</td>
+                                <td></td><td></td>
+                                <td style={celda}>{money(entregado)}</td>
+                                <td style={{ ...celda, color: "#b45309" }}>{money(gasto)}</td>
+                                <td style={celda}>{money(round2(entregado + gasto))}</td>
+                                <td></td>
+                              </tr>
+                              {abonado > 0 && (
+                                <tr style={{ fontWeight: 700, color: "#15803d" }}>
+                                  <td colSpan={3} style={{ padding: "4px 8px" }}>− ABONOS</td>
+                                  <td></td><td></td>
+                                  <td style={celda}>−{money(abonado)}</td>
+                                  <td></td>
+                                  <td style={celda}>−{money(abonado)}</td>
+                                  <td></td>
+                                </tr>
+                              )}
+                              {abonado > 0 && (
+                                <tr style={{ fontWeight: 800, background: saldo > 0.005 ? "#fef2f2" : "#f0fdf4", color: saldo > 0.005 ? "#b91c1c" : "#15803d", borderTop: "2px solid #e5e7eb" }}>
+                                  <td colSpan={3} style={{ padding: "6px 8px" }}>{saldo < -0.005 ? "SALDO A FAVOR" : "SALDO POR COBRAR"}</td>
+                                  <td></td><td></td>
+                                  <td style={celda} title="Capital neto: entregado − abonos">{money(neto)}</td>
+                                  <td style={{ ...celda, color: "#b45309" }}>{money(gasto)}</td>
+                                  <td style={celda}>{money(Math.abs(saldo))}</td>
+                                  <td></td>
+                                </tr>
+                              )}
+                            </tfoot>
+                          );
+                        })()}
                       </table>
                     </div>
 

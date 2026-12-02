@@ -267,6 +267,8 @@ fomentosRouter.get("/intereses", asyncRoute(async (req, res) => {
     desde: q.desde, hasta: q.hasta,
     activos: {
       fomentos: Number(act.fomentos), capital: Number(act.capital), interes_acumulado: Number(act.interes),
+      // Capital prestado NETO: lo entregado menos los abonos ya recibidos (pedido del dueño 2026-12-01).
+      capital_neto: Math.round((Number(act.capital) - Number(act.abonado)) * 100) / 100,
       abonado: Number(act.abonado), deuda: Math.round((Number(act.capital) + Number(act.interes) - Number(act.abonado)) * 100) / 100
     },
     totales: {

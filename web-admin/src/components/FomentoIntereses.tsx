@@ -12,7 +12,7 @@ type Fila = {
 };
 type Respuesta = {
   desde: string; hasta: string;
-  activos?: { fomentos: number; capital: number; interes_acumulado: number; abonado: number; deuda: number };
+  activos?: { fomentos: number; capital: number; capital_neto?: number; interes_acumulado: number; abonado: number; deuda: number };
   totales: { cuentas: number; interes: number; capital: number; saldo_anterior: number; cobrado: number; saldo_en_contra: number; con_saldo_en_contra: number };
   por_mes: Array<{ mes: string; interes: number; cuentas: number }>;
   filas: Fila[];
@@ -95,7 +95,8 @@ export function FomentoIntereses({ accionistaNombre }: { accionistaNombre: strin
           <h4>📂 Cartera activa <small>(todavía sin hacer la cuenta · hoy)</small></h4>
           <div className="fomInt__activosGrid">
             <span><small>Fomentos</small><strong>{data.activos.fomentos}</strong></span>
-            <span><small>Prestado</small><strong>{money(data.activos.capital)}</strong></span>
+            <span><small>Capital prestado neto</small><strong>{money(data.activos.capital_neto ?? data.activos.capital)}</strong>
+              {data.activos.abonado > 0 && <em className="fomInt__nota">Entregado {money(data.activos.capital)} − abonos {money(data.activos.abonado)}</em>}</span>
             <span><small>Gasto adm. acumulado</small><strong>{money(data.activos.interes_acumulado)}</strong></span>
             <span><small>Deuda total</small><strong>{money(data.activos.deuda)}</strong></span>
           </div>
