@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-02
 
+## ▶ 02/12 noche · «Por pagar · mes a mes»: descuentos y abonos editables EN la tabla
+- `web-admin/src/components/MatrizPorPagar.tsx`: con la clave para corregir, cada fila de liquidación tiene inputs en Flete, Cosechadora, Báscula, Fomento, Anticipos, Otros y Abono 1-3. Neto, saldo, totales y KPIs se recalculan al escribir; «✓ Guardar» (o Enter) y «↩︎». Orden al guardar: bajan abonos → PUT /liquidations/:id/rubros → suben abonos → abono nuevo (pay-group con la caja abierta, 💵/🏦). Flete o cosechadora NUEVOS abren la ventana ✏️ con lo escrito para elegir a quién se le debe. Sin clave: aviso 🔒 y la tabla como antes.
+- Backend `POST /cash/payables/:id/corregir-abono` (PERM ANULAR): anula ese pago (mismo día) y lo vuelve a registrar por el monto nuevo, mismo medio, en su caja si sigue abierta y en el día original; 0 = anular. Un pago que cubrió varias cuentas no se toca (se corrige en Caja). La lista mensual manda `movimiento_id` y `solo` por abono.
+
 ## ▶ 02/12 tarde · Vista previa al imprimir en la PC + venta detalle con efectivo y transferencia
 - Impresión (`web-admin/src/impresion.ts`, ajuste versión 3): en la PC (no Android/iPhone) «Al imprimir» queda por defecto en 👁️ «Ver antes de imprimir», y lo que estaba en «imprimir sin preguntar» pasó a vista previa una vez. En la tablet y el celular sigue igual. Se cambia por documento en 🖨️ Impresoras.
 - Venta detalle: casilla «💵🏦 Pagó una parte en efectivo y otra por transferencia» (con «Pagó todo» o «Pagó una parte»). El backend (`pago_banco` en POST /sales/retail) registra lo cobrado en EFECTIVO y luego hace el traspaso interno EFECTIVO→BANCO enlazado («Parte por transferencia de la venta detalle VEN-…»). Una caja solo de efectivo pasa a MIXTA; una solo de banco la rechaza. El ticket muestra efectivo y transferencia. Si se anula la venta, el traspaso se anula aparte.

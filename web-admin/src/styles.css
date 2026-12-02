@@ -7462,3 +7462,16 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .vdPago__mixto { display: grid; gap: 6px; margin-top: 6px; }
 .vdPago__check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .vdPago__check input { width: 18px; height: 18px; }
+
+/* ✏️ Por pagar · mes a mes: descuentos y abonos editables en la tabla (2026-12-02). */
+.mz__tabla td.mz__edit { padding: 3px 4px; }
+.mz__in { width: 84px; padding: 4px 6px; border: 1px solid var(--c-border); border-radius: 6px; text-align: right; font: inherit; font-size: 12.5px; background: var(--c-surface, #fff); color: inherit; font-variant-numeric: tabular-nums; }
+.mz__in:focus { outline: 2px solid #22c55e; outline-offset: 0; }
+.mz__tabla td.is-cambio { background: #fef9c3 !important; }
+.mz__tabla td.is-cambio .mz__in { border-color: #ca8a04; font-weight: 700; }
+.mz__tabla tr.is-cambiada > td:first-child { box-shadow: inset 4px 0 0 #ca8a04; }
+.mz__guardar { background: #16a34a; }
+.mz__medio { font-size: 12px; padding: 3px 4px; border-radius: 6px; }
+.mz__malo { color: #b91c1c; font-weight: 700; font-size: 12px; }
+.mz__ayudaEdit { margin: 4px 0 8px; font-size: 12.5px; color: var(--c-muted); }
+.mz__ayudaEdit.is-candado { color: #92400e; }

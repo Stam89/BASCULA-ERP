@@ -1946,15 +1946,17 @@ cashRouter.get("/payables/matriz-mensual", asyncRoute(async (req, res) => {
             COALESCE(l.other_discounts, 0)::float AS otros_descuentos,
             COALESCE(l.net_amount, ap.amount)::float AS neto,
             COALESCE((
-              SELECT json_agg(json_build_object('fecha', x.fecha, 'monto', x.monto, 'medio', x.medio, 'detalle', x.detalle) ORDER BY x.creado)
+              SELECT json_agg(json_build_object('fecha', x.fecha, 'monto', x.monto, 'medio', x.medio, 'detalle', x.detalle,
+                                                'movimiento_id', x.mov_id, 'solo', x.solo) ORDER BY x.creado)
                 FROM (
                   SELECT m.created_at AS creado, to_char(m.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha,
-                         c.monto::float AS monto, COALESCE(m.medio, 'EFECTIVO') AS medio, m.description AS detalle
+                         c.monto::float AS monto, COALESCE(m.medio, 'EFECTIVO') AS medio, m.description AS detalle, m.id AS mov_id,
+                         ((SELECT count(*) FROM cash_movement_cuentas c2 WHERE c2.cash_movement_id = m.id) = 1) AS solo
                     FROM cash_movement_cuentas c JOIN cash_movements m ON m.id = c.cash_movement_id
                    WHERE c.tabla = 'accounts_payable' AND c.cuenta_id = ap.id AND m.reversed_at IS NULL AND m.reversal_of IS NULL
                   UNION ALL
                   SELECT m.created_at, to_char(m.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD'),
-                         m.amount::float, COALESCE(m.medio, 'EFECTIVO'), m.description
+                         m.amount::float, COALESCE(m.medio, 'EFECTIVO'), m.description, m.id, true
                     FROM cash_movements m
                    WHERE m.reference_type = 'accounts_payable' AND m.reference_id = ap.id AND m.movement = 'EXPENSE'
                      AND m.reversed_at IS NULL AND m.reversal_of IS NULL
@@ -2262,6 +2264,65 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
 
     return { paid: body.amount, remaining: round2(pendiente - body.amount), espejos: espejos.filter(Boolean), pago_por_socio: porSocio };
 }
+
+// ✏️ Corregir el monto de UN abono ya hecho desde «Por pagar · mes a mes» (pedido del dueño 2026-12-02, con la clave
+// para corregir): se anula ese pago (la cuenta vuelve a deber) y se registra de nuevo por el monto correcto, con el
+// mismo medio y, si su caja sigue abierta, en el mismo día. 0 = solo se anula. Un pago que cubrió varias cuentas a la
+// vez no se toca aquí: se corrige en Caja.
+cashRouter.post("/payables/:id/corregir-abono", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({ movimiento_id: z.string().uuid(), monto: z.number().nonnegative().transform(round2) }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction(async (client) => {
+    const ap = (await client.query("SELECT id FROM accounts_payable WHERE id = $1 AND accionista_id = $2 FOR UPDATE",
+      [req.params.id, auth.accionistaId])).rows[0];
+    if (!ap) throw new ApiError(404, "Esa cuenta por pagar no existe en esta cuenta.");
+    const m = (await client.query(
+      `SELECT m.id, m.cash_register_id, m.created_at, m.medio, m.amount::float AS amount, m.reversed_at, m.reversal_of
+         FROM cash_movements m JOIN cash_registers r ON r.id = m.cash_register_id
+        WHERE m.id = $1 AND r.accionista_id = $2`, [body.movimiento_id, auth.accionistaId])).rows[0];
+    if (!m) throw new ApiError(404, "Ese abono no está en una caja de esta cuenta (lo pagó otro socio): corrígelo desde su caja.");
+    if (m.reversed_at || m.reversal_of) throw new ApiError(409, "Ese abono ya fue anulado. Refresca la pantalla.");
+    const cuentas = (await client.query("SELECT tabla, cuenta_id, monto::float AS monto FROM cash_movement_cuentas WHERE cash_movement_id = $1", [m.id])).rows;
+    let antes: number;
+    if (cuentas.length) {
+      if (cuentas.length !== 1 || cuentas[0].tabla !== "accounts_payable" || cuentas[0].cuenta_id !== ap.id) {
+        throw new ApiError(409, "Ese pago cubrió varias cuentas a la vez: corrígelo en Caja (anular y volver a pagar).");
+      }
+      antes = round2(cuentas[0].monto);
+    } else {
+      const ref = (await client.query("SELECT 1 FROM cash_movements WHERE id = $1 AND reference_type = 'accounts_payable' AND reference_id = $2", [m.id, ap.id])).rowCount;
+      if (!ref) throw new ApiError(409, "Ese movimiento no es un abono de esta cuenta.");
+      antes = round2(m.amount);
+    }
+    if (Math.abs(body.monto - antes) < 0.005) return { sin_cambio: true, antes, ahora: antes };
+    await anularMovimientoDeCaja(client, { id: m.id, accionistaId: auth.accionistaId, user: auth.user, reason: "Corrección del abono desde Por pagar · mes a mes", mismoDia: true });
+    if (body.monto > 0) {
+      const saldo = Number((await client.query("SELECT balance FROM accounts_payable WHERE id = $1", [ap.id])).rows[0].balance);
+      if (body.monto > saldo + 0.005) throw new ApiError(409, `El abono ($${body.monto.toFixed(2)}) pasa de lo que se le debe ($${saldo.toFixed(2)}).`);
+      const caja = (await client.query("SELECT id, status FROM cash_registers WHERE id = $1", [m.cash_register_id])).rows[0];
+      const cajaId: string | undefined = caja?.status === "OPEN" ? caja.id
+        : (await client.query("SELECT id FROM cash_registers WHERE accionista_id = $1 AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1", [auth.accionistaId])).rows[0]?.id;
+      if (!cajaId) throw new ApiError(409, "Abre la caja para registrar el abono corregido.");
+      if (m.medio) await client.query("SELECT set_config('app.medio_pago', $1, true)", [m.medio]);
+      await pagarCuentasEnGrupo(client, auth, {
+        payable_ids: [ap.id], cash_register_id: cajaId, amount: body.monto, medio_pago: m.medio === "BANCO" ? "BANCO" : "EFECTIVO",
+        comentario: `abono corregido (antes $${antes.toFixed(2)})`
+      });
+      // Misma caja y su día sigue abierto: el abono corregido queda en el día del original.
+      if (cajaId === m.cash_register_id) {
+        const dia = new Date(m.created_at).toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
+        const abierto = await fechaValidaDeCaja(client, cajaId, dia).then(() => true, () => false);
+        if (abierto) {
+          await client.query(
+            `UPDATE cash_movements SET created_at = $2::timestamptz + interval '2 milliseconds'
+              WHERE cash_register_id = $1 AND created_at = now() AND reversal_of IS NULL`, [cajaId, m.created_at]);
+        }
+      }
+    }
+    return { sin_cambio: false, antes, ahora: body.monto };
+  });
+  res.json(out);
+}));
 
 cashRouter.post("/payables/pay-group", asyncRoute(async (req, res) => {
   const body = pagoGrupoSchema.parse(req.body);

@@ -9,7 +9,9 @@ import { hoyLocal, money } from "../format";
 // impresión del recibo con el saldo que queda) y, con la clave para corregir, editar sus rubros (el servidor recalcula
 // neto y saldo y ajusta los cruces con Transporte, la Matriz, fomentos y anticipos).
 
-type Abono = { fecha: string; monto: number; medio: string; detalle: string | null };
+type Abono = { fecha: string; monto: number; medio: string; detalle: string | null; movimiento_id?: string; solo?: boolean };
+/** ✏️ Lo que se está escribiendo en una fila (2026-12-02: descuentos y abonos editables en la misma tabla). */
+type Borrador = { r: Partial<Record<Clave, string>>; ab: Record<number, string> };
 type Fila = {
   id: string; fecha: string; farmer_id: string; agricultor: string; reference_type: string | null; description: string | null;
   monto: number; saldo: number; estado: string; liquidation_number: string | null; tipo_cascara: string | null; lot_code: string | null;
@@ -84,7 +86,11 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   const [estado, setEstado] = useState<"" | "debe" | "pagado">("");
   const [abierta, setAbierta] = useState<string | null>(null);
   const [pagando, setPagando] = useState<Fila | null>(null);
-  const [editando, setEditando] = useState<Fila | null>(null);
+  const [editando, setEditando] = useState<{ fila: Fila; inicial?: Partial<Record<Clave, number>> } | null>(null);
+  // ✏️ Edición directa en la tabla (con la clave para corregir): borradores por fila, sin guardar todavía.
+  const [borr, setBorr] = useState<Record<string, Borrador>>({});
+  const [guardandoFila, setGuardandoFila] = useState<string | null>(null);
+  const [medioNuevo, setMedioNuevo] = useState<Record<string, "EFECTIVO" | "BANCO">>({});
 
   const cargarMeses = useCallback(async () => {
     try { setMeses(await apiGet<Mes[]>("/cash/payables/matriz-meses")); } catch { setMeses([{ mes: actual, filas: 0, saldo: 0 }]); }
@@ -111,6 +117,77 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   }, [recarga]); // eslint-disable-line react-hooks/exhaustive-deps
   // Los filtros se quedan al cambiar de mes (como en el Excel); al cambiar de cuenta, empiezan de cero.
   useEffect(() => { setAgricultor(""); setTipo(""); setEstado(""); setAbierta(null); }, [activoId]);
+  useEffect(() => { setBorr({}); }, [activoId, mes]);
+
+  // ── Valores de la fila con lo que se está escribiendo (vivo: neto, saldo, totales e indicadores) ──
+  const iniRubros = (f: Fila): Record<Clave, number> => ({ flete: f.flete, cosecha: f.cosecha, bascula: f.bascula, fomento: f.fomento, anticipos: f.anticipos, otros: otrosDe(f) });
+  const rub = (f: Fila, k: Clave) => { const t = borr[f.id]?.r[k]; return t !== undefined ? r2(Number(t) || 0) : r2(iniRubros(f)[k]); };
+  const abo = (f: Fila, i: number) => { const t = borr[f.id]?.ab[i]; return t !== undefined ? r2(Number(t) || 0) : r2(Number(f.abonos[i]?.monto ?? 0)); };
+  const CLAVES: Clave[] = ["flete", "cosecha", "bascula", "fomento", "anticipos", "otros"];
+  const calc = (f: Fila) => {
+    const editable = !!f.liquidation_id && f.bruto != null;
+    const desc = r2(CLAVES.reduce((t, k) => t + rub(f, k), 0));
+    const neto = editable ? r2(Number(f.bruto) - desc) : f.neto;
+    const difAb = r2(Array.from({ length: ABONOS }, (_, i) => abo(f, i) - Number(f.abonos[i]?.monto ?? 0)).reduce((t, x) => t + x, 0));
+    const abonado = r2(f.monto - f.saldo + difAb);
+    const netoBase = editable ? neto : f.monto;
+    return { neto, saldo: r2(netoBase - abonado), abonadoCaja: r2(f.abonado_caja + difAb), difAb };
+  };
+  const sucia = (f: Fila) => {
+    const b = borr[f.id];
+    if (!b) return false;
+    return CLAVES.some((k) => b.r[k] !== undefined && Math.abs(rub(f, k) - r2(iniRubros(f)[k])) > 0.004)
+      || Object.keys(b.ab).some((i) => Math.abs(abo(f, Number(i)) - Number(f.abonos[Number(i)]?.monto ?? 0)) > 0.004);
+  };
+  const escribir = (f: Fila, cambio: (b: Borrador) => Borrador) =>
+    setBorr((x) => ({ ...x, [f.id]: cambio(x[f.id] ?? { r: {}, ab: {} }) }));
+  const descartar = (id: string) => setBorr((x) => { const y = { ...x }; delete y[id]; return y; });
+
+  /** ✓ Guardar la fila: primero bajan los abonos, luego los descuentos y al final suben los abonos (o entra uno nuevo). */
+  async function guardarFila(f: Fila) {
+    const c = calc(f);
+    if (c.neto < -0.005) { avisar(`Los descuentos pasan del bruto (${money(f.bruto ?? 0)}).`, "error"); return; }
+    if (c.saldo < -0.005) { avisar(`Los abonos pasan del neto a pagar (${money(c.neto)}).`, "error"); return; }
+    const ini = iniRubros(f);
+    const cambioRubros = CLAVES.some((k) => Math.abs(rub(f, k) - r2(ini[k])) > 0.004);
+    // Flete o cosechadora NUEVOS (sin cuenta): hay que decir a quién se le debe → se termina en la ventana de editar.
+    const nuevoFlete = !rubroFlete(f).conCuenta && ini.flete <= 0.004 && rub(f, "flete") > 0.004;
+    const nuevaCosecha = !rubroCosecha(f).conCuenta && ini.cosecha <= 0.004 && rub(f, "cosecha") > 0.004;
+    if (cambioRubros && (nuevoFlete || nuevaCosecha)) {
+      if (Object.keys(borr[f.id]?.ab ?? {}).length) { avisar("Primero guarda los abonos de esta fila y luego el flete o la cosechadora nuevos.", "warn"); return; }
+      setEditando({ fila: f, inicial: Object.fromEntries(CLAVES.map((k) => [k, rub(f, k)])) as Record<Clave, number> });
+      return;
+    }
+    const cambiosAb = Array.from({ length: ABONOS }, (_, i) => ({ i, a: f.abonos[i], antes: r2(Number(f.abonos[i]?.monto ?? 0)), ahora: abo(f, i) }))
+      .filter((x) => Math.abs(x.ahora - x.antes) > 0.004);
+    const nuevos = cambiosAb.filter((x) => !x.a);
+    if (nuevos.length && !cajaAbierta) { avisar("Abre la caja para registrar el abono nuevo.", "error"); return; }
+    setGuardandoFila(f.id);
+    try {
+      for (const x of cambiosAb.filter((y) => y.a && y.ahora < y.antes)) {
+        await apiPost(`/cash/payables/${f.id}/corregir-abono`, { movimiento_id: x.a!.movimiento_id, monto: x.ahora });
+      }
+      if (cambioRubros && f.liquidation_id) {
+        await apiPut(`/liquidations/${f.liquidation_id}/rubros`, Object.fromEntries(CLAVES.map((k) => [k, rub(f, k)])));
+      }
+      for (const x of cambiosAb.filter((y) => y.a && y.ahora > y.antes)) {
+        await apiPost(`/cash/payables/${f.id}/corregir-abono`, { movimiento_id: x.a!.movimiento_id, monto: x.ahora });
+      }
+      const totalNuevo = r2(nuevos.reduce((t, x) => t + x.ahora, 0));
+      if (totalNuevo > 0.004 && cajaAbierta) {
+        await apiPost("/cash/payables/pay-group", { payable_ids: [f.id], cash_register_id: cajaAbierta.id, amount: totalNuevo,
+          medio_pago: medioNuevo[f.id] ?? medioInicial(cajaAbierta), comentario: "abono desde Por pagar · mes a mes" });
+      }
+      avisar(`${f.agricultor}: guardado · neto ${money(c.neto)} · saldo ${money(Math.max(0, c.saldo))}`, "success");
+      descartar(f.id);
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : "No se pudo guardar la fila", "error");
+      descartar(f.id);
+    } finally {
+      setGuardandoFila(null);
+      await recargarTodo();
+    }
+  }
 
   // «Liq 1, Liq 2…»: en el orden del mes (por lote y fecha, como llega del servidor).
   const numeroLiq = useMemo(() => {
@@ -137,10 +214,10 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
     && (!estado || (estado === "debe" ? f.saldo > 0.005 : f.saldo <= 0.005))), [filas, agricultor, tipo, estado]);
   const suma = (g: (f: Fila) => number) => r2(vista.reduce((s, f) => s + g(f), 0));
   const tot = {
-    qq: suma((f) => f.qq ?? 0), bruto: suma((f) => f.bruto ?? 0), flete: suma((f) => f.flete), cosecha: suma((f) => f.cosecha), bascula: suma((f) => f.bascula),
-    fomento: suma((f) => f.fomento), anticipos: suma((f) => f.anticipos), otros: suma(otrosDe), neto: suma((f) => f.neto),
-    abonos: Array.from({ length: ABONOS }, (_, i) => suma((f) => Number(f.abonos[i]?.monto ?? 0))),
-    otrosAb: suma(otrosAbonosDe), abonado: suma((f) => f.abonado_caja), saldo: suma((f) => f.saldo),
+    qq: suma((f) => f.qq ?? 0), bruto: suma((f) => f.bruto ?? 0), flete: suma((f) => rub(f, "flete")), cosecha: suma((f) => rub(f, "cosecha")), bascula: suma((f) => rub(f, "bascula")),
+    fomento: suma((f) => rub(f, "fomento")), anticipos: suma((f) => rub(f, "anticipos")), otros: suma((f) => rub(f, "otros")), neto: suma((f) => calc(f).neto),
+    abonos: Array.from({ length: ABONOS }, (_, i) => suma((f) => abo(f, i))),
+    otrosAb: suma(otrosAbonosDe), abonado: suma((f) => calc(f).abonadoCaja), saldo: suma((f) => Math.max(0, calc(f).saldo)),
     faltaRubros: suma((f) => rubroFlete(f).falta + rubroCosecha(f).falta + rubroBascula(f, esMatriz).falta)
   };
   const [anio, m] = mes.split("-").map(Number);
@@ -178,6 +255,27 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
       : r.falta > 0.005 ? `${que} descontado al agricultor. Se le debe a ${r.destino}: falta ${money(r.falta)} por cruzar o pagar.`
         : `${que} descontado al agricultor y ya cruzado o pagado a ${r.destino}.`;
     return <td className={`num mz__rubro ${clase}`} title={ayuda}>{neg(r.monto)}<small>{linea}</small></td>;
+  };
+
+  /** Campo numérico de la tabla (descuento o abono). */
+  const entrada = (f: Fila, valor: number, texto: string | undefined, poner: (t: string) => void, etiqueta: string, placeholder = "0.00") => (
+    <input className="mz__in" type="number" inputMode="decimal" min="0" step="0.01"
+      aria-label={`${etiqueta} de ${f.agricultor}`} disabled={guardandoFila === f.id}
+      value={texto !== undefined ? texto : Math.abs(valor) > 0.004 ? r2(valor).toFixed(2) : ""} placeholder={placeholder}
+      onChange={(e) => poner(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void guardarFila(f); } if (e.key === "Escape") descartar(f.id); }} />
+  );
+  const tdRubro = (f: Fila, k: Clave, r: Rubro | null, que: string) => {
+    const t = borr[f.id]?.r[k];
+    const cambiado = t !== undefined && Math.abs(rub(f, k) - r2(iniRubros(f)[k])) > 0.004;
+    const clase = r ? (!r.conCuenta ? "is-casa" : r.falta > 0.005 ? "is-falta" : "is-listo") : "";
+    const linea = r && Math.abs(r.monto) > 0.004 ? (!r.conCuenta ? (r.destino || "") : r.falta > 0.005 ? `${r.destino} · falta ${money(r.falta)}` : `${r.destino} ✓`) : "";
+    return (
+      <td className={`num mz__rubro mz__edit ${clase} ${cambiado ? "is-cambio" : ""}`} title={`${que}: escribe el valor y toca ✓ Guardar (o Enter)`}>
+        {entrada(f, iniRubros(f)[k], t, (v) => escribir(f, (b) => ({ ...b, r: { ...b.r, [k]: v } })), que)}
+        {linea && <small>{linea}</small>}
+      </td>
+    );
   };
 
   const columnas = 12 + ABONOS + 2;
@@ -238,6 +336,9 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
               <small>Flete · cosecha · báscula por cruzar</small><strong>{money(tot.faltaRubros)}</strong>
             </span>
           </div>
+          {puedeCorregir
+            ? <p className="mz__ayudaEdit">✏️ Escribe los descuentos y abonos en la misma tabla: el neto, el saldo y los totales cambian al momento. Toca <b>✓ Guardar</b> en la fila (o Enter) para que quede; <b>↩︎</b> deshace. Un abono en 0 se anula.</p>
+            : <p className="mz__ayudaEdit is-candado">🔒 Para corregir descuentos y abonos aquí mismo, pon la <b>clave para corregir</b> (arriba de la pantalla).</p>}
           <div className="mz__scroll">
             <table className="mz__tabla">
               <thead>
@@ -255,36 +356,71 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                 {vista.map((f) => {
                   const fl = rubroFlete(f), co = rubroCosecha(f), ba = rubroBascula(f, esMatriz);
                   const abierto = abierta === f.id;
+                  const editable = puedeCorregir && !!f.liquidation_id && f.bruto != null;
+                  const c = calc(f);
+                  const cambiada = sucia(f);
+                  const hayNuevo = Object.keys(borr[f.id]?.ab ?? {}).some((i) => !f.abonos[Number(i)] && abo(f, Number(i)) > 0.004);
                   return (
                     <Fragment key={f.id}>
-                      <tr className={`${f.saldo > 0.005 ? "" : "is-pagada"} ${abierto ? "is-abierta" : ""}`}>
+                      <tr className={`${f.saldo > 0.005 ? "" : "is-pagada"} ${abierto ? "is-abierta" : ""} ${cambiada ? "is-cambiada" : ""}`}>
                         <td>{dia(f.fecha)}</td>
                         <td>
                           <button type="button" className="mz__nombre" aria-expanded={abierto} title={`${detalleDe(f)} · ${tipoDe(f)} — toque para ver el detalle`}
                             onClick={() => setAbierta(abierto ? null : f.id)}>{f.agricultor} <span aria-hidden="true">{abierto ? "▾" : "▸"}</span></button>
                           <span className="mz__accionesFila">
+                            {cambiada && (
+                              <>
+                                <button type="button" className="primary mz__pagarFila mz__guardar" disabled={guardandoFila === f.id} onClick={() => { void guardarFila(f); }}
+                                  title="Guardar los descuentos y abonos de esta fila">{guardandoFila === f.id ? "Guardando…" : "✓ Guardar"}</button>
+                                <button type="button" className="btnGhost mz__pagarFila" disabled={guardandoFila === f.id} onClick={() => descartar(f.id)} title="Deshacer lo escrito en esta fila">↩︎</button>
+                                {hayNuevo && (
+                                  <select className="mz__medio" aria-label="Medio del abono nuevo" value={medioNuevo[f.id] ?? medioInicial(cajaAbierta ?? null)}
+                                    onChange={(e) => setMedioNuevo((x) => ({ ...x, [f.id]: e.target.value as "EFECTIVO" | "BANCO" }))}>
+                                    <option value="EFECTIVO">💵 Caja</option><option value="BANCO">🏦 Banco</option>
+                                  </select>
+                                )}
+                              </>
+                            )}
+                            {imprimirFila && (
+                              <button type="button" className="btnGhost mz__pagarFila" onClick={() => { void imprimirFila(f); }} title={`Imprimir la hoja de ${f.agricultor} con su saldo`}>🖨️</button>
+                            )}
                             {f.saldo > 0.005
                               ? <button type="button" className="primary mz__pagarFila" onClick={() => setPagando(f)} title={`Pagar o abonar esta fila de ${f.agricultor} e imprimir con el saldo que queda`}>💵 Pagar / abonar</button>
                               : <button type="button" className="btnGhost mz__pagarFila" onClick={() => setPagando(f)} title={`Abonos e impresión de ${f.agricultor}`}>📒 Historial</button>}
                             {puedeCorregir && f.liquidation_id && (
-                              <button type="button" className="btnSecondary mz__pagarFila" onClick={() => setEditando(f)} title="Editar flete, cosechadora, báscula, fomento, anticipos u otros de esta liquidación">✏️ Editar</button>
+                              <button type="button" className="btnSecondary mz__pagarFila" onClick={() => setEditando({ fila: f })} title="Editar en ventana (para elegir a quién se le debe un flete o cosechadora nuevos)">✏️</button>
                             )}
                           </span>
                         </td>
                         <td className="num">{f.qq ? f.qq.toFixed(2) : "—"}</td>
                         <td className="num">{f.precio_qq ? money(f.precio_qq) : "—"}</td>
                         <td className="num">{n(f.bruto)}</td>
-                        {celdaRubro(fl, "Flete")}{celdaRubro(co, "Cosechadora")}{celdaRubro(ba, "Báscula")}
-                        <td className="num">{Math.abs(f.fomento) > 0.004 ? neg(f.fomento) : "—"}</td>
-                        <td className="num">{Math.abs(f.anticipos) > 0.004 ? neg(f.anticipos) : "—"}</td>
-                        <td className="num">{otrosDe(f) > 0.004 ? neg(otrosDe(f)) : "—"}</td>
-                        <td className="num mz__neto">{money(f.neto)}</td>
+                        {editable ? <>{tdRubro(f, "flete", fl, "Flete")}{tdRubro(f, "cosecha", co, "Cosechadora")}{tdRubro(f, "bascula", ba, "Báscula")}
+                          {tdRubro(f, "fomento", null, "Fomento")}{tdRubro(f, "anticipos", null, "Anticipos")}{tdRubro(f, "otros", null, "Otros")}</> : <>
+                          {celdaRubro(fl, "Flete")}{celdaRubro(co, "Cosechadora")}{celdaRubro(ba, "Báscula")}
+                          <td className="num">{Math.abs(f.fomento) > 0.004 ? neg(f.fomento) : "—"}</td>
+                          <td className="num">{Math.abs(f.anticipos) > 0.004 ? neg(f.anticipos) : "—"}</td>
+                          <td className="num">{otrosDe(f) > 0.004 ? neg(otrosDe(f)) : "—"}</td></>}
+                        <td className={`num mz__neto ${Math.abs(c.neto - f.neto) > 0.004 ? "is-cambio" : ""}`}>{money(c.neto)}{Math.abs(c.neto - f.neto) > 0.004 && <small>antes {money(f.neto)}</small>}</td>
                         {Array.from({ length: ABONOS }, (_, i) => {
                           const a = f.abonos[i];
-                          return <td key={i} className="num mz__abono" title={a?.detalle ?? ""}>{a ? <>{money(a.monto)}<small>{dia(a.fecha)} · {a.medio === "BANCO" ? "banco" : "efectivo"}</small></> : "—"}</td>;
+                          const t = borr[f.id]?.ab[i];
+                          const cambiado = t !== undefined && Math.abs(abo(f, i) - Number(a?.monto ?? 0)) > 0.004;
+                          // Con la clave: un abono propio de esta fila se corrige aquí; el siguiente vacío es un abono nuevo.
+                          const corregible = puedeCorregir && !!a && !!a.movimiento_id && a.solo !== false;
+                          const nuevo = puedeCorregir && !a && i === f.abonos.length && (f.saldo > 0.005 || t !== undefined);
+                          if (corregible || nuevo) {
+                            return (
+                              <td key={i} className={`num mz__abono mz__edit ${cambiado ? "is-cambio" : ""}`} title={a ? `${a.detalle ?? ""} · cambia el monto y toca ✓ Guardar (0 = anular el abono)` : "Abono nuevo: escribe el monto y toca ✓ Guardar"}>
+                                {entrada(f, Number(a?.monto ?? 0), t, (v) => escribir(f, (b) => ({ ...b, ab: { ...b.ab, [i]: v } })), `Abono ${i + 1}`, a ? "0.00" : "nuevo")}
+                                {a ? <small>{dia(a.fecha)} · {a.medio === "BANCO" ? "banco" : "efectivo"}</small> : cambiado ? <small>sale de {(medioNuevo[f.id] ?? medioInicial(cajaAbierta ?? null)) === "BANCO" ? "banco" : "caja"} hoy</small> : null}
+                              </td>
+                            );
+                          }
+                          return <td key={i} className="num mz__abono" title={a ? `${a.detalle ?? ""}${puedeCorregir && a.solo === false ? " · pagó varias cuentas a la vez: se corrige en Caja" : ""}` : ""}>{a ? <>{money(a.monto)}<small>{dia(a.fecha)} · {a.medio === "BANCO" ? "banco" : "efectivo"}</small></> : "—"}</td>;
                         })}
                         <td className="num" title="Abonos desde el 4.º y lo que bajó sin caja: anticipo aplicado, cruce o saldado a mano">{n(otrosAbonosDe(f))}</td>
-                        <td className="num mz__saldo">{f.saldo > 0.005 ? money(f.saldo) : <span className="mz__ok">✓ Pagado</span>}</td>
+                        <td className={`num mz__saldo ${cambiada ? "is-cambio" : ""}`}>{c.saldo < -0.005 ? <span className="mz__malo">pasa por {money(-c.saldo)}</span> : c.saldo > 0.005 ? money(c.saldo) : <span className="mz__ok">✓ Pagado</span>}</td>
                       </tr>
                       {abierto && (
                         <tr className="mz__detalle">
@@ -345,8 +481,8 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
           onPagado={recargarTodo} />
       )}
       {editando && (
-        <EditarRubrosModal fila={editando} detalle={detalleDe(editando)} esMatriz={esMatriz} avisar={avisar}
-          onCerrar={() => setEditando(null)} onGuardado={recargarTodo} />
+        <EditarRubrosModal fila={editando.fila} inicial={editando.inicial} detalle={detalleDe(editando.fila)} esMatriz={esMatriz} avisar={avisar}
+          onCerrar={() => setEditando(null)} onGuardado={async () => { descartar(editando.fila.id); await recargarTodo(); }} />
       )}
     </div>
   );
@@ -461,14 +597,14 @@ type Destino = "transporte" | "tercero" | "ninguno";
 type Clave = "flete" | "cosecha" | "bascula" | "fomento" | "anticipos" | "otros";
 
 /** ✏️ Editar los rubros de una liquidación: el servidor recalcula neto y saldo y ajusta cada cruce. */
-function EditarRubrosModal({ fila: f, detalle, esMatriz, avisar, onCerrar, onGuardado }: {
-  fila: Fila; detalle: string; esMatriz: boolean;
+function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerrar, onGuardado }: {
+  fila: Fila; inicial?: Partial<Record<Clave, number>>; detalle: string; esMatriz: boolean;
   avisar: (msg: string, tipo?: "success" | "error" | "warn") => void; onCerrar: () => void; onGuardado: () => Promise<void>;
 }) {
   const ini: Record<Clave, number> = { flete: f.flete, cosecha: f.cosecha, bascula: f.bascula, fomento: f.fomento, anticipos: f.anticipos, otros: otrosDe(f) };
   const [v, setV] = useState<Record<Clave, string>>(() => {
     const out = {} as Record<Clave, string>;
-    for (const k of Object.keys(ini) as Clave[]) out[k] = Math.abs(ini[k]) > 0.004 ? r2(ini[k]).toFixed(2) : "";
+    for (const k of Object.keys(ini) as Clave[]) { const x = inicial?.[k] ?? ini[k]; out[k] = Math.abs(x) > 0.004 ? r2(x).toFixed(2) : ""; }
     return out;
   });
   const [fleteDest, setFleteDest] = useState<Destino>("transporte");
