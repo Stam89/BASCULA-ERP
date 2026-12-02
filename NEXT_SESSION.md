@@ -68,6 +68,12 @@ Actualizado: 2026-11-30
     sí); Menú › Licencia (copiar/WhatsApp el código de la tablet, Pegar, Activar); punto del menú con ≤5 días; «· Prueba: N
     días» junto a la fecha. FALTA: compilar de noche, probar en emulador (prueba, vencer adelantando `primer_uso`, activar con un
     código real del ERP para el código de la tablet del emulador), copiar a la fuente real.
+- 1/12 noche · **Licencias COMPILADAS y PROBADAS** en emulador sin red (espejo commit e8fb3c9): bienvenida → «Prueba: 15 días»;
+  `primer_uso` atrasado 16 días → «Sin licencia» y GUARDAR abre la página de licencia; código firmado para la tablet del
+  emulador (XPRE-6AO2, `$S/firmar-emu.mjs`, no toca la base) → «Licencia activada · hasta 31/12/2026» y guarda tickets.
+  CEYRO compila igual (112 pruebas OK). 0/1/8 escritos a mano valen como O/I/B (app y ERP, commit 44ae60f).
+  **COPIADO a AndroidStudioProjects** (respaldo del MainActivity original en `$S/app-respaldo-pre-licencia`).
+  Debilidad conocida: desinstalar y reinstalar reinicia la prueba (se pierden también los tickets).
 - **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) (licencias: hecho arriba, falta compilar) prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
