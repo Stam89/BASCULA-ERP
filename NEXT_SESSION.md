@@ -129,6 +129,7 @@ Actualizado: 2026-12-02
   * RELEASE: `assemblePesayaRelease -x lintVitalAnalyzePesayaRelease -x lintVitalReportPesayaRelease -x lintVitalPesayaRelease` (offline el lint no está en caché). Ya compilada en la fuente real (mismo classes.dex que la probada): `app/build/outputs/apk/pesaya/release/app-pesaya-release-unsigned.apk`. Firmada con llave de PRUEBA del scratchpad: no es depurable (run-as rechazado), guarda e imprime.
   * El dueño YA creó `C:\BASCULA-Respaldos\PesaYa\pesaya-vendedor.jks`. Falta solo que ÉL corra `firma-pesayairmar-pesaya.ps1` (escribe la contraseña) → Documentos\PesaYa\PesaYa-v1.0.apk.
   * OJO: el código de tablet cambia según la firma (ANDROID_ID es por llave): códigos de activación hacerlos sobre la APK firmada de vendedor.
+  * 2/12 21:02 el dueño FIRMÓ: `Documentos\PesaYa\PesaYa-v1.0.apk` (CN=PesaYa, O=PesaYa, C=EC; SHA-256 del certificado 3ffe089c…1988; alineada; mismo classes.dex que la probada). El .idsig de al lado no hace falta entregarlo.
   * **Manual**: `Documentos\PesaYa\Manual-PesaYa.pdf` (7 págs., capturas del emulador; generador `$S/manual_pesaya.py` → Edge headless desde PowerShell).
 - **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) (licencias: hecho arriba, falta compilar) prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
