@@ -17,6 +17,8 @@ type Fila = {
 type Reporte = { mes: string; cortesias: Fila[]; por_dueno: Array<{ accionista_id: string; dueno: string; qq: number; valor: number; n: number }>; total_qq: number; total_valor: number };
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+// QQ con 2 decimales; si es menos de 0.01 se muestran 3 para que no parezca 0.
+const fmtQQ = (q: number) => (q > 0 && q < 0.01 ? q.toFixed(3) : q.toFixed(2));
 const mesHoy = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" }).slice(0, 7);
 const nombreMes = (m: string) => {
   const [y, mm] = m.split("-").map(Number);
@@ -35,7 +37,8 @@ export function Cortesias({ productos, duenos, duenoPropio, warehouseId, avisar,
 }) {
   const [dueno, setDueno] = useState("");
   const [productoId, setProductoId] = useState("");
-  const [unidad, setUnidad] = useState<"QQ" | "LIBRA">("LIBRA");
+  // QQ primero: el inventario se lleva en QQ (el 02/12 se escribió «0.3» con Libras y salió 0.003 QQ, casi nada).
+  const [unidad, setUnidad] = useState<"QQ" | "LIBRA">("QQ");
   const [cantidad, setCantidad] = useState("");
   const [precio, setPrecio] = useState("");
   const [aQuien, setAQuien] = useState("");
@@ -65,7 +68,9 @@ export function Cortesias({ productos, duenos, duenoPropio, warehouseId, avisar,
     if (!(cant > 0)) { avisar(`Escribe cuántas ${unidad === "LIBRA" ? "libras" : "QQ"}`, "error"); return; }
     if (!(precioN >= 0) || precio.trim() === "") { avisar("Escribe el precio por libra (para saber cuánto vale la cortesía)", "error"); return; }
     if (aQuien.trim().length < 2) { avisar("Escribe a quién se le dio", "error"); return; }
-    const cuanto = unidad === "LIBRA" ? `${cant} lb` : `${cant} QQ`;
+    const cuanto = unidad === "LIBRA" ? `${cant} lb (${fmtQQ(qq)} QQ)` : `${cant} QQ (${r2(qq * 100)} lb)`;
+    if (unidad === "LIBRA" && cant < 5 &&
+      !(await confirmar(`¿Seguro que son ${cant} LIBRAS?\n\nEso es solo ${fmtQQ(qq)} QQ: del inventario casi no baja nada.\nSi quiso decir ${cant} QQ, toque «Cancelar» y elija QQ.`))) return;
     if (!(await confirmar(`🎁 Cortesía de ${prod.label}: ${cuanto} a ${aQuien.trim()}.\n\nSale del stock de ${nombreDueno}, no toca la caja y queda como gasto «Cortesías» de ${nombreDueno} por ${money(valor)}.`))) return;
     setBusy(true);
     try {
@@ -128,8 +133,8 @@ export function Cortesias({ productos, duenos, duenoPropio, warehouseId, avisar,
             <div className="cort__cant">
               <input type="number" inputMode="decimal" min="0" step="0.01" value={cantidad} onChange={(e) => setCantidad(e.target.value)} placeholder="0" />
               <div className="cort__chips">
-                <button type="button" className={unidad === "LIBRA" ? "is-on" : ""} onClick={() => setUnidad("LIBRA")}>Libras</button>
                 <button type="button" className={unidad === "QQ" ? "is-on" : ""} onClick={() => setUnidad("QQ")}>QQ</button>
+                <button type="button" className={unidad === "LIBRA" ? "is-on" : ""} onClick={() => setUnidad("LIBRA")}>Libras</button>
               </div>
             </div>
           </label>
@@ -151,7 +156,7 @@ export function Cortesias({ productos, duenos, duenoPropio, warehouseId, avisar,
         </div>
 
         <div className="cort__total">
-          {cant > 0 ? <span>{unidad === "LIBRA" ? `${cant} lb = ${r2(qq).toFixed(2)} QQ` : `${cant} QQ = ${r2(qq * 100)} lb`} · vale <b>{money(valor)}</b> · de {nombreDueno}</span> : <span className="muted">Escriba la cantidad</span>}
+          {cant > 0 ? <span>{unidad === "LIBRA" ? `${cant} lb = ${fmtQQ(qq)} QQ` : `${cant} QQ = ${r2(qq * 100)} lb`} · vale <b>{money(valor)}</b> · de {nombreDueno}</span> : <span className="muted">Escriba la cantidad</span>}
           <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>🎁 Guardar cortesía</button>
         </div>
       </div>
@@ -180,7 +185,7 @@ export function Cortesias({ productos, duenos, duenoPropio, warehouseId, avisar,
                     <td>{f.fecha.split("-").reverse().join("/")}</td>
                     <td>{f.dueno}</td>
                     <td>{f.producto}</td>
-                    <td>{f.unidad === "LIBRA" ? `${f.cantidad} lb` : `${f.cantidad} QQ`}</td>
+                    <td>{f.unidad === "LIBRA" ? `${f.cantidad} lb (${fmtQQ(f.qq)} QQ)` : `${f.cantidad} QQ`}</td>
                     <td>{f.a_quien}</td>
                     <td>{f.motivo ?? ""}</td>
                     <td className="num">{f.anulada_at ? "anulada" : money(f.valor)}</td>
