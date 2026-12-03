@@ -4914,8 +4914,8 @@ export function App() {
   // redirigir a «Gana» al finalizar. Señal: operation_type ≠ COMPRA, o el código
   // termina en -P/-S, o is_maquila. (Los 'Solo Secado' -S ni llegan aquí.)
   // 🏷️ Marcas de saco del pilado: las de la Matriz y las propias del dueño del arroz (el socio activo en Producción).
+  // Se cargan aunque todavía no haya lote, para avisar en el renglón Saco que la marca sale al elegirlo.
   useEffect(() => {
-    if (!millingSource?.lot_id) return;
     apiGet<MarcaSaco[]>(`/processing-batches/marcas-saco${activeAccionistaId ? `?dueno=${activeAccionistaId}` : ""}`)
       .then((r) => setMarcasSaco(Array.isArray(r) ? r : []))
       .catch(() => setMarcasSaco([]));
@@ -13039,7 +13039,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   const pesoRenglonPilado = millingPiladoDestino !== "SACO" ? undefined
     : millingPiladoPresentation === PESO_PERSONALIZADO ? (Number(millingCustomLb) > 0 ? Number(millingCustomLb) : undefined)
     : sackWeightLbOf(millingPiladoPresentation);
-  const marcasDelRenglon = millingEsServicio ? [] : marcasParaPeso(marcasSaco, pesoRenglonPilado, calidadPilado);
+  // Sin lote elegido todavía no se sabe la calidad (0.11 / Corriente) ni el dueño: el renglón avisa que se elija el lote.
+  const marcasDelRenglon = millingEsServicio || !millingSource ? [] : marcasParaPeso(marcasSaco, pesoRenglonPilado, calidadPilado);
+  const marcaEsperaLote = !millingSource && millingPiladoDestino === "SACO"
+    && (marcasParaPeso(marcasSaco, pesoRenglonPilado, "0.11").length + marcasParaPeso(marcasSaco, pesoRenglonPilado, "CORRIENTE").length) > 0;
   const marcaObligatoria = Boolean(pesoRenglonPilado && PESOS_MARCA_OBLIGATORIA.includes(pesoRenglonPilado) && marcasDelRenglon.length);
   const idsMarcasRenglon = marcasDelRenglon.map((m) => m.id).join(",");
   // Al cambiar el peso se propone la última marca usada con ese peso en este equipo (10/25: obligatoria; otros: «Sin marca»).
@@ -19058,6 +19061,11 @@ Motivo (obligatorio):`, ""));
                         )}
                         {/* 🏷️ Marca del saco (2026-12-02): con marca, los sacos bajan aquí y los bultos quedan llenos para
                             los pedidos (al vender ya no se descuentan otra vez). Sin marca, se descuentan al vender. */}
+                        {marcaEsperaLote && (
+                          <div className="millMarca">
+                            <span className="millMarca__tit">🏷️ Marca del saco: elige primero el lote (paso 1) y aquí salen las marcas{pesoRenglonPilado && PESOS_MARCA_OBLIGATORIA.includes(pesoRenglonPilado) ? " · obligatoria en 10 y 25 LB" : ""}.</span>
+                          </div>
+                        )}
                         {marcasDelRenglon.length > 0 && (
                           <div className="millMarca">
                             <span className="millMarca__tit">🏷️ Marca del saco{marcaObligatoria ? " · obligatoria en 10 y 25 LB" : ""}</span>
