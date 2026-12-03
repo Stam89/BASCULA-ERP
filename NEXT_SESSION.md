@@ -2,6 +2,15 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 · Por Pagar por día de báscula, «Ya estaba pagado», pago en dos partes y «¿Quién recibió la plata?» — PUBLICADO (ce274e5)
+- Por Pagar mes a mes: fecha/mes de la fila = día en que se PESÓ el ticket (raw_payload.fecha), nunca después de que nació la cuenta (`FECHA_FILA_CXP`).
+- Liquidación única: «🧾 Ya estaba pagado (no mueve caja)» (clave para corregir + comentario, `/payables/ya-pagado` → `saldarSinCaja`) y
+  «🤝 Otra parte la pagó otro socio» (`otra_parte` en `/payables/pay-group`; si la caja del que paga es solo efectivo y fue transferencia → pagado con banco).
+- Venta detalle con arroz de otro socio: «💵 La recibió STALYN» (`cobra_dueno`) = venta en la caja del dueño. La fecha de la venta ya NO se queda puesta.
+- Datos reales arreglados con orden del dueño (respaldo `respaldo-bascula_erp-20261203-1432.dump`, script `arreglo-0312.mjs`):
+  JHANET pasó a la caja de STALYN; AYALA de 02/12 a 03/12; MARGARO $1,048.39 sin caja; LENIN del Excel anulada (repetida con ticket #586);
+  MARGARO $3,015 = $1,000 banco STALYN + $2,015 transferencia CEYRO (se descontó de lo que CEYRO le debía a STALYN).
+
 ## ▶ 03/12 · Venta detalle sin stock, con fecha y total a mano + tendal por día — PUBLICADO (1a0f967, 068a002)
 - /sales/retail: TODOS los caminos venden sin stock (crearVenta con permitirNegativo: true → movimiento «Sin stock
   suficiente: queda en negativo», que la regla de integridad ya exime). Por asignar no mueve inventario.
