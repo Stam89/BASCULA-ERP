@@ -5,7 +5,7 @@ Actualizado: 2026-12-02
 ## ▶ 02/12 22:10 · Saldos de Transporte y Cosechadora + cortesía en QQ
 - Foto del dueño cargada como saldos de arranque de Transporte (como /campo/saldos-iniciales), con respaldo previo:
   le deben (cosecha, COS.10): CEYRO $1,843.87 (30/11); STALYN $971.24 (31/08), $5,147.87 (30/09), $3,312.00 (31/10),
-  $1,977.97 (30/11) = $11,409.08, cada uno con su Por Pagar espejo `campo_servicio`. Transporte debe a REPUESTO LOJANO
+  $1,977.97 (30/11) = $11,409.08, cada uno con su Por Pagar espejo `campo_servicio`. Transporte debe a REPUESTO LOZANO
   $637.00 (31/10) y $176.40 (30/11). No cuentan como ingreso/gasto del período (origen saldo_inicial).
 - La 1ª cortesía real (STALYN, TANQUERO, «X AGUA POTABLE») se escribió 0.3 con «Libras» = 0.003 QQ: casi no bajó.
   La pantalla ahora arranca en QQ, pregunta si son menos de 5 libras y muestra QQ con 3 decimales. El dueño la anula y
