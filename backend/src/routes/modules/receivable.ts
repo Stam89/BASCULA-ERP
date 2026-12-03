@@ -14,6 +14,7 @@ import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../a
 import { anularCruce, aplicarCruce, listarCruces, resumenCruce } from "../../services/cruce-socios.js";
 import { pagarCuentasEnGrupo } from "./cash.js";
 import { registrarPrestamoPersona } from "../../services/prestamo-persona.js";
+import { registrarCobroEnBanco } from "../../services/pagado-con-banco.js";
 
 export const receivableRouter = Router();
 
@@ -502,6 +503,14 @@ export async function cobrarCuentasEnGrupo(client: PoolClient, auth: Authenticat
          VALUES ($1, 'INCOME', 'COBRO_CREDITO', 'accounts_receivable', $2, $3, $4) RETURNING id`,
         [cajaId, desglose[0].id, body.amount,
          `Cobro crédito: ${nombre}${desglose.length > 1 ? ` (${desglose.length} cuentas)` : ""}`]);
+    // 💳 Transferencia que llegó a la cuenta de un socio con caja de solo EFECTIVO (la Matriz): sin esto entraba a la gaveta
+    // (caso KATTYA RIVAS 02/12: $120 por transferencia sumados al efectivo de CEYRO). Igual que el cobro de fomento.
+    if (receptor && receptor.caja_tipo === "EFECTIVO" && (body.medio_pago ?? "BANCO") === "BANCO") {
+      await registrarCobroEnBanco(client, {
+        cajaId, ingresoId: String(mov.rows[0].id), monto: body.amount,
+        concepto: `Cobro de ${nombre} para ${dueno}`, userId: auth.user?.id ?? null
+      });
+    }
     for (const d of desglose) {
       await client.query(
         "INSERT INTO cash_movement_cuentas (cash_movement_id, tabla, cuenta_id, monto) VALUES ($1, 'accounts_receivable', $2, $3)",
