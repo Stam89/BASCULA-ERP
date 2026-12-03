@@ -15,6 +15,9 @@ Actualizado: 2026-12-02
   · Anular producción: el REVERSAL debe copiar sack_weight_lb (hoy no lo copia); los sacos ya vuelven por ref_batch.
   · Pedido: los bultos llenos salen primero sin gastar sacos (ya existe). Tulas, maquila y nómina no cambian.
   · «Empacar adelantado» de Sacos queda solo para re-empacar arroz que ya estaba en bodega (renombrar).
+  · 02/12 23:25 el dueño CONFIRMÓ: 10 y 25 LB van SIEMPRE en saco de marca (marca obligatoria; 100 LB opcional).
+    Le expliqué que en Ventas solo bajan sacos de lo que no estaba lleno (planSacosPedido ya resta lo tomado de bultos
+    llenos; revertir preparación devuelve llenos y solo los sacos que bajó el pedido). Hacerlo el 03/12 desde las 06:00.
 
 ## ▶ 02/12 23:00 · Sacos: conteo físico cargado + «📦 Empacar adelantado» + «📋 Conteo de sacos»
 - Conteo del papel del dueño cargado (con respaldo; movimientos «Conteo físico 02/12/2026» en el kárdex):
