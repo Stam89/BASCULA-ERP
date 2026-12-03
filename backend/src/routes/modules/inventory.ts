@@ -350,7 +350,8 @@ inventoryRouter.get("/kardex", asyncRoute(async (req, res) => {
               CASE WHEN m.reference_type = 'weighing_tickets' THEN concat_ws(' · ', 'ticket #' || COALESCE(mst.raw_payload->>'numeroTicket', wt.ticket_number), fw.full_name) END,
               CASE WHEN m.reference_type IN ('processing_batches', 'processing_batch') THEN 'lote ' || COALESCE(l.lot_code, pl.lot_code) END,
               CASE WHEN m.reference_type = 'sales_order' THEN concat_ws(' · ', so.order_number, soc.full_name) END,
-              CASE WHEN m.reference_type = 'sales' THEN concat_ws(' · ', sa.sale_number, sac.full_name) END
+              CASE WHEN m.reference_type = 'sales' THEN concat_ws(' · ', sa.sale_number, sac.full_name) END,
+              CASE WHEN m.reference_type = 'cortesia' THEN concat_ws(' · ', 'cortesía', co.a_quien) END
             ) AS detalle
        FROM inventory_movements m
        JOIN warehouses w ON w.id = m.warehouse_id
@@ -363,6 +364,7 @@ inventoryRouter.get("/kardex", asyncRoute(async (req, res) => {
        LEFT JOIN sales_orders so ON m.reference_type = 'sales_order' AND so.id::text = m.reference_id::text
        LEFT JOIN customers soc ON soc.id = so.customer_id
        LEFT JOIN sales sa ON m.reference_type = 'sales' AND sa.id::text = m.reference_id::text
+       LEFT JOIN cortesias co ON m.reference_type = 'cortesia' AND co.id = m.reference_id
        LEFT JOIN customers sac ON sac.id = sa.customer_id
       WHERE ${base} ${filtros.length ? "AND " + filtros.join(" AND ") : ""}
       ORDER BY m.created_at, m.id

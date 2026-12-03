@@ -2,6 +2,16 @@
 
 Actualizado: 2026-12-02
 
+## ▶ 02/12 noche · 🎁 Cortesías (arroz regalado)
+- Caja › Venta detalle tiene una 3ª pestaña «🎁 Cortesía» (junto a 🛒 Vender y 🕒 Por asignar; esta última solo en la Matriz).
+- Se elige de quién es el arroz (la Matriz puede elegir un socio; un socio solo el suyo), producto, cantidad en libras o QQ,
+  precio por libra (sale solo de la tarifa), a quién y por qué. Baja el stock del dueño (si no alcanza queda en negativo
+  con aviso), NO toca la caja y queda como gasto «Cortesías» de ese dueño al valor de venta.
+- Abajo, el reporte del mes (total y por dueño). «Anular» (clave para corregir) devuelve el arroz con movimientos REVERSAL.
+- Tabla `cortesias` (migración 20261159); salida de inventario `reference_type='cortesia'`; rutas en /sales/cortesias
+  (routes/modules/cortesias.ts, mismos permisos de Ventas/Caja). El kardex la muestra como «cortesía · a quién».
+- PENDIENTE posible: sumar las cortesías al resultado mensual / Estados Financieros si el dueño lo pide.
+
 ## ▶ 02/12 noche · «🔒 Corregir» en la FRANJA DE ARRIBA + ajuste de cuentas entre socios
 - El dueño aclaró que la quería en la franja de arriba, la que se queda fija; la barra lateral de 9c0a8f9 quedó descartada.
 - `BarraCorregir` es ahora un botón en `.topbarRight`, junto a Actualizar, en la PC y en el celular. Clases `.corrTop` y `.corrTopForm`.

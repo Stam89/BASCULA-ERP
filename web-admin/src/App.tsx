@@ -44,6 +44,7 @@ import { CruceSocios } from "./components/CruceSocios";
 import { DeudaManual } from "./components/DeudaManual";
 import { CuentasEntreSocios, type OpEntreSocios } from "./components/CuentasEntreSocios";
 import { VentasPorAsignar } from "./components/VentasPorAsignar";
+import { Cortesias } from "./components/Cortesias";
 import { BannerConexion, PanelPedidosPendientes, useSincronizarPedidos } from "./components/PedidosSinConexion";
 import {
   clientesTemporales, enviarPendientes, ES_CLIENTE_TEMPORAL, guardarClienteTemporal, guardarPedidoPendiente, nuevaLlave, type ResultadoEnvio
@@ -9204,7 +9205,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   // 2026-10-22). Tras cada venta vuelve a «Decidir después».
   const [ventaDetalleDueno, setVentaDetalleDueno] = useState("POR_ASIGNAR");
   // Venta detalle en dos pestañas: vender | ventas por asignar (pedido del dueño 2026-10-22: que no ocupe la pantalla).
-  const [vdVista, setVdVista] = useState<"vender" | "asignar">("vender");
+  // 🎁 Tercera pestaña: cortesías (arroz regalado, sin caja; pedido del dueño 2026-12-02).
+  const [vdVista, setVdVista] = useState<"vender" | "asignar" | "cortesia">("vender");
   const [porAsignarConteo, setPorAsignarConteo] = useState<{ n: number; total: number }>({ n: 0, total: 0 });
   // 🕒 Ventas por asignar: se vuelven a leer después de cada venta.
   const [porAsignarKey, setPorAsignarKey] = useState(0);
@@ -22857,13 +22859,25 @@ Motivo (obligatorio):`, ""));
                   </div>
                 )}
                 {/* «¿De quién es el arroz?» y «¿Cómo paga?» van al final de la tarjeta (VentaDetalleCard). */}
-                {cajaSubTab === "venta_detalle" && esMatrizActiva && (
+                {cajaSubTab === "venta_detalle" && (
                   <div className="vdVistas" role="tablist">
                     <button type="button" role="tab" aria-selected={vdVista === "vender"} className={vdVista === "vender" ? "is-on" : ""} onClick={() => setVdVista("vender")}>🛒 Vender</button>
+                    {esMatrizActiva && (
                     <button type="button" role="tab" aria-selected={vdVista === "asignar"} className={vdVista === "asignar" ? "is-on" : ""} onClick={() => setVdVista("asignar")}>
                       🕒 Por asignar {porAsignarConteo.n > 0 && <span className="vdVistas__n">{porAsignarConteo.n} · {money(porAsignarConteo.total)}</span>}
                     </button>
+                    )}
+                    <button type="button" role="tab" aria-selected={vdVista === "cortesia"} className={vdVista === "cortesia" ? "is-on" : ""} onClick={() => setVdVista("cortesia")}>🎁 Cortesía</button>
                   </div>
+                )}
+                {cajaSubTab === "venta_detalle" && vdVista === "cortesia" && (
+                  <Cortesias
+                    productos={productosVentaDetalle()}
+                    duenos={esMatrizActiva ? sociosDelGasto.map((a) => ({ id: a.id, name: a.name })) : []}
+                    duenoPropio={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "este accionista"}
+                    warehouseId={finishedWarehouse?.id ?? null}
+                    avisar={addToast}
+                    onCambio={() => { refresh().catch(() => undefined); }} />
                 )}
                 {cajaSubTab === "venta_detalle" && esMatrizActiva && vdVista === "asignar" && (
                   <VentasPorAsignar
@@ -22873,7 +22887,7 @@ Motivo (obligatorio):`, ""));
                     productos={productosVentaDetalle().map((p) => ({ id: p.id, label: p.label }))}
                     onCambio={() => { setPorAsignarKey((k) => k + 1); return Promise.all([refreshCaja().catch(() => undefined), refresh().catch(() => undefined)]); }} />
                 )}
-                {cajaSubTab === "venta_detalle" && (!esMatrizActiva || vdVista === "vender") && (
+                {cajaSubTab === "venta_detalle" && (vdVista === "vender" || (vdVista === "asignar" && !esMatrizActiva)) && (
                   <VentaDetalleCard
                     productos={productosVentaDetalle()}
                     personas={personasVentaDetalle.length > 0 ? personasVentaDetalle : customers.map((c) => ({

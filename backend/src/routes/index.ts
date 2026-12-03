@@ -15,6 +15,7 @@ import { mobileTicketsRouter } from "./modules/mobile-tickets.js";
 import { processFlowRouter } from "./modules/process-flow.js";
 import { processingRouter } from "./modules/processing.js";
 import { salesRouter } from "./modules/sales.js";
+import { cortesiasRouter } from "./modules/cortesias.js";
 import { ordersRouter } from "./modules/orders.js";
 import { entreSociosRouter } from "./modules/entre-socios.js";
 import { guiasRouter } from "./modules/guias.js";
@@ -98,6 +99,8 @@ routes.use("/liquidations", liquidationsRouter);
 // 📒 Caja del día (antes que /cash: comparte su prefijo y sus permisos).
 routes.use("/cash/dia", cajaDiaRouter);
 routes.use("/cash", cashRouter);
+// 🎁 Cortesías: arroz regalado (baja stock, sin caja, gasto «Cortesías» del dueño). Antes que /sales (mismo permiso).
+routes.use("/sales/cortesias", cortesiasRouter);
 routes.use("/sales", salesRouter);
 routes.use("/orders", ordersRouter);
 routes.use("/guias-remision", guiasRouter);
