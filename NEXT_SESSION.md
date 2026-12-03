@@ -2,6 +2,8 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 · ✏️ Corregir precio de una venta en Historial de ventas (clave para corregir; ajusta venta, pedido y Por Cobrar) — PUBLICADO (5dc7181)
+
 ## ▶ 03/12 · Por Pagar por día de báscula, «Ya estaba pagado», pago en dos partes y «¿Quién recibió la plata?» — PUBLICADO (ce274e5)
 - Por Pagar mes a mes: fecha/mes de la fila = día en que se PESÓ el ticket (raw_payload.fecha), nunca después de que nació la cuenta (`FECHA_FILA_CXP`).
 - Liquidación única: «🧾 Ya estaba pagado (no mueve caja)» (clave para corregir + comentario, `/payables/ya-pagado` → `saldarSinCaja`) y
