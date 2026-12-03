@@ -1427,6 +1427,8 @@ processFlowRouter.post("/drying-tendal", asyncRoute(async (req, res) => {
     rice_type: z.enum(["0.11", "CORRIENTE"]).default("0.11"),
     moisture_before: z.number().nonnegative().optional(),
     moisture_after: z.number().nonnegative().optional(),
+    // 📅 Día que se tendió el arroz (YYYY-MM-DD): con ese día se paga a la cuadrilla (pedido del dueño 2026-12-03).
+    filled_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     dry_start_at: z.string().optional(),
     dry_end_at: z.string().optional(),
     recepcion_empaque: z.enum(["TULAS", "SACOS"]).default("TULAS"),
@@ -1441,6 +1443,7 @@ processFlowRouter.post("/drying-tendal", asyncRoute(async (req, res) => {
     lot_code: body.lot_code,
     rice_type: body.rice_type,
     moisture_before: body.moisture_before,
+    filled_at: body.filled_at,
     dry_start_at: body.dry_start_at,
     // Tendal multi-día: SIN dry_end_at queda "En proceso". Solo cuando el front
     // envía dry_end_at (botón "Finalizar") se cierra el secado. Antes se forzaba
@@ -2505,7 +2508,8 @@ async function createDryingReport(
     // Solo al FINALIZAR el tendal se paga a la cuadrilla y se marca el vaciado a
     // bodega. Mientras está "En proceso" (multi-día) NO se paga. El empaque de
     // recepción define el modo (SACOS → Ensacado; si no, A granel).
-    const wd = toDateOnly(input.dry_end_at) ?? toDateOnly(input.dry_start_at) ?? hoyEc();
+    // 📅 La cuadrilla cobra con el DÍA QUE SE TENDIÓ (pedido del dueño 2026-12-03), no con el día que se finalizó.
+    const wd = toDateOnly(input.filled_at) ?? toDateOnly(input.dry_end_at) ?? toDateOnly(input.dry_start_at) ?? hoyEc();
     await registrarPagoCuadrillaTendal(client, {
       dryingReportId: tunnel.rows[0].id,
       lotCode,
@@ -2736,7 +2740,8 @@ export async function updateDryingReport(
   // registra el cobro y el vaciado a bodega.
   if (String(updated.rows[0].dry_method ?? "").toUpperCase() === "TENDAL" && status === "COMPLETED") {
     const lc = await client.query("SELECT lot_code, accionista_id FROM lots WHERE id = $1", [updated.rows[0].lot_id]);
-    const wd = toDateOnly(dryEndAt) ?? toDateOnly(updated.rows[0].dry_start_at) ?? hoyEc();
+    // 📅 Día que se tendió (filled_at) primero: con ese día se le paga a la cuadrilla (pedido del dueño 2026-12-03).
+    const wd = toDateOnly(updated.rows[0].filled_at) ?? toDateOnly(dryEndAt) ?? toDateOnly(updated.rows[0].dry_start_at) ?? hoyEc();
     await registrarPagoCuadrillaTendal(client, {
       dryingReportId: dryingId,
       lotCode: lc.rows[0]?.lot_code ?? "",

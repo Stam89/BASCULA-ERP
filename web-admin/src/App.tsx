@@ -2643,7 +2643,7 @@ export function App() {
   const [availableDryingLots, setAvailableDryingLots] = useState<MateriaPrimaEntry[]>([]);
   const [dryingReports, setDryingReports] = useState<DryingTunnelReport[]>([]);
   // ☀️ Secado en Tendal (patio): formulario propio. Responsable siempre CUADRILLA.
-    const [tendalForm, setTendalForm] = useState({ lot_code: "", rice_type: "0.11" as "0.11" | "CORRIENTE", moisture_before: "", moisture_after: "", hora_inicio: "", hora_fin: "", recepcion_empaque: "TULAS" as "TULAS" | "SACOS", modo: "GRANEL" as "GRANEL" | "ENSACADO", sacos: "" });
+    const [tendalForm, setTendalForm] = useState({ lot_code: "", rice_type: "0.11" as "0.11" | "CORRIENTE", moisture_before: "", moisture_after: "", hora_inicio: "", hora_fin: "", dia: "", recepcion_empaque: "TULAS" as "TULAS" | "SACOS", modo: "GRANEL" as "GRANEL" | "ENSACADO", sacos: "" });
   // Tendal EN EDICIÓN (multi-día): id del reporte + sus lotes ya asignados. Si es
   // null, el formulario está en modo CREAR. Permite guardar en proceso y volver a
   // editar varios días antes de finalizar.
@@ -12039,6 +12039,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         moisture_after: "",
         hora_inicio: dateTimeLocalValue(report.dry_start_at),
         hora_fin: dateTimeLocalValue(report.dry_end_at),
+        // 📅 Día que se tendió: el guardado (filled_at) o, en los viejos, el día de la hora de inicio.
+        dia: (report.filled_at ? String(report.filled_at).slice(0, 10) : "") || (report.dry_start_at ? dateTimeLocalValue(report.dry_start_at).slice(0, 10) : ""),
         recepcion_empaque: esEnsacado ? "SACOS" : "TULAS",
         modo: esEnsacado ? "ENSACADO" : "GRANEL",
         sacos: report.recepcion_sacos != null ? String(report.recepcion_sacos) : ""
@@ -12305,7 +12307,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   // la cuadrilla y libera el arroz a Producción. Crea uno nuevo o ACTUALIZA el que
   // se está editando (editingTendal).
   function limpiarTendal() {
-    setTendalForm({ lot_code: "", rice_type: "0.11", moisture_before: "", moisture_after: "", hora_inicio: "", hora_fin: "", recepcion_empaque: "TULAS", modo: "GRANEL", sacos: "" });
+    setTendalForm({ lot_code: "", rice_type: "0.11", moisture_before: "", moisture_after: "", hora_inicio: "", hora_fin: "", dia: "", recepcion_empaque: "TULAS", modo: "GRANEL", sacos: "" });
     setDryingSelections((cur) => { const n = { ...cur }; delete n["TENDAL"]; return n; });
     setDryingEntryPick((cur) => ({ ...cur, TENDAL: "" }));
     setDryingEntryMultiPick((cur) => ({ ...cur, TENDAL: [] }));
@@ -12319,17 +12321,14 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       const esEnsacado = tendalForm.modo === "ENSACADO";
       const sacos = Number(tendalForm.sacos);
       if (esEnsacado && !(sacos > 0)) { addToast("Ingresa el número de sacos entregados (Ensacado)", "error"); return; }
-      // Al finalizar, si no se puso hora fin, se usa AHORA.
-      const horaFin = finalizar ? (tendalForm.hora_fin || dateTimeLocalValue(new Date().toISOString())) : undefined;
-      // Finalizar exige hora de inicio (regla del backend) y una hora final que no
-      // sea anterior al inicio.
-      if (finalizar) {
-        if (!tendalForm.hora_inicio) { addToast("Para finalizar el tendal registra la «Hora de inicio».", "error"); return; }
-        if (horaFin && new Date(horaFin).getTime() < new Date(tendalForm.hora_inicio).getTime()) {
-          addToast("La hora de fin no puede ser anterior a la hora de inicio. Corrígela antes de finalizar.", "error");
-          return;
-        }
-      }
+      // 📅 En el tendal no van horas (pedido del dueño 2026-12-03): solo el DÍA QUE SE TENDIÓ, con el que se le paga a
+      // la cuadrilla. El fin queda en el momento de finalizar. Si el día cambió (o no había hora de inicio), el inicio
+      // pasa a ese día; si no, se conserva la hora que ya tenía.
+      const hoyTendal = fechaLocal(new Date());
+      const dia = tendalForm.dia || hoyTendal;
+      if (dia > hoyTendal) { addToast("El día que se tendió no puede ser futuro.", "error"); return; }
+      const inicioDia = tendalForm.hora_inicio && tendalForm.hora_inicio.slice(0, 10) === dia ? undefined : `${dia}T00:00`;
+      const horaFin = finalizar ? dateTimeLocalValue(new Date().toISOString()) : undefined;
 
       if (editingTendal) {
         // ── Editar un tendal existente (multi-día) → PUT. No cambia sus lotes. ──
@@ -12341,7 +12340,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
           body: JSON.stringify({
             rice_type: tendalForm.rice_type,
             moisture_before: tendalForm.moisture_before ? Number(tendalForm.moisture_before) : undefined,
-            dry_start_at: tendalForm.hora_inicio || undefined,
+            filled_at: dia,
+            dry_start_at: inicioDia,
             dry_end_at: horaFin,
             finalize: finalizar,
             recepcion_empaque: esEnsacado ? "SACOS" : tendalForm.recepcion_empaque,
@@ -12371,7 +12371,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         rice_type: tendalForm.rice_type,
         moisture_before: tendalForm.moisture_before ? Number(tendalForm.moisture_before) : undefined,
         moisture_after: tendalForm.moisture_after ? Number(tendalForm.moisture_after) : undefined,
-        dry_start_at: tendalForm.hora_inicio || undefined,
+        filled_at: dia,
+        dry_start_at: `${dia}T00:00`,
         // Solo al FINALIZAR se manda dry_end_at → el backend lo deja COMPLETED y
         // paga a la cuadrilla; sin dry_end_at queda "En proceso" (multi-día).
         dry_end_at: horaFin,
@@ -16848,8 +16849,7 @@ Motivo (obligatorio):`, ""));
                   {!editingTendal && <label><span>Código de lote (opcional)</span><input value={tendalForm.lot_code} onChange={(e) => setTendalForm((f) => ({ ...f, lot_code: e.target.value }))} placeholder="Automático (00001-DD-MM-YY)" /></label>}
                   <label><span>Humedad inicial (%)</span><input type="number" step="0.1" min="0" value={tendalForm.moisture_before} onChange={(e) => setTendalForm((f) => ({ ...f, moisture_before: e.target.value }))} /></label>
                   <label><span>Humedad final (%)</span><input type="number" step="0.1" min="0" value={tendalForm.moisture_after} onChange={(e) => setTendalForm((f) => ({ ...f, moisture_after: e.target.value }))} /></label>
-                  <label><span>Hora inicio</span><input type="datetime-local" value={tendalForm.hora_inicio} onChange={(e) => setTendalForm((f) => ({ ...f, hora_inicio: e.target.value }))} /></label>
-                  <label><span>Hora fin <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>(al finalizar)</span></span><input type="datetime-local" value={tendalForm.hora_fin} onChange={(e) => setTendalForm((f) => ({ ...f, hora_fin: e.target.value }))} /></label>
+                  <label><span>📅 Día que se tendió <span className="muted" style={{ fontWeight: 400, fontSize: 11 }}>(con este día se paga a la cuadrilla)</span></span><input type="date" name="tendal_dia" max={fechaLocal(new Date())} value={tendalForm.dia || fechaLocal(new Date())} onChange={(e) => setTendalForm((f) => ({ ...f, dia: e.target.value }))} /></label>
                   <label><span>Responsable</span><input value="CUADRILLA" readOnly disabled title="El secado en tendal siempre lo cobra la cuadrilla" /></label>
                 </div>
                 {/* Salida = Sacos (Ensacado, tarifa "TENDAL POR SACO" por saco) o Directo
