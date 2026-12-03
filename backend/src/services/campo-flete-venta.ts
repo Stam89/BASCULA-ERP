@@ -11,6 +11,9 @@ import { round2 } from "../utils/rice-formulas.js";
 
 export type FleteVenta = { activo_id: string; monto: number };
 
+/** Tope de seguridad del flete de venta por QQ (lo normal es $1/QQ). */
+export const FLETE_MAX_POR_QQ = 10;
+
 export type ResultadoFleteVenta = {
   monto: number;
   activo_id: string;
@@ -59,6 +62,10 @@ export async function registrarFleteVenta(
   )).rows[0];
 
   const qq = input.qq > 0 ? round2(input.qq) : null;
+  // 🚚 El flete de venta es de ~$1/QQ (dueño 2026-12-03: se registró $2,500 por 50 QQ al escribir el total en «$ por QQ»).
+  if (qq && monto / qq > FLETE_MAX_POR_QQ + 0.0001) {
+    throw new ApiError(400, `El flete sale a $${round2(monto / qq).toFixed(2)} por QQ ($${monto.toFixed(2)} por ${qq} QQ): no puede ser. ¿Escribiste el total en «$ por QQ»?`);
+  }
   const notas = `Flete de venta · ${input.orderNumber}${input.cliente ? ` · Cliente: ${input.cliente}` : ""} · Equipo: ${activo.nombre}`;
   const servicio = (await client.query(
     `INSERT INTO campo_servicios (fecha, cliente_id, activo_id, tipo, qq, precio_unitario, valor, notas, created_by, origen_tipo, origen_id)

@@ -4271,7 +4271,12 @@ export function App() {
     fecha?: string;
     /** 💵🏦 Transferencia o cheque con una parte en efectivo: cuánto dio en efectivo (entra ya a la caja). */
     efectivo?: string;
+    /** 💵 Efectivo pero pagó solo una parte: cuánto dio (el resto queda Por Cobrar). undefined = pagó todo. */
+    parte?: string;
   } | null>(null);
+  // 🚚 Flete de venta: $1 por QQ (regla del dueño 2026-12-03). Más de $3/QQ pide confirmar (se escribió 50 $/QQ en vez de $50).
+  const FLETE_QQ_NORMAL = 1;
+  const FLETE_QQ_ALTO = 3;
   // Al abrir un despacho sin la lista de carros de Transporte (falló al iniciar), se vuelve a pedir.
   const fleteModalAbierto = !!fleteModal;
   useEffect(() => {
@@ -14409,6 +14414,15 @@ Motivo (obligatorio):`, ""));
     const efectivo = porTransf ? round2(Number(m.efectivo) || 0) : 0;
     if (efectivo > 0 && !m.registerId) { addToast(m.esDelActivo ? "Abre una caja para recibir la parte en efectivo." : `${m.order.accionista_name ?? "El socio"} no tiene caja abierta para recibir la parte en efectivo.`, "error"); return; }
     if (efectivo > 0 && efectivo >= Number(m.order.total_amount) - 0.005) { addToast("El efectivo cubre todo el pedido: entonces es pago en Efectivo (cámbialo en ✏️ Editar pedido).", "error"); return; }
+    // 💵 Efectivo, pero pagó solo una parte: lo que dio entra a la caja y el resto queda debiendo.
+    const parcial = m.metodo === "CASH" && m.parte !== undefined ? round2(Number(m.parte) || 0) : null;
+    if (parcial !== null && (parcial < 0 || parcial >= Number(m.order.total_amount) - 0.005)) {
+      addToast(`Escribe cuánto pagó: menos del total (${money(Number(m.order.total_amount))}). Si pagó todo, quita la marca «pagó solo una parte».`, "error"); return;
+    }
+    if (m.conFlete && qqCargado(m.order, m.parcial ? m.cargado : undefined) > 0) {
+      const porQq = total / qqCargado(m.order, m.parcial ? m.cargado : undefined);
+      if (porQq > FLETE_QQ_ALTO + 0.0001 && !(await confirmar(`El flete sale a ${money(round2(porQq))} por QQ (${money(total)} en total).\n\nEl flete normal es ${money(FLETE_QQ_NORMAL)} por QQ. ¿Seguro que es ese valor?`))) return;
+    }
     setFleteModal({ ...m, busy: true });
     try {
       const result = await apiPost<{ sale: { sale_number: string }; flete?: { monto: number; activo_nombre: string } | null; por_confirmar?: string | null;
@@ -14416,6 +14430,7 @@ Motivo (obligatorio):`, ""));
         payment_method: m.metodo === "YA_COBRADO" ? "CREDIT" : m.metodo,
         cash_register_id: m.metodo === "YA_COBRADO" || (porTransf && !(efectivo > 0)) ? undefined : m.registerId || undefined,
         efectivo_ahora: porTransf ? efectivo : undefined,
+        pagado_ahora: parcial ?? undefined,
         warehouse_id: finishedWarehouse.id,
         created_by: authUser?.id,
         flete: m.conFlete ? { activo_id: m.activoId, monto: total } : undefined,
@@ -14427,6 +14442,7 @@ Motivo (obligatorio):`, ""));
         `Pedido ${m.order.order_number} despachado → venta ${result.sale.sale_number}${m.esDelActivo ? "" : ` (${m.order.accionista_name})`}`)
         + (result.flete ? ` · Flete ${money(result.flete.monto)} a Transporte (${result.flete.activo_nombre})` : "")
         + (efectivo > 0 ? ` · 💵 ${money(efectivo)} en efectivo entraron a la caja` : "")
+        + (parcial !== null ? ` · 💵 pagó ${money(parcial)} y queda debiendo ${money(round2(Number(m.order.total_amount) - parcial))} (Por Cobrar)` : "")
         + (result.por_confirmar ? ` · 📲 ${result.por_confirmar === "CHECK" ? "Cheque" : "Transferencia"}${efectivo > 0 ? ` de ${money(round2(Number(m.order.total_amount) - efectivo))}` : ""} POR CONFIRMAR: entra a la caja cuando el de caja confirme que llegó` : "")
         + (result.saldo ? ` · 🚚 Quedó por entregar ${result.saldo.order_number} (${result.saldo.qq.enReal()} QQ, ya cobrado) en la Cola, ya preparado` : ""), "success");
       cargarPorConfirmar();
@@ -14472,13 +14488,19 @@ Motivo (obligatorio):`, ""));
       order, modo: "editar", conFlete: true, activoId: order.flete_activo_id ?? "",
       porQq: monto > 0 && qq > 0 ? String(round2(monto / qq * 10000) / 10000) : "", total: monto > 0 ? String(monto) : ""
     });
-    if (!(monto > 0)) sugerirTarifaFlete(order);
+    if (!(monto > 0)) {
+      setFleteModal((cur) => cur && cur.order.id === order.id && !cur.porQq
+        ? { ...cur, porQq: String(FLETE_QQ_NORMAL), total: String(round2(FLETE_QQ_NORMAL * qq)), tarifaHint: `Flete normal: ${money(FLETE_QQ_NORMAL)} por QQ` } : cur);
+      sugerirTarifaFlete(order);
+    }
   }
   async function guardarFletePedido(quitar = false) {
     const m = fleteModal;
     if (!m || m.modo !== "editar") return;
     const total = round2(Number(m.total));
     if (!quitar && (!m.activoId || !(total > 0))) { addToast("Elige el carro y el valor del flete.", "error"); return; }
+    if (!quitar && qqDePedido(m.order) > 0 && total / qqDePedido(m.order) > FLETE_QQ_ALTO + 0.0001
+      && !(await confirmar(`El flete sale a ${money(round2(total / qqDePedido(m.order)))} por QQ (${money(total)} en total).\n\nEl flete normal es ${money(FLETE_QQ_NORMAL)} por QQ. ¿Seguro que es ese valor?`))) return;
     if (quitar && !(await confirmar(`¿Quitar el flete del pedido ${m.order.order_number}?\n\nSe borra la cuenta por cobrar de Transporte y la cuenta por pagar del vendedor.`))) return;
     setFleteModal({ ...m, busy: true });
     try {
@@ -20724,6 +20746,31 @@ Motivo (obligatorio):`, ""));
                       ? "Es la entrega pendiente de un pedido que ya se cobró completo: no se cobra otra vez."
                       : "La mercadería sale del inventario. El cobro lo maneja Ventas con la forma de pago del pedido."}</p>}
 
+                    {/* 💵 Efectivo, pero pagó solo una parte (pedido del dueño 2026-12-03): el resto queda debiendo. */}
+                    {m.modo === "despacho" && m.metodo === "CASH" && (() => {
+                      const total = Number(o.total_amount);
+                      const dio = Math.max(0, Math.min(Number(m.parte) || 0, total));
+                      return (
+                        <div className="despachoModal__flete">
+                          <label className="vdPago__check">
+                            <input type="checkbox" checked={m.parte !== undefined} onChange={(e) => setFleteModal({ ...m, parte: e.target.checked ? "" : undefined })} />
+                            <span>💵 Pagó solo una parte (el resto queda debiendo)</span>
+                          </label>
+                          {m.parte !== undefined && (
+                            <>
+                              <label className="vdPago__monto">
+                                <span>¿Cuánto pagó ahora?</span>
+                                <input type="number" inputMode="decimal" min="0" step="0.01" value={m.parte} placeholder="0.00" autoFocus onChange={(e) => setFleteModal({ ...m, parte: e.target.value })} />
+                              </label>
+                              <small className="muted">
+                                💵 <b>{money(dio)}</b> entra a la caja{m.esDelActivo ? "" : ` de ${o.accionista_name}`} · 📋 <b>{money(round2(total - dio))}</b> queda Por Cobrar a {o.customer_name}.
+                              </small>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {/* 💵🏦 Transferencia o cheque con una parte en efectivo (pedido del dueño 2026-12-02). */}
                     {m.modo === "despacho" && (m.metodo === "TRANSFER" || m.metodo === "CHECK") && (() => {
                       const total = Number(o.total_amount);
@@ -20799,7 +20846,8 @@ Motivo (obligatorio):`, ""));
                       {m.modo === "despacho" && (
                         <div className="sacxForm__seg" role="group" aria-label="Flete">
                           <button type="button" className={!m.conFlete ? "on in" : ""} onClick={() => setFleteModal({ ...m, conFlete: false })}>No</button>
-                          <button type="button" className={m.conFlete ? "on in" : ""} onClick={() => setFleteModal({ ...m, conFlete: true })}>Sí, carro propio</button>
+                          <button type="button" className={m.conFlete ? "on in" : ""} onClick={() => setFleteModal(m.porQq || m.total ? { ...m, conFlete: true }
+                            : { ...m, conFlete: true, porQq: String(FLETE_QQ_NORMAL), total: String(round2(FLETE_QQ_NORMAL * qq)), tarifaHint: m.tarifaHint ?? `Flete normal: ${money(FLETE_QQ_NORMAL)} por QQ` })}>Sí, carro propio</button>
                         </div>
                       )}
                       {m.conFlete && (
@@ -20821,6 +20869,9 @@ Motivo (obligatorio):`, ""));
                             </label>
                           </div>
                           {m.tarifaHint && <small className="muted">{m.tarifaHint}</small>}
+                          {qq > 0 && Number(m.total) / qq > FLETE_QQ_ALTO + 0.0001 && (
+                            <small className="cfgAviso">⚠️ Sale a {money(round2(Number(m.total) / qq))} por QQ: el flete normal es {money(FLETE_QQ_NORMAL)} por QQ ({money(round2(FLETE_QQ_NORMAL * qq))} para {qq.enReal()} QQ). ¿Escribiste el total en «$ por QQ»?</small>
+                          )}
                           {carros.length === 0 && <small className="cfgAviso">No hay carros activos en Transporte y Cosechadora.</small>}
                           <small className="despachoModal__nota">
                             Se le cobra a <strong>{vendedor}</strong>: queda como cuenta por cobrar de <strong>Transporte y Cosechadora</strong> y

@@ -957,9 +957,16 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     // 💵🏦 Transferencia (o cheque) con una parte en EFECTIVO (pedido del dueño 2026-12-02): esa parte entra ya a la
     // caja (cash_register_id) y el resto sigue «por confirmar».
-    efectivo_ahora: z.number().nonnegative().max(100000000).optional()
+    efectivo_ahora: z.number().nonnegative().max(100000000).optional(),
+    // 💵 EFECTIVO pero pagó SOLO UNA PARTE (pedido del dueño 2026-12-03, venta de Geovanny Cujilema): entra a la caja lo
+    // que dio y el resto queda Por Cobrar al cliente (a crédito). 0 = no dio nada todavía.
+    pagado_ahora: z.number().nonnegative().max(100000000).optional()
   }).parse(req.body);
   if (body.flete) validarFleteVenta(body.flete);
+  if (body.pagado_ahora !== undefined && body.payment_method !== "CASH") throw new ApiError(400, "«Pagó solo una parte» va con la forma de pago Efectivo.");
+  // Efectivo con pago parcial: la venta va a crédito y lo que dio entra como abono a su cuenta.
+  const pagoParcial = body.pagado_ahora !== undefined ? round2(body.pagado_ahora) : null;
+  if (pagoParcial !== null) body.payment_method = "CREDIT";
   const fechaDespacho = fechaDespachoValida(body.fecha);
   // TRANSFERENCIA / CHEQUE: el dinero no se da por recibido al despachar. La cuenta del pedido queda «por confirmar»
   // y entra a la caja cuando el de caja confirma que llegó (Caja › Transferencias por confirmar).
@@ -974,9 +981,11 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
   // Sin dato en el despacho: la parte en efectivo que anotó quien tomó el pedido.
   const anotado = body.efectivo_ahora === undefined && porConfirmar
     ? Number((await pool.query("SELECT efectivo_parte FROM sales_orders WHERE id = $1", [req.params.id])).rows[0]?.efectivo_parte ?? 0) : 0;
-  const efectivoAhora = porConfirmar && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? anotado)) : 0;
+  const efectivoAhora = porConfirmar && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? anotado))
+    : pagoParcial !== null && !esSaldoCobrado ? pagoParcial : 0;
   if (body.efectivo_ahora && !porConfirmar) throw new ApiError(400, "La parte en efectivo va con la forma de pago Transferencia o Cheque.");
   if (efectivoAhora > 0 && !body.cash_register_id) throw new ApiError(400, "Este pedido trae una parte en efectivo: abre una caja para recibirla.");
+  if (pagoParcial !== null && esSaldoCobrado) throw new ApiError(400, "Este saldo ya se cobró con su pedido.");
 
   const result = await inTransaction(async (client) => {
     if (efectivoAhora > 0) {
@@ -1098,12 +1107,16 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
       )).rows[0] as { id: string; balance: number } | undefined;
       if (!cxc) throw new ApiError(500, "No se encontró la cuenta del pedido para abonar el efectivo.");
       if (efectivoAhora >= cxc.balance - 0.005) {
-        throw new ApiError(400, `El efectivo (${efectivoAhora.toFixed(2)}) cubre todo el pedido: despáchalo con la forma de pago Efectivo.`);
+        throw new ApiError(400, pagoParcial !== null
+          ? `Lo que pagó (${efectivoAhora.toFixed(2)}) cubre todo el pedido: despáchalo sin marcar «pagó solo una parte».`
+          : `El efectivo (${efectivoAhora.toFixed(2)}) cubre todo el pedido: despáchalo con la forma de pago Efectivo.`);
       }
       await client.query("SELECT set_config('app.medio_pago', 'EFECTIVO', true)");
       await cobrarCuentasEnGrupo(client, { accionistaId, user: (req as AuthenticatedRequest).user } as AuthenticatedRequest, {
         receivable_ids: [cxc.id], amount: efectivoAhora, cash_register_id: body.cash_register_id, medio_pago: "EFECTIVO",
-        concepto: `Parte en efectivo del pedido ${order.rows[0].order_number} (el resto por ${porConfirmar === "CHECK" ? "cheque" : "transferencia"})`
+        concepto: pagoParcial !== null
+          ? `Pagó una parte del pedido ${order.rows[0].order_number} (el resto queda debiendo)`
+          : `Parte en efectivo del pedido ${order.rows[0].order_number} (el resto por ${porConfirmar === "CHECK" ? "cheque" : "transferencia"})`
       });
     }
     await client.query(
@@ -1154,6 +1167,7 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     // solo se registra la venta y, si aplica, el CARGO financiero por empaque.
 
     return { order_number: order.rows[0].order_number, sale, cargo_empaque: cargoEmpaque, flete, por_confirmar: yaCobrado ? null : porConfirmar, efectivo_ahora: efectivoAhora,
+      pago_parcial: pagoParcial,
       saldo: saldo ? { order_number: saldo.order_number, qq: saldo.qq, total: saldo.total } : null, entrega_ya_cobrada: yaCobrado };
   });
 
