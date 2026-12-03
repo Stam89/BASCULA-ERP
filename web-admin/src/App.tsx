@@ -45,6 +45,7 @@ import { DeudaManual } from "./components/DeudaManual";
 import { CuentasEntreSocios, type OpEntreSocios } from "./components/CuentasEntreSocios";
 import { VentasPorAsignar } from "./components/VentasPorAsignar";
 import { Cortesias } from "./components/Cortesias";
+import { ConteoSacos, EmpacarAdelantado } from "./components/SacosEmpacarConteo";
 import { BannerConexion, PanelPedidosPendientes, useSincronizarPedidos } from "./components/PedidosSinConexion";
 import {
   clientesTemporales, enviarPendientes, ES_CLIENTE_TEMPORAL, guardarClienteTemporal, guardarPedidoPendiente, nuevaLlave, type ResultadoEnvio
@@ -18137,6 +18138,15 @@ Motivo (obligatorio):`, ""));
                 </div>
                 <SacosTablero sacos={sacosDelActivo} onConfig={puedeIrAConfig("📦 Catálogo de sacos") ? () => irAConfig("📦 Catálogo de sacos") : undefined} />
                 <div className="sacxVista__abajo">
+                  {/* 📦 Empacar adelantado y 📋 Conteo de sacos (pedido del dueño 2026-12-02). */}
+                  {esMatrizActiva && (
+                    <EmpacarAdelantado sacos={sacosDelActivo}
+                      duenos={sociosDelGasto.map((a) => ({ id: a.id, name: a.name }))}
+                      duenoPropio={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "la Matriz"}
+                      avisar={addToast}
+                      onCambio={() => { refreshSacks().catch(() => undefined); refresh().catch(() => undefined); }} />
+                  )}
+                  <ConteoSacos sacos={sacosDelActivo} avisar={addToast} onCambio={() => { refreshSacks().catch(() => undefined); }} />
                   <section className="sacxCard">
                     <h3 className="sacxCard__titulo">✍️ Movimiento manual <small>(ajuste de bodega)</small></h3>
                     <form className="sacxForm" onSubmit={(e) => submitSackMovement(e).catch((err) => addToast(err instanceof Error ? err.message : "No se pudo registrar", "error"))}>

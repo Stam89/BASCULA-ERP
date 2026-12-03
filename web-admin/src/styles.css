@@ -7512,3 +7512,24 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .cort__tabla .num { text-align: right; }
 .cort__tabla tr.is-anulada td { opacity: .5; text-decoration: line-through; }
 .cort__tabla tr.is-anulada td:last-child, .cort__tabla tr.is-anulada td.num { text-decoration: none; }
+
+/* 📦 Empacar adelantado y 📋 Conteo de sacos (Inventario de sacos). */
+.sacEmp__ayuda { margin: 0; font-size: 12.5px; }
+.sacEmp__chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.sacEmp__chips > span { font-weight: 600; margin-right: 4px; }
+.sacEmp__chips button { border: 1px solid var(--c-border, #d8e4df); background: transparent; color: inherit; border-radius: 999px; padding: 4px 11px; cursor: pointer; }
+.sacEmp__chips button.is-on { background: var(--c-brand); border-color: var(--c-brand); color: #fff; font-weight: 600; }
+.sacEmp__fila { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.sacEmp__fila label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 160px; min-width: 0; font-size: 13px; font-weight: 600; }
+.sacEmp__fila select, .sacEmp__fila input { width: 100%; box-sizing: border-box; }
+.sacEmp__total { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sacEmp__lista { display: grid; gap: 4px; border-top: 1px dashed var(--c-border, #d8e4df); padding-top: 8px; }
+.sacEmp__item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; font-size: 12.5px; }
+.sacEmp__item.is-anulado span { text-decoration: line-through; opacity: .55; }
+.sacCont__tabla { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+.sacCont__tabla table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sacCont__tabla th, .sacCont__tabla td { padding: 5px 6px; border-bottom: 1px solid var(--c-border, #e5e7eb); text-align: left; white-space: nowrap; }
+.sacCont__tabla .num { text-align: right; }
+.sacCont__tabla input { width: 90px; text-align: right; }
+.sacCont .is-menos, .sacEmp__item .is-menos { color: #dc2626; font-weight: 700; }
+.sacCont .is-mas, .sacEmp__item .is-mas { color: #15803d; font-weight: 700; }

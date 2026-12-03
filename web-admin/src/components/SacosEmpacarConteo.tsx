@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { apiGet, apiPost } from "../api";
+import { confirmar } from "./Dialogo";
+import type { Saco } from "./SacosModule";
+
+// 📦 EMPACAR ADELANTADO y 📋 CONTEO DE SACOS (pedido del dueño 2026-12-02).
+// · Empacar adelantado: producción llena bultos de una marca sin pedido. Bajan los sacos YA y el arroz base pasa a
+//   bultos llenos de la marca; al preparar el pedido salen primero y no se vuelven a gastar sacos.
+// · Conteo: se escribe lo que se contó en bodega y el sistema ajusta, mostrando las diferencias.
+
+type Aviso = (m: string, tipo?: "success" | "error" | "warn") => void;
+type Empacado = { id: string; created_at: string; bultos: number; peso_lb: number; qq: number; saco: string; marca: string; dueno: string; anulado_at: string | null };
+const num = (v: unknown) => Number(v ?? 0) || 0;
+const fmt = (n: number) => n.toLocaleString("es-EC", { maximumFractionDigits: 2 });
+
+export function EmpacarAdelantado({ sacos, duenos, duenoPropio, avisar, onCambio }: {
+  sacos: Saco[];
+  /** Socios cuyo arroz también se empaca en la planta. */
+  duenos: Array<{ id: string; name: string }>;
+  duenoPropio: string;
+  avisar: Aviso;
+  onCambio?: () => void;
+}) {
+  const deMarca = useMemo(() => sacos.filter((s) => s.activo !== false && s.categoria === "MARCA" && s.product_id && (s.calidad === "0.11" || s.calidad === "CORRIENTE"))
+    .sort((a, b) => String(a.marca ?? a.tipo).localeCompare(String(b.marca ?? b.tipo)) || num(b.peso_lb) - num(a.peso_lb)), [sacos]);
+  const [sackId, setSackId] = useState("");
+  const [bultos, setBultos] = useState("");
+  const [dueno, setDueno] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [lista, setLista] = useState<Empacado[]>([]);
+  const saco = deMarca.find((s) => s.id === sackId);
+  const n = Math.floor(Number(bultos));
+  const qq = saco && n > 0 ? Math.round(n * num(saco.peso_lb)) / 100 : 0;
+  const nombreDueno = dueno ? duenos.find((d) => d.id === dueno)?.name ?? "socio" : duenoPropio;
+
+  const cargar = useCallback(async () => {
+    try { setLista(await apiGet<Empacado[]>("/sacks/empacados")); } catch { /* sin lista */ }
+  }, []);
+  useEffect(() => { void cargar(); }, [cargar]);
+
+  async function guardar() {
+    if (!saco) { avisar("Elige la marca y el peso del saco", "error"); return; }
+    if (!(n > 0)) { avisar("Escribe cuántos bultos se llenaron", "error"); return; }
+    const base = saco.calidad === "0.11" ? "0.11" : "Corriente";
+    if (!(await confirmar(`📦 ${n} bultos de ${saco.tipo} (${fmt(qq)} QQ) de ${nombreDueno}.\n\n• Bajan ${n} sacos ${saco.tipo} (quedan ${fmt(num(saco.stock) - n)}).\n• ${fmt(qq)} QQ de ${base} pasan a bultos llenos de ${saco.marca ?? saco.tipo}.\n\nCuando llegue el pedido, esos bultos salen primero y no se vuelven a gastar sacos.`))) return;
+    setBusy(true);
+    try {
+      const r = await apiPost<{ sacos_quedan: number; base_quedan: number; base: string }>("/sacks/empacar", { sack_id: saco.id, bultos: n, dueno_id: dueno || undefined });
+      avisar(`📦 Anotado: ${n} bultos de ${saco.tipo}. Quedan ${fmt(r.sacos_quedan)} sacos.`, "success");
+      if (r.sacos_quedan < 0) avisar(`Ojo: los sacos ${saco.tipo} quedaron en ${fmt(r.sacos_quedan)}. Haga un conteo o registre la compra.`, "warn");
+      if (r.base_quedan < -0.005) avisar(`Ojo: ${nombreDueno} no tenía tanto ${r.base}; quedó en ${fmt(r.base_quedan)} QQ.`, "warn");
+      setBultos("");
+      await cargar();
+      onCambio?.();
+    } catch (e) { avisar(e instanceof Error ? e.message : "No se pudo guardar", "error"); } finally { setBusy(false); }
+  }
+
+  async function anular(e: Empacado) {
+    if (!(await confirmar(`¿Anular el empacado de ${e.bultos} bultos ${e.saco} (${e.dueno})?\n\nVuelven los sacos y el arroz suelto.`))) return;
+    setBusy(true);
+    try {
+      await apiPost(`/sacks/empacar/${e.id}/anular`, {});
+      avisar("Empacado anulado: volvieron los sacos y el arroz", "success");
+      await cargar();
+      onCambio?.();
+    } catch (x) { avisar(x instanceof Error ? x.message : "No se pudo anular", "error"); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="sacxCard sacEmp">
+      <h3 className="sacxCard__titulo">📦 Empacar adelantado <small>(bultos llenos sin pedido)</small></h3>
+      <p className="muted sacEmp__ayuda">Cuando se llenan bultos antes de tener el pedido: los sacos bajan hoy y, al vender, esos bultos salen primero sin volver a gastar sacos.</p>
+      {duenos.length > 0 && (
+        <div className="sacEmp__chips" role="radiogroup" aria-label="¿De quién es el arroz?">
+          <span>¿De quién es el arroz?</span>
+          <button type="button" className={dueno === "" ? "is-on" : ""} onClick={() => setDueno("")}>🏭 {duenoPropio}</button>
+          {duenos.map((d) => <button key={d.id} type="button" className={dueno === d.id ? "is-on" : ""} onClick={() => setDueno(d.id)}>🤝 {d.name}</button>)}
+        </div>
+      )}
+      <div className="sacEmp__fila">
+        <label>
+          <span>Saco (marca y peso)</span>
+          <select value={sackId} onChange={(e) => setSackId(e.target.value)}>
+            <option value="">— Elegir —</option>
+            {deMarca.map((s) => <option key={s.id} value={s.id}>{s.tipo} · hay {fmt(num(s.stock))}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Bultos llenados</span>
+          <input type="number" inputMode="numeric" min="1" step="1" value={bultos} onChange={(e) => setBultos(e.target.value)} placeholder="0" />
+        </label>
+      </div>
+      <div className="sacEmp__total">
+        <span>{saco && n > 0 ? <>= <b>{fmt(qq)} QQ</b> de {saco.calidad === "0.11" ? "0.11" : "Corriente"} · bajan <b>{n}</b> sacos</> : <span className="muted">Elija el saco y los bultos</span>}</span>
+        <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>📦 Anotar empacado</button>
+      </div>
+      {lista.length > 0 && (
+        <div className="sacEmp__lista">
+          <small className="muted">Últimos empacados</small>
+          {lista.slice(0, 8).map((e) => (
+            <div key={e.id} className={`sacEmp__item ${e.anulado_at ? "is-anulado" : ""}`}>
+              <span>{new Date(e.created_at).toLocaleDateString("es-EC", { day: "2-digit", month: "2-digit" })} · {e.bultos} × {e.saco} · {e.dueno}</span>
+              <span>{fmt(e.qq)} QQ</span>
+              {e.anulado_at ? <small className="muted">anulado</small>
+                : <button type="button" className="btnGhost" disabled={busy} onClick={() => { void anular(e); }}>Anular</button>}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ConteoSacos({ sacos, avisar, onCambio }: { sacos: Saco[]; avisar: Aviso; onCambio?: () => void }) {
+  const activos = useMemo(() => sacos.filter((s) => s.activo !== false)
+    .sort((a, b) => String(a.marca ?? a.tipo).localeCompare(String(b.marca ?? b.tipo)) || num(b.peso_lb) - num(a.peso_lb)), [sacos]);
+  const [abierto, setAbierto] = useState(false);
+  const [valores, setValores] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [resultado, setResultado] = useState<Array<{ tipo: string; antes: number; contado: number; diferencia: number }> | null>(null);
+
+  const escritos = activos.filter((s) => (valores[s.id] ?? "").trim() !== "");
+  async function guardar() {
+    if (escritos.length === 0) { avisar("Escriba lo que contó de al menos un saco", "error"); return; }
+    const malos = escritos.filter((s) => !(Number(valores[s.id]) >= 0) || !Number.isInteger(Number(valores[s.id])));
+    if (malos.length) { avisar(`Revise «${malos[0].tipo}»: debe ser un número entero`, "error"); return; }
+    const cambios = escritos.filter((s) => Number(valores[s.id]) !== num(s.stock));
+    if (!(await confirmar(`📋 Guardar el conteo de ${escritos.length} saco(s)?\n\n${cambios.length ? cambios.map((s) => `• ${s.tipo}: ${fmt(num(s.stock))} → ${fmt(Number(valores[s.id]))}`).join("\n") : "Todo coincide con el sistema."}`))) return;
+    setBusy(true);
+    try {
+      const r = await apiPost<{ items: Array<{ tipo: string; antes: number; contado: number; diferencia: number }>; cambiados: number }>("/sacks/conteo", {
+        items: escritos.map((s) => ({ sack_id: s.id, contado: Number(valores[s.id]) }))
+      });
+      setResultado(r.items);
+      setValores({});
+      avisar(r.cambiados ? `📋 Conteo guardado: ${r.cambiados} saco(s) ajustados` : "📋 Conteo guardado: todo coincidía", "success");
+      onCambio?.();
+    } catch (e) { avisar(e instanceof Error ? e.message : "No se pudo guardar", "error"); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="sacxCard sacCont">
+      <h3 className="sacxCard__titulo">📋 Conteo de sacos <small>(lo que hay en bodega)</small></h3>
+      <p className="muted sacEmp__ayuda">Cuente los sacos vacíos y escriba cuántos hay. Los que deje en blanco no cambian. El sistema le dice cuántos se fueron sin anotar.</p>
+      {!abierto ? (
+        <button type="button" className="btnSecondary" onClick={() => { setAbierto(true); setResultado(null); }}>📋 Empezar conteo</button>
+      ) : (
+        <>
+          <div className="sacCont__tabla">
+            <table>
+              <thead><tr><th>Saco</th><th className="num">Sistema</th><th className="num">Contado</th><th className="num">Diferencia</th></tr></thead>
+              <tbody>
+                {activos.map((s) => {
+                  const v = valores[s.id] ?? "";
+                  const d = v.trim() !== "" ? Number(v) - num(s.stock) : null;
+                  return (
+                    <tr key={s.id}>
+                      <td>{s.tipo}</td>
+                      <td className="num">{fmt(num(s.stock))}</td>
+                      <td className="num"><input type="number" inputMode="numeric" min="0" step="1" value={v} placeholder="—"
+                        onChange={(e) => setValores((p) => ({ ...p, [s.id]: e.target.value }))} /></td>
+                      <td className={`num ${d == null ? "" : d < 0 ? "is-menos" : d > 0 ? "is-mas" : ""}`}>{d == null ? "" : d === 0 ? "✓" : `${d > 0 ? "+" : ""}${fmt(d)}`}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="sacEmp__total">
+            <button type="button" className="btnGhost" disabled={busy} onClick={() => { setAbierto(false); setValores({}); }}>Cancelar</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>📋 Guardar conteo ({escritos.length})</button>
+          </div>
+        </>
+      )}
+      {resultado && (
+        <div className="sacEmp__lista">
+          <small className="muted">Resultado del conteo</small>
+          {resultado.filter((r) => r.diferencia !== 0).length === 0 && <div className="sacEmp__item"><span>✓ Todo coincidía con el sistema.</span></div>}
+          {resultado.filter((r) => r.diferencia !== 0).map((r) => (
+            <div key={r.tipo} className="sacEmp__item">
+              <span>{r.tipo}: {fmt(r.antes)} → {fmt(r.contado)}</span>
+              <b className={r.diferencia < 0 ? "is-menos" : "is-mas"}>{r.diferencia < 0 ? `faltaban ${fmt(-r.diferencia)}` : `sobraban ${fmt(r.diferencia)}`}</b>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

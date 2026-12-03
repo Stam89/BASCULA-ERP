@@ -2,6 +2,20 @@
 
 Actualizado: 2026-12-02
 
+## ▶ 02/12 23:00 · Sacos: conteo físico cargado + «📦 Empacar adelantado» + «📋 Conteo de sacos»
+- Conteo del papel del dueño cargado (con respaldo; movimientos «Conteo físico 02/12/2026» en el kárdex):
+  Flor 100/25/10 = 5000/2000/200 · Conejo 100/25/10 = 500/200/0 · Oso 100/25/10 = 500/200/100 ·
+  Lira Azul y Lira Verde 100 = 100, 25 = 50 (Lira Azul 10 = 0) · Saco Negro 200 · Saco Usado 100 ·
+  ISABELA de STALYN 100 LB = 6000, 25 LB = 2000.
+- Inventario › 🧵 Sacos: «📦 Empacar adelantado» (solo Matriz; arroz de la Matriz o de un socio): bultos de una marca sin
+  pedido → bajan YA los sacos de la marca/peso y el arroz base (0.11/Corriente) pasa a bultos llenos (sack_weight_lb).
+  Al preparar el pedido esos bultos salen primero y no se gastan sacos (lógica ya existente de bultos llenos).
+  Tabla `empacados_adelantados` (migración 20261160); reference_type 'empacado_adelantado'; POST /sacks/empacar,
+  GET /sacks/empacados, POST /sacks/empacar/:id/anular (solo si los bultos siguen llenos; clave para corregir).
+- «📋 Conteo de sacos»: tabla con lo del sistema, se escribe lo contado (en blanco = no cambia) → POST /sacks/conteo,
+  ajusta con movimiento por la diferencia y muestra «faltaban / sobraban».
+- Pendiente para el dueño: poner los stock mínimos por saco (Configuración › Catálogo de sacos) para el aviso de compra.
+
 ## ▶ 02/12 22:10 · Saldos de Transporte y Cosechadora + cortesía en QQ
 - Foto del dueño cargada como saldos de arranque de Transporte (como /campo/saldos-iniciales), con respaldo previo:
   le deben (cosecha, COS.10): CEYRO $1,843.87 (30/11); STALYN $971.24 (31/08), $5,147.87 (30/09), $3,312.00 (31/10),
