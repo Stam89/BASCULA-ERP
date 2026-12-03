@@ -2638,3 +2638,8 @@ Si se reinicia desde PowerShell, usar `Start-Process` oculto. Confirmar primero 
 ## Frase recomendada para la proxima sesion
 
 `Continua BASCULA-ERP. Lee AGENTS.md y NEXT_SESSION.md, revisa git status y el ultimo commit. Luego realiza este cambio: [DESCRIBIR CAMBIO]. No leas PROJECT_CONTEXT.md completo salvo que necesites buscar un antecedente concreto.`
+
+## 03/12 tarde: pedidos a crédito, fomento con otro socio, cobro por transferencia a la Matriz
+- **Pedidos nuevos entran a CRÉDITO por defecto** (`pedidoFormaPago` = "CREDIT"). «Efectivo» ya no se ofrece; solo aparece al editar un pedido viejo que lo tenía. Banco/transferencia/cheque siguen igual. El que despacha no cobra: lo que pague el cliente se registra en Caja › «6 · Cobro de deuda» o en Por Cobrar. Los pedidos viejos en efectivo se despachan como antes.
+- **Venta detalle «🌱 Cargar a su fomento» con fomento de OTRO socio** (`ventaDetalleACuenta`): el arroz sale del dueño elegido (p. ej. STALYN), la entrega va al fomento del otro (ROVINSON) y nace el par `compra_producto_socio` (reference_id = venta): CxC del dueño ↔ CxP del socio del fomento. Caso VIENTO UFREDO BURGOS.
+- **Cobro que recibió la Matriz por transferencia** (`cobrarCuentasEnGrupo` con `recibido_por` y caja EFECTIVO): ahora lleva su «💳 Llegó al banco» y no suma a la gaveta. El de KATTYA RIVAS del 02/12 ($120, registrado por ANGIE) quedó sumado a la gaveta de CEYRO: arreglar solo con orden del dueño.

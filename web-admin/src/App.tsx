@@ -4293,7 +4293,9 @@ export function App() {
   const [pedidoFecha, setPedidoFecha] = useState(() => hoyLocal());
   // Forma de pago que se escoge al TOMAR el pedido (la Cola de Despachos la trae puesta).
   // Forma de pago del pedido: EN BLANCO hasta que se elija (pedido del dueño: se enviaban de contado los que eran a crédito).
-  const [pedidoFormaPago, setPedidoFormaPago] = useState("");
+  // 📋 Todo pedido nuevo entra a CRÉDITO (dueño 2026-12-03: el que despacha no sabe si pagaron; marcaban «Efectivo» y la caja
+  // contaba plata que no llegó, caso Geovanny). Lo que paguen se registra en Caja › «Cobro de deuda» o en Por Cobrar.
+  const [pedidoFormaPago, setPedidoFormaPago] = useState("CREDIT");
   // 💵🏦 Transferencia o cheque con una parte en efectivo (pedido del dueño 2026-12-02): la anota quien toma el pedido.
   const [pedidoEfectivo, setPedidoEfectivo] = useState("");
   const efectivoDelPedido = () => (pedidoFormaPago === "TRANSFER" || pedidoFormaPago === "CHECK") && Number(pedidoEfectivo) > 0
@@ -14123,7 +14125,7 @@ Motivo (obligatorio):`, ""));
       // Un cliente creado sin conexión todavía no existe en el servidor: ese pedido va directo a los pendientes.
       if (ES_CLIENTE_TEMPORAL(selectedCustomerId)) throw new Error(SIN_CONEXION);
       pedido = await apiPost<{ order_number: string; total_amount: string | number; created_at?: string }>("/orders", datosPedido, { ...ventaOpts, silencioSinConexion: true });
-      setPedidoFormaPago("");
+      setPedidoFormaPago("CREDIT");
       setPedidoEfectivo("");
     } catch (e) {
       if (!(e instanceof Error && e.message === SIN_CONEXION)) throw e;
@@ -14137,7 +14139,7 @@ Motivo (obligatorio):`, ""));
         clienteNombre, total, payload: datosPedido,
         clienteNuevo: ES_CLIENTE_TEMPORAL(selectedCustomerId) ? (await clientesTemporales()).find((t) => t.tempId === selectedCustomerId) : undefined
       });
-      setPedidoFormaPago("");
+      setPedidoFormaPago("CREDIT");
       setPedidoEfectivo("");
       safeResetForm(formElement);
       setSaleLineItems([]);
@@ -14869,7 +14871,7 @@ Motivo (obligatorio):`, ""));
       { items, payment_method: pedidoFormaPago, efectivo_parte: efectivoDelPedido(), nuevo_dueno_id: otroDueno, fecha: pedidoFecha || undefined },
       { accionistaId: pedidoEditandoDueno || ventaSocioId || null });
     if (otroDueno) addToast(`El pedido pasó a ${accionistas.find((a) => a.id === otroDueno)?.name ?? "otro socio"}`, "success");
-    setPedidoFormaPago("");
+    setPedidoFormaPago("CREDIT");
     setPedidoEfectivo("");
     addToast(`Pedido ${r.order_number} actualizado: ${money(Number(r.total_amount))}`, "success");
     cancelarEdicionPedido();
@@ -20131,12 +20133,13 @@ Motivo (obligatorio):`, ""));
                 <span>Forma de pago *</span>
                 <select value={pedidoFormaPago} required onChange={(e) => setPedidoFormaPago(e.target.value)}
                   style={!pedidoFormaPago ? { borderColor: "#dc2626", background: "#fef2f2" } : undefined}>
-                  <option value="" disabled>— Elige: ¿efectivo, banco o crédito? —</option>
-                  <option value="CASH">💵 Efectivo</option>
+                  <option value="" disabled>— Elige: ¿crédito o banco? —</option>
+                  <option value="CREDIT">📋 Crédito (lo que pague se cobra en Caja › Cobro de deuda)</option>
+                  {/* Efectivo ya no se elige en pedidos nuevos: solo se ve al editar uno viejo que lo tenía. */}
+                  {pedidoFormaPago === "CASH" && <option value="CASH">💵 Efectivo (pedido anterior)</option>}
                   <option value="TRANSFER">🏦 Banco · transferencia</option>
                   <option value="CARD">🏦 Banco · tarjeta</option>
                   <option value="CHECK">🏦 Banco · cheque</option>
-                  <option value="CREDIT">📋 Crédito</option>
                 </select>
               </label>
               {(pedidoFormaPago === "TRANSFER" || pedidoFormaPago === "CHECK") && (
@@ -20147,7 +20150,7 @@ Motivo (obligatorio):`, ""));
                     const total = Math.round(saleLineItems.reduce((s, l) => s + l.quantity * l.unit_price, 0) * 100) / 100;
                     const ef = Number(pedidoEfectivo);
                     return <small className="muted">💵 Efectivo {money(ef)} al despachar · 🏦 {pedidoFormaPago === "CHECK" ? "Cheque" : "Transferencia"} {total > ef ? money(Math.round((total - ef) * 100) / 100) : "—"}
-                      {total > 0 && ef >= total ? <b style={{ color: "#b91c1c" }}> · si paga todo en efectivo, elige «Efectivo»</b> : null}</small>;
+                      {total > 0 && ef >= total ? <b style={{ color: "#b91c1c" }}> · si paga todo en efectivo, elige «Crédito» y se cobra en Caja</b> : null}</small>;
                   })()}
                 </label>
               )}
