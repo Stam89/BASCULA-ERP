@@ -166,21 +166,24 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
   let destino: { tipo: "AGRICULTOR"; aplicado: number; anticipo: number } | { tipo: "FOMENTO"; fomento: string };
   // Primero se valida a quién se carga (antes de mover inventario).
   let farmerId: string | null = null;
-  let fomento: { id: string; farmer_name: string } | null = null;
+  let fomento: { id: string; farmer_name: string; accionista_id: string; socio: string } | null = null;
   if (body.a_cuenta === "AGRICULTOR") {
     farmerId = body.buyer.farmer_id ?? (await client.query(
       "SELECT id FROM farmers WHERE upper(trim(full_name)) = upper(trim($1)) ORDER BY created_at LIMIT 1", [cliente.full_name]
     )).rows[0]?.id ?? null;
     if (!farmerId) throw new ApiError(400, `${cliente.full_name} no está registrado como agricultor: elige su nombre de la lista de agricultores.`);
   } else {
+    // 🤝 Primero el fomento con el dueño del arroz; si no tiene, el de OTRO socio (pedido del dueño 2026-12-03: VIENTO
+    // tiene fomento con ROVINSON y se lleva 1 QQ de arroz de STALYN). Entonces el arroz sale de STALYN, se suma al
+    // fomento de ROVINSON y ROVINSON le queda debiendo ese arroz a STALYN (Por Cobrar ↔ Por Pagar entre socios).
     fomento = (await client.query(
-      `SELECT id, farmer_name FROM fomentos
-        WHERE accionista_id = $1 AND status IN ('ACTIVOS', 'APROBADOS') AND liquidado_at IS NULL
-          AND (($2::uuid IS NOT NULL AND farmer_id = $2) OR upper(trim(farmer_name)) = upper(trim($3)))
-        ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+      `SELECT f.id, f.farmer_name, f.accionista_id, a.name AS socio FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id
+        WHERE f.status IN ('ACTIVOS', 'APROBADOS') AND f.liquidado_at IS NULL
+          AND (($2::uuid IS NOT NULL AND f.farmer_id = $2) OR upper(trim(f.farmer_name)) = upper(trim($3)))
+        ORDER BY (f.accionista_id = $1) DESC, f.created_at DESC LIMIT 1 FOR UPDATE OF f`,
       [duenoId, body.buyer.farmer_id ?? null, cliente.full_name]
     )).rows[0] ?? null;
-    if (!fomento) throw new ApiError(400, `${cliente.full_name} no tiene un fomento activo con ${duenoNombre}: elige «Pagó todo», «Fiado» u otro dueño del arroz.`);
+    if (!fomento) throw new ApiError(400, `${cliente.full_name} no tiene un fomento activo con ningún socio: elige «Pagó todo» o «Fiado».`);
   }
   const venta = await crearVenta(client, duenoId, {
     customer_id: cliente.id,
@@ -203,6 +206,26 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
     );
     await client.query("UPDATE fomentos SET status = 'ACTIVOS' WHERE id = $1 AND status = 'APROBADOS'", [fomento!.id]);
     destino = { tipo: "FOMENTO", fomento: fomento!.farmer_name };
+    if (fomento!.accionista_id !== duenoId) {
+      // El socio del fomento le debe el arroz al dueño (par entre socios, se salda como cualquier deuda entre socios).
+      const detalle = `${nombres} (venta ${venta.sale_number}) para el fomento de ${fomento!.farmer_name}`;
+      await client.query(
+        `INSERT INTO accounts_receivable (accionista_id, reference_type, reference_id, description, amount, balance, status)
+         VALUES ($1, 'compra_producto_socio', $2, $3, $4, $4, 'CONFIRMED')`,
+        [duenoId, venta.id, `${fomento!.socio} se llevó tu arroz ${detalle}`, total]
+      );
+      await client.query(
+        `INSERT INTO accounts_payable (accionista_id, reference_type, reference_id, description, amount, balance, status)
+         VALUES ($1, 'compra_producto_socio', $2, $3, $4, $4, 'CONFIRMED')`,
+        [fomento!.accionista_id, venta.id, `Arroz de ${duenoNombre}: ${detalle}`, total]
+      );
+      await notificar(client, {
+        accionistaId: fomento!.accionista_id, tipo: "PAGO",
+        titulo: `Arroz de ${duenoNombre} al fomento de ${fomento!.farmer_name}`,
+        mensaje: `Se entregó ${nombres} de ${duenoNombre} por ${dinero(total)} y se sumó al fomento de ${fomento!.farmer_name} contigo. Le debes ese valor a ${duenoNombre} (Por Pagar).`,
+        monto: total, referenciaTipo: "sales", referenciaId: venta.id
+      });
+    }
   }
   if (dueno) {
     const cajero = (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "la Matriz";
@@ -213,7 +236,8 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
       monto: total, referenciaTipo: "sales", referenciaId: venta.id
     });
   }
-  return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, a_cuenta: { ...destino, total, de: duenoNombre }, ...(dueno ? { dueno: duenoNombre, se_lo_debes: 0 } : {}) };
+  const otroSocio = fomento && fomento.accionista_id !== duenoId ? fomento.socio : null;
+  return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, a_cuenta: { ...destino, total, de: duenoNombre, ...(otroSocio ? { fomento_de: otroSocio } : {}) }, ...(dueno ? { dueno: duenoNombre, se_lo_debes: 0 } : {}) };
 }
 
 // 📝 Venta detalle FIADA (toda o en parte): la venta es del dueño del arroz (esta caja o el socio elegido) y queda

@@ -9302,7 +9302,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
 
     const porAsignar = esMatrizActiva && ventaDetalleDueno === "POR_ASIGNAR";
     const duenoVenta = esMatrizActiva && ventaDetalleDueno && !porAsignar && sociosDelGasto.some((a) => a.id === ventaDetalleDueno) ? ventaDetalleDueno : undefined;
-    type ACuenta = { tipo: "AGRICULTOR"; aplicado: number; anticipo: number; total: number; de: string } | { tipo: "FOMENTO"; fomento: string; total: number; de: string };
+    type ACuenta = { tipo: "AGRICULTOR"; aplicado: number; anticipo: number; total: number; de: string } | { tipo: "FOMENTO"; fomento: string; total: number; de: string; fomento_de?: string };
     let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; cobro_dueno?: boolean; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta };
     try {
       // 💵🏦 Pago repartido: lo cobrado entra en efectivo y la parte de la transferencia pasa al banco (no se pregunta).
@@ -9345,7 +9345,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     if (porAsignar) setPorAsignarKey((k) => k + 1);
     addToast(`✓ ${venta.customer_name}: ${money(v.total)}${v.fecha ? ` · 📅 del ${v.fecha.split("-").reverse().join("/")}` : ""} · entregar ${v.lineas.length > 1 ? v.lineas.map((l) => `${l.libras.toFixed(2)} lb ${l.producto}`).join(" + ") : `${librasStr} lb`}` +
       (ac?.tipo === "AGRICULTOR" ? ` · 🌾 a su cuenta con ${ac.de}${ac.aplicado > 0 ? `: se descontaron ${money(ac.aplicado)} de lo que se le debe` : ""}${ac.anticipo > 0 ? ` · ${money(ac.anticipo)} se descuentan en su próxima liquidación` : ""}` : "") +
-      (ac?.tipo === "FOMENTO" ? ` · 🌱 cargado a su fomento con ${ac.de}` : "") +
+      (ac?.tipo === "FOMENTO" ? (ac.fomento_de ? ` · 🌱 arroz de ${ac.de} cargado a su fomento con ${ac.fomento_de}: ${ac.fomento_de} le debe ${money(ac.total)} a ${ac.de}` : ` · 🌱 cargado a su fomento con ${ac.de}`) : "") +
       (porAsignar ? " · 🕒 por asignar: al cierre decide de quién es el arroz" : "") +
       (v.pago_banco ? ` · 💵 ${money(Math.round(((cr ? cr.pagado : v.total) - v.pago_banco) * 100) / 100)} en efectivo y 🏦 ${money(v.pago_banco)} por transferencia` : "") +
       (cr ? ` · 📝 ${cr.pagado > 0 ? `pagó ${money(cr.pagado)} y ` : ""}queda debiendo ${money(cr.debe)} a ${cr.de} (Por Cobrar)` : "") +

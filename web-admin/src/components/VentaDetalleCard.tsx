@@ -499,7 +499,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
           <p className="vdPago__info">
             {formaPago === "cuenta"
               ? <>No entra plata a la caja: se <b>descuenta de lo que se le debe</b> a {compradorTexto.trim() || "este agricultor"} (o de su próxima liquidación), en las cuentas de {dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio}.</>
-              : <>No entra plata a la caja: se <b>suma a su fomento</b> con {dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio}.</>}
+              : <>No entra plata a la caja: se <b>suma a su fomento</b>. Si su fomento es con otro socio, el arroz sale de {dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio} y ese socio le queda debiendo el valor (Por Cobrar / Por Pagar entre socios).</>}
           </p>
         )}
         {(formaPago === "fiado" || formaPago === "parte") && (calculo || lineas.length > 0) && (() => {
