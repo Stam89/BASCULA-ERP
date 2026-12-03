@@ -46,7 +46,12 @@ export type VentaDetalleRegistro = VentaDetalleCalculo & {
   a_cuenta?: "AGRICULTOR" | "FOMENTO";
   /** 💵🏦 Parte que pagó por transferencia (el resto de lo cobrado fue en efectivo). */
   pago_banco?: number;
+  /** 📅 Día de la venta si no es hoy (YYYY-MM-DD; pedido del dueño 2026-12-03: ventas de ayer sin registrar). */
+  fecha?: string;
 };
+
+const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
+const diaCorto = (f: string) => f.split("-").reverse().slice(0, 2).join("/");
 
 const MODOS: Array<{ modo: ModoVentaDetalle; label: string }> = [
   { modo: "DOLARES", label: "Por dólares" },
@@ -58,7 +63,9 @@ const normalizarNombre = (s: string) => s.normalize("NFD").replace(/[\u0300-\u03
 
 type FormaPago = "todo" | "fiado" | "parte" | "cuenta" | "fomento";
 
-export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, enlaceTarifas, descuentoQqDefecto = DESCUENTO_QQ_DEFECTO, duenos = [], dueno = "", onDueno, duenoPropio = "esta caja", permitirDespues = false }: {
+export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, enlaceTarifas, descuentoQqDefecto = DESCUENTO_QQ_DEFECTO, duenos = [], dueno = "", onDueno, duenoPropio = "esta caja", permitirDespues = false, abiertaEl = null }: {
+  /** Apertura de la caja abierta: la venta no puede ser de antes de ese día. */
+  abiertaEl?: string | null;
   /** «¿De quién es el arroz?» (caja de la Matriz): socios cuyo arroz se puede vender aquí. Vacío = no se pregunta. */
   duenos?: Array<{ id: string; name: string }>;
   dueno?: string;
@@ -96,13 +103,20 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const [bancoTxt, setBancoTxt] = useState("");
   // 🛒 Productos ya agregados a esta venta (el de arriba es el que se está escribiendo).
   const [lineas, setLineas] = useState<LineaVD[]>([]);
+  // ✍️ Total a mano de la línea (null = el que calcula la tarifa; pedido del dueño 2026-12-03).
+  const [totalTxt, setTotalTxt] = useState<string | null>(null);
+  // 📅 Día de la venta (vacío = hoy). Se queda puesto para pasar varias ventas del mismo día.
+  const [fecha, setFecha] = useState("");
   const enviandoRef = useRef(false); // candado contra el doble Enter
   const productoRef = useRef<HTMLSelectElement>(null);
   const cantidadRef = useRef<HTMLInputElement>(null);
   const pillRefs = useRef<Partial<Record<ModoVentaDetalle, HTMLButtonElement | null>>>({});
 
   useEffect(() => { productoRef.current?.focus(); }, []);
-  useEffect(() => { setPesoTxt(null); }, [cantidad, productId, modo]);
+  useEffect(() => { setPesoTxt(null); setTotalTxt(null); }, [cantidad, productId, modo]);
+  const hoy = diaEc(new Date());
+  const fechaMin = abiertaEl ? diaEc(new Date(abiertaEl)) : undefined;
+  const otroDia = fecha !== "" && fecha !== hoy;
 
   const producto = productos.find((p) => p.id === productId) ?? null;
   const precioLibra = producto?.precioLibra ?? 0;
@@ -117,10 +131,18 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
 
   // Total reactivo: se recalcula al cambiar el producto (trae la tarifa), la
   // cantidad o el modo. Total = Cantidad × PrecioAplicado.
-  const calculo = useMemo(
+  const calculoTarifa = useMemo(
     () => calcularVentaDetalle({ cantidad: cantidad === "" ? 0 : Number(cantidad), precioLibra, modo, descuentoQq, librasEntregadas: pesoTxt ? Number(pesoTxt) : undefined }),
     [cantidad, precioLibra, modo, descuentoQq, pesoTxt]
   );
+  // ✍️ Total escrito a mano (por libras o por QQ): manda sobre la tarifa y el precio por unidad sale de él.
+  const totalManual = !enDolares && totalTxt != null && totalTxt.trim() !== "" && Number(totalTxt) > 0 ? Math.round(Number(totalTxt) * 100) / 100 : null;
+  const calculo = useMemo(() => {
+    if (!calculoTarifa || totalManual == null || !(calculoTarifa.cantidad > 0)) return calculoTarifa;
+    const precioAplicado = Math.round((totalManual / calculoTarifa.cantidad) * 10000) / 10000;
+    return { ...calculoTarifa, total: totalManual, precioAplicado, descuento: enQQ ? Math.max(0, Math.round((calculoTarifa.precioBase - precioAplicado) * 100) / 100) : 0 };
+  }, [calculoTarifa, totalManual, enQQ]);
+  const aMano = totalManual != null && calculoTarifa != null && Math.abs(totalManual - calculoTarifa.total) > 0.005;
   const hayCantidad = cantidad !== "" && Number(cantidad) > 0;
 
   function cambiarModo(m: ModoVentaDetalle, enfocar: "pill" | "siguiente") {
@@ -188,6 +210,9 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     if (conTransferencia && (formaPago === "todo" || formaPago === "parte") && !(pagoBanco > 0 && pagoBanco <= cobradoAhora + 0.005)) {
       onAviso(`Escribe cuánto pagó por transferencia (más de $0 y hasta ${money(cobradoAhora)})`); return;
     }
+    if (fecha !== "" && (fecha > hoy || (fechaMin && fecha < fechaMin))) {
+      onAviso(fecha > hoy ? "La fecha de la venta no puede ser futura" : `La caja se abrió el ${diaCorto(fechaMin!)}: la venta no puede ser de antes`); return;
+    }
     const primera = todas[0];
     enviandoRef.current = true;
     setEnviando(true);
@@ -199,6 +224,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         ...(formaPago === "cuenta" ? { a_cuenta: "AGRICULTOR" as const } : formaPago === "fomento" ? { a_cuenta: "FOMENTO" as const } : {}),
         ...(pagadoAhora !== undefined ? { pagado: pagadoAhora } : {}),
         ...(pagoBanco > 0 ? { pago_banco: pagoBanco } : {}),
+        ...(otroDia ? { fecha } : {}),
         comprador: {
           full_name: persona?.full_name ?? nombreCliente,
           ...(persona?.customer_id ? { customer_id: persona.customer_id } : {}),
@@ -274,16 +300,26 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
               onBlur={() => { if (pesoTxt === "") setPesoTxt(null); }}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void registrar(); } }} />
           ) : (
-            <input name="total_dolares" className="vdTotal" readOnly tabIndex={-1} aria-live="polite"
-              value={calculo && hayCantidad ? calculo.total.enReal() : ""} placeholder="0.00" />
+            <input name="total_dolares" className={`vdTotal ${aMano ? "is-amano" : ""}`} type="number" inputMode="decimal" min="0" step="0.01" autoComplete="off"
+              aria-live="polite" title="Calculado con la tarifa: puedes escribir otro valor"
+              value={totalTxt ?? (calculoTarifa && hayCantidad ? calculoTarifa.total.enReal() : "")} placeholder="0.00"
+              onChange={(e) => setTotalTxt(e.target.value)}
+              onBlur={() => { if (totalTxt === "") setTotalTxt(null); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void registrar(); } }} />
           )}
         </label>
       </div>
 
+      {aMano && calculoTarifa && (
+        <p className="vdCard__precio vdCard__amano">
+          ✍️ Total a mano: con la tarifa eran <b>{money(calculoTarifa.total)}</b>; se cobra <b>{money(calculo!.total)}</b>.{" "}
+          <button type="button" className="btnGhost" onClick={() => setTotalTxt(null)}>Volver a la tarifa</button>
+        </p>
+      )}
       {producto && calculo && (
         <p className="vdCard__precio">
           Precio aplicado: <strong>{formatoPrecio(calculo.precioAplicado)}/{enQQ ? "QQ" : "lb"}</strong>
-          {enQQ && <> (base {formatoPrecio(calculo.precioBase)} − {money(calculo.descuento)} {origenDesc})</>} ·{" "}
+          {enQQ && !aMano && <> (base {formatoPrecio(calculo.precioBase)} − {money(calculo.descuento)} {origenDesc})</>}{aMano && <> (sale del total a mano)</>} ·{" "}
           {enlaceTarifas("Editar tarifa en Configuración") ?? "tarifa configurada en Administración."}
         </p>
       )}
@@ -454,8 +490,20 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         })()}
       </div>
 
+      {/* 📅 Venta de otro día (pedido del dueño 2026-12-03): la caja, la venta y la salida de inventario quedan en ese día. */}
+      <div className={`vdFecha ${otroDia ? "is-otro" : ""}`}>
+        <label>
+          <span>📅 Fecha de la venta</span>
+          <input type="date" name="fecha_venta" value={fecha || hoy} max={hoy} min={fechaMin}
+            onChange={(e) => setFecha(e.target.value === hoy ? "" : e.target.value)} />
+        </label>
+        {otroDia
+          ? <small>Se registra con fecha <b>{diaCorto(fecha)}</b> (queda puesta para la próxima). <button type="button" className="btnGhost" onClick={() => setFecha("")}>Volver a hoy</button></small>
+          : <small>Hoy. Si la venta fue otro día, cámbiala aquí.</small>}
+      </div>
+
       <button className="primary vdCard__boton" type="submit" disabled={enviando}>
-        {enviando ? "Registrando…" : "✓ Registrar venta detalle"}
+        {enviando ? "Registrando…" : otroDia ? `✓ Registrar venta del ${diaCorto(fecha)}` : "✓ Registrar venta detalle"}
       </button>
       <p className="vdCard__atajos">Enter registra · D dólares · L libras · Q quintales</p>
     </form>

@@ -9311,6 +9311,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         por_asignar: porAsignar || undefined,
         pagado: v.pagado,
         pago_banco: v.pago_banco,
+        fecha: v.fecha,
         cash_register_id: registerId,
         product_id: v.product_id,
         warehouse_id: finishedWarehouse.id,
@@ -9336,7 +9337,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const cr = venta.credito;
     const ac = venta.a_cuenta;
     if (porAsignar) setPorAsignarKey((k) => k + 1);
-    addToast(`✓ ${venta.customer_name}: ${money(v.total)} · entregar ${v.lineas.length > 1 ? v.lineas.map((l) => `${l.libras.toFixed(2)} lb ${l.producto}`).join(" + ") : `${librasStr} lb`}` +
+    addToast(`✓ ${venta.customer_name}: ${money(v.total)}${v.fecha ? ` · 📅 del ${v.fecha.split("-").reverse().join("/")}` : ""} · entregar ${v.lineas.length > 1 ? v.lineas.map((l) => `${l.libras.toFixed(2)} lb ${l.producto}`).join(" + ") : `${librasStr} lb`}` +
       (ac?.tipo === "AGRICULTOR" ? ` · 🌾 a su cuenta con ${ac.de}${ac.aplicado > 0 ? `: se descontaron ${money(ac.aplicado)} de lo que se le debe` : ""}${ac.anticipo > 0 ? ` · ${money(ac.anticipo)} se descuentan en su próxima liquidación` : ""}` : "") +
       (ac?.tipo === "FOMENTO" ? ` · 🌱 cargado a su fomento con ${ac.de}` : "") +
       (porAsignar ? " · 🕒 por asignar: al cierre decide de quién es el arroz" : "") +
@@ -15888,6 +15889,7 @@ Motivo (obligatorio):`, ""));
                   onDueno={setVentaDetalleDueno}
                   duenoPropio={matrizName || "la Matriz"}
                   permitirDespues={esMatrizActiva && sociosDelGasto.length > 0}
+                  abiertaEl={dashboard.current_cash_register?.opened_at ?? null}
                   onAviso={(m) => addToast(m, "error")}
                   enlaceTarifas={(texto) => <span>{texto}</span>} />
               </>
@@ -23104,6 +23106,7 @@ Motivo (obligatorio):`, ""));
                     onDueno={setVentaDetalleDueno}
                     duenoPropio={matrizName || "la Matriz"}
                     permitirDespues={esMatrizActiva && sociosDelGasto.length > 0}
+                    abiertaEl={dashboard.current_cash_register?.opened_at ?? null}
                     onAviso={(m) => addToast(m, "error")}
                     enlaceTarifas={(texto) => cfgLink("🛒 Tarifas por libra", texto)} />
                 )}

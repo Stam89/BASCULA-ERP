@@ -5050,7 +5050,15 @@ input.montoAuto { background: #f1f5f9 !important; font-weight: 800; color: #0f17
 .vdCard__ayuda { margin: 0 0 16px; color: var(--c-text-muted); font-size: 13px; }
 .vdCard__fila { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
 @media (max-width: 520px) { .vdCard__fila { grid-template-columns: 1fr; } }
-.vdCard input.vdTotal { font-weight: 800; font-size: 16px; color: var(--c-text); cursor: default; }
+.vdCard input.vdTotal { font-weight: 800; font-size: 16px; color: var(--c-text); }
+.vdCard input.vdTotal.is-amano { border-color: #d97706; box-shadow: 0 0 0 2px rgba(217, 119, 6, .25); }
+.vdCard__amano { color: #b45309; }
+.vdCard__amano .btnGhost, .vdFecha .btnGhost { padding: 2px 8px; font-size: 12px; margin-left: 4px; }
+.vdFecha { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; margin: 10px 0 4px; }
+.vdFecha label { flex: 0 0 auto; }
+.vdFecha small { flex: 1 1 200px; color: var(--c-muted, #64748b); }
+.vdFecha.is-otro { padding: 8px 10px; border-radius: 10px; background: rgba(217, 119, 6, .12); border: 1px solid #d97706; }
+.vdFecha.is-otro small { color: #b45309; }
 .vdCard__precio { margin: 0 0 12px; color: var(--c-success-text); font-size: 12px; }
 .vdCard__aviso { margin: 0 0 12px; color: var(--c-warning-text); font-size: 12px; }
 .vdPersona { display: inline-flex; max-width: 100%; margin: -4px 0 12px; padding: 4px 8px; border: 1px solid var(--c-tint-3); border-radius: 5px; background: var(--c-tint-1); color: var(--c-brand-dark); font-size: 12px; font-weight: 650; }

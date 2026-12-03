@@ -184,7 +184,7 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
     sack_weight_lb: 100,
     description: `Venta detalle ${nombres} · ${cliente.full_name} (a ${body.a_cuenta === "AGRICULTOR" ? "su cuenta de agricultor" : "su fomento"})`,
     items: itemsDe(lineas)
-  }, { permitirNegativo: body.permitir_negativo });
+  }, { permitirNegativo: true }); // venta detalle: el arroz ya se entregó aunque el informe de producción no esté (pedido del dueño 2026-12-03)
   const total = round2(Number(venta.total_amount));
   const concepto = `Arroz ${nombres} (venta ${venta.sale_number})`;
   if (farmerId) {
@@ -231,7 +231,7 @@ async function ventaDetalleFiada(
     sack_weight_lb: 100,
     description: `Venta detalle ${nombres} · ${cliente.full_name} (fiado${dueno ? `, vendió ${cajero}` : ""})`,
     items: itemsDe(lineas)
-  });
+  }, { permitirNegativo: true });
   const total = round2(Number(venta.total_amount));
   const pagado = round2(Math.min(Number(body.pagado ?? 0), total));
   if (pagado > 0.005) {
@@ -554,7 +554,7 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
         sack_weight_lb: 100,
         description: `Venta detalle ${nombres} · ${cliente.full_name} (cobró ${cajero})`,
         items: itemsDe(lineas)
-      });
+      }, { permitirNegativo: true });
       const total = round2(Number(venta.total_amount));
       const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1", [body.cash_register_id])).rows[0];
       const medio = caja?.tipo === "BANCO" ? "BANCO" : caja?.tipo === "MIXTO" ? (body.medio ?? "EFECTIVO") : "EFECTIVO";
@@ -591,7 +591,7 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
       medio: body.medio,
       description: `Venta detalle ${nombres} · ${cliente.full_name}`,
       items: itemsDe(lineas)
-    });
+    }, { permitirNegativo: true });
     return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name };
   }
 }));
