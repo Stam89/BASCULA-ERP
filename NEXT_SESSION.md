@@ -18,6 +18,9 @@ Actualizado: 2026-12-02
 - Sacos › «📦 Bultos llenos sin pedido»: «Se llenan ahora» (bajan sacos) o «Ya estaban llenos» (sin_sacos: pasan a
   llenos SIN bajar sacos; para los bultos que ya estaban llenos el día del conteo). Migración 20261161.
 - Pendiente del dueño: anotar en «Ya estaban llenos» los bultos de marca que ya estaban llenos en bodega al 02/12.
+- 02/12 23:50 el dueño dice que NO VE el cambio en Producción (el servidor sí sirve el bundle con millMarca). Revisar el
+  03/12 a primera hora SIN que lo pida: caché/service worker del equipo; los botones salen solo con lote elegido + renglón
+  Saco + peso con marcas de esa calidad (maquila no). Ya anuló y rehízo en QQ la cortesía del TANQUERO.
 
 ## ▶ 02/12 23:00 · Sacos: conteo físico cargado + «📦 Empacar adelantado» + «📋 Conteo de sacos»
 - Conteo del papel del dueño cargado (con respaldo; movimientos «Conteo físico 02/12/2026» en el kárdex):
