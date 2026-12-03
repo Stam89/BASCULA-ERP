@@ -122,6 +122,14 @@ Actualizado: 2026-12-02
     `C:\BASCULA-Respaldos\PesaYa\pesaya-vendedor.jks`, se niega a crear otra) y `firmar-pesaya.ps1` (zipalign + apksigner → Documentos\PesaYa\PesaYa-vX.apk).
     Venderla como RELEASE (`assemblePesayaRelease`): la debug deja entrar con run-as y saltarse la licencia. Para probar en emulador firmar con una llave de prueba del scratchpad.
   * FALTA (de noche): compilar CEYRO y PesaYa debug + PesaYa release, probar en emulador (ticket con dirección en blanco, cierre del día, menú), copiar a la fuente, manual con capturas.
+- 2/12 noche · **Tanda 5 COMPILADA, PROBADA y COPIADA a AndroidStudioProjects** (espejo 5cee709 + b59b772; respaldo de los 11 archivos reemplazados en `$S/app-respaldo-pre-pesaya5`):
+  * Probado en emulador sin red: bienvenida solo con nombre → ticket SIN renglones vacíos; «Descargado por»; menú sin ERP/nube/fotos; cierre del día «Cerrado y verificado».
+  * Arreglado al probar: en PesaYa ya no sale «↑ Por enviar al ERP» (TarjetasTickets.marcaErp), ni el filtro «Por enviar» del historial, ni «ERP apagado» en el cierre/resumen, ni el ERP/nube en el panel de la Clave; la vista del ticket (generarVistaPrevia) no deja renglones vacíos.
+  * 114/114 pruebas en cada marca. CEYRO debug sigue igual (570 tickets, estados del ERP).
+  * RELEASE: `assemblePesayaRelease -x lintVitalAnalyzePesayaRelease -x lintVitalReportPesayaRelease -x lintVitalPesayaRelease` (offline el lint no está en caché). Ya compilada en la fuente real (mismo classes.dex que la probada): `app/build/outputs/apk/pesaya/release/app-pesaya-release-unsigned.apk`. Firmada con llave de PRUEBA del scratchpad: no es depurable (run-as rechazado), guarda e imprime.
+  * El dueño YA creó `C:\BASCULA-Respaldos\PesaYa\pesaya-vendedor.jks`. Falta solo que ÉL corra `firma-pesayairmar-pesaya.ps1` (escribe la contraseña) → Documentos\PesaYa\PesaYa-v1.0.apk.
+  * OJO: el código de tablet cambia según la firma (ANDROID_ID es por llave): códigos de activación hacerlos sobre la APK firmada de vendedor.
+  * **Manual**: `Documentos\PesaYa\Manual-PesaYa.pdf` (7 págs., capturas del emulador; generador `$S/manual_pesaya.py` → Edge headless desde PowerShell).
 - **Siguientes tandas** (por la tarde/noche, fuera del pesaje): 3) (licencias: hecho arriba, falta compilar) prueba 15 días + código
   de activación por tablet firmado (clave privada solo del dueño, la app con la pública) y un generador de códigos para él;
   4) firma de vendedor propia (keystore nuevo, guardarlo en 2 sitios; la contraseña la pone el dueño); 5) quitar los textos
