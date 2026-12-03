@@ -2,6 +2,8 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 · Despacho: «💵 Pagó solo una parte» (efectivo parcial → resto Por Cobrar, `pagado_ahora`); flete de venta $1/QQ por defecto, aviso >$3/QQ, tope $10/QQ (`FLETE_MAX_POR_QQ`) — PUBLICADO (eeeba52). Flete real de Geovanny Cujilema corregido $2,500 → $50. Falta: cuánto pagó de verdad Geovanny (la venta entró completa $2,405 en efectivo a STALYN).
+
 ## ▶ 03/12 · ✏️ Corregir precio de una venta en Historial de ventas (clave para corregir; ajusta venta, pedido y Por Cobrar) — PUBLICADO (5dc7181)
 
 ## ▶ 03/12 · Por Pagar por día de báscula, «Ya estaba pagado», pago en dos partes y «¿Quién recibió la plata?» — PUBLICADO (ce274e5)
