@@ -25488,6 +25488,10 @@ Motivo (obligatorio):`, ""));
                 const id = dashboard.current_cash_register?.id;
                 return Promise.all([refreshPayables(), id ? refreshCaja(id) : Promise.resolve()]).catch(() => undefined);
               }}
+              // 🧾 Liquidación única del agricultor (2026-12-03): todos sus lotes pendientes en una hoja tipo Excel.
+              negocio={{ nombre: appSettings.business_name, ruc: appSettings.ruc, telefono: appSettings.phone, pie: appSettings.receipt_footer }}
+              socioCorto={(accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "").slice(0, 2).toUpperCase()}
+              imprimirHtml={(html) => { const win = ventanaDeImpresion("liquidacion"); win.document.write(html); win.document.close(); }}
               recarga={`${cashPayables.length}-${round2(cashPayables.reduce((s, p) => s + Number(p.balance), 0))}`} />}
 
             {apHistorialAgr && (

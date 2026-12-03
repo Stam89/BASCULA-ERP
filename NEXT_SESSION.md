@@ -1,6 +1,21 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-12-02
+Actualizado: 2026-12-03
+
+## ▶ 03/12 · 🧾 Por Pagar: UNA liquidación por agricultor (tanda 1 de 3 del pedido del 03/12)
+- Pedido del dueño 03/12 (con foto del Excel de JONNY ORTEGA): en Por Pagar, al escoger una liquidación del cliente,
+  todos sus lotes pendientes (mismo agricultor) en UNA sola hoja; y poder poner flete/cosechadora/báscula/fomento
+  olvidados. Más un rediseño de Caja (anulados fuera del saldo, resumen arriba, etiquetas cortas, banco→gaveta, rubros).
+- HECHO: GET /cash/payables/matriz-agricultor?farmer_id=&todas=1 (misma fila que el mes a mes, de cualquier mes; por
+  defecto solo con saldo). La consulta del mes a mes quedó en filasPorPagarAgricultores() (cash.ts).
+- Filas del Excel (saldo_inicial con «N QQ × $P = $B · abonado $A» en el detalle): salen con QQ, precio, bruto;
+  neto = bruto y lo «abonado» del Excel va en «otros abonos» (campo abonado_excel). El saldo es el de la cuenta.
+- Mes a mes: «💵 Pagar / abonar» y 🖨️ de una fila con saldo abren/imprimen la LIQUIDACIÓN del agricultor (todos sus
+  lotes pendientes; se puede quitar el ✓ a un lote); el pago es un pay-group (del lote más viejo al más nuevo) y se
+  imprime la hoja estilo Excel (components/hojaAgricultor.ts): lote, sus descuentos, los pagos (un renglón por
+  movimiento aunque toque varios lotes) y el saldo corrido hasta TOTAL A PAGAR. Filtro por agricultor: «🧾 Liquidación de X».
+- FALTA (tanda 2): flete/cosechadora/báscula/fomento en las filas del Excel (hoy solo las liquidaciones se editan, con
+  la clave). Tanda 3: Caja.
 
 ## ▶ 02/12 23:45 · 🏷️ Marca del saco en PRODUCCIÓN (un solo registro de los sacos)
 - Dueño: 10 y 25 LB van SIEMPRE en saco de marca (obligatoria); 100 LB y otros pesos, opcional.

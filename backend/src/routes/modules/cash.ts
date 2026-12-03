@@ -1928,7 +1928,24 @@ cashRouter.get("/payables/matriz-meses", asyncRoute(async (req, res) => {
 // y cada abono que salió de caja o banco. Lo que bajó sin caja (anticipos aplicados, cruces) sale en «otros_abonos».
 cashRouter.get("/payables/matriz-mensual", asyncRoute(async (req, res) => {
   const q = z.object({ mes: z.string().regex(/^\d{4}-\d{2}$/) }).parse(req.query);
-  const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  res.json(await filasPorPagarAgricultores((req as AuthenticatedRequest).accionistaId, { mes: q.mes }));
+}));
+
+// 🧾 UNA SOLA LIQUIDACIÓN POR AGRICULTOR (pedido del dueño 2026-12-03, «como la hoja de JONNY ORTEGA»): todos los lotes
+// que todavía se le deben (de cualquier mes), con las mismas columnas del mes a mes. `todas=1` trae también los pagados.
+cashRouter.get("/payables/matriz-agricultor", asyncRoute(async (req, res) => {
+  const q = z.object({ farmer_id: z.string().uuid(), todas: z.enum(["0", "1"]).optional() }).parse(req.query);
+  res.json(await filasPorPagarAgricultores((req as AuthenticatedRequest).accionistaId, { farmerId: q.farmer_id, todas: q.todas === "1" }));
+}));
+
+// Lo cargado del Excel como saldo inicial trae en el detalle «15.19 QQ × $46.00 = $698.74 · abonado $563.48»
+// (lo escribió la carga del 01/12): se muestra como QQ, precio y bruto, y lo «abonado» del Excel va en «otros abonos».
+const DETALLE_EXCEL = /(\d+(?:\.\d+)?) QQ × \$(\d+(?:\.\d+)?) = \$(\d+(?:\.\d+)?)(?: · abonado \$(\d+(?:\.\d+)?))?/;
+
+async function filasPorPagarAgricultores(accionistaId: string | undefined, filtro: { mes: string } | { farmerId: string; todas: boolean }) {
+  const mes = "mes" in filtro ? filtro.mes : null;
+  const agricultor = "farmerId" in filtro ? filtro.farmerId : null;
+  const soloPendientes = "farmerId" in filtro ? !filtro.todas : false;
   const filas = (await pool.query(
     `SELECT ap.id, to_char(ap.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha,
             ap.farmer_id, f.full_name AS agricultor, ap.reference_type, ap.description,
@@ -1995,17 +2012,33 @@ cashRouter.get("/payables/matriz-mensual", asyncRoute(async (req, res) => {
       WHERE ap.accionista_id = $1 AND ap.status::text <> 'CANCELLED'
         AND COALESCE(ap.reference_type, '') NOT IN ('retencion_matriz', 'campo_servicio', 'fomento_cruce')
         AND (l.id IS NULL OR l.cancelled_at IS NULL)
-        AND ap.created_at >= ($2 || '-01')::date::timestamp AT TIME ZONE 'America/Guayaquil'
-        AND ap.created_at < (($2 || '-01')::date + interval '1 month')::timestamp AT TIME ZONE 'America/Guayaquil'
-      ORDER BY (lo.lot_code IS NULL), NULLIF(regexp_replace(split_part(COALESCE(lo.lot_code, ''), '-', 1), '\\D', '', 'g'), '')::int NULLS LAST,
-               lo.lot_code, ap.created_at, f.full_name`,
-    [accionistaId, q.mes]
-  )).rows as Array<Record<string, unknown> & { monto: number; saldo: number; abonos: Array<{ monto: number }> }>;
-  res.json(filas.map((f) => {
+        AND ($2::text IS NULL OR (ap.created_at >= ($2 || '-01')::date::timestamp AT TIME ZONE 'America/Guayaquil'
+             AND ap.created_at < (($2 || '-01')::date + interval '1 month')::timestamp AT TIME ZONE 'America/Guayaquil'))
+        AND ($3::uuid IS NULL OR ap.farmer_id = $3::uuid)
+        AND (NOT $4::boolean OR ap.balance > 0.005)
+      -- Por mes: por lote (como el Excel). De un agricultor: por fecha, del lote más viejo al más nuevo.
+      ORDER BY (CASE WHEN $3::uuid IS NULL THEN NULL ELSE ap.created_at END) NULLS FIRST,
+               (lo.lot_code IS NULL), NULLIF(regexp_replace(split_part(COALESCE(lo.lot_code, ''), '-', 1), '\\D', '', 'g'), '')::int NULLS LAST,
+               lo.lot_code, ap.created_at, f.full_name, ap.id`,
+    [accionistaId, mes, agricultor, soloPendientes]
+  )).rows as Array<Record<string, unknown> & {
+    monto: number; saldo: number; abonos: Array<{ monto: number }>; liquidation_id: string | null; reference_type: string | null;
+    description: string | null; qq: number | null; precio_qq: number | null; bruto: number | null; neto: number;
+  }>;
+  return filas.map((f) => {
     const enCaja = round2(f.abonos.reduce((s, a) => s + Number(a.monto), 0));
-    return { ...f, abonado_caja: enCaja, otros_abonos: Math.max(0, round2(f.monto - f.saldo - enCaja)) };
-  }));
-}));
+    const sinCaja = Math.max(0, round2(f.monto - f.saldo - enCaja));
+    const excel = !f.liquidation_id && f.reference_type === "saldo_inicial" ? (f.description ?? "").match(DETALLE_EXCEL) : null;
+    if (excel) {
+      // Neto = bruto del Excel; lo abonado allá + lo que bajó sin caja aquí = otros abonos. Saldo igual que la cuenta.
+      const bruto = round2(Number(excel[3]));
+      const abonadoAntes = round2(Number(excel[4] ?? 0));
+      return { ...f, qq: Number(excel[1]), precio_qq: Number(excel[2]), bruto, neto: round2(f.monto + abonadoAntes),
+        abonado_caja: enCaja, otros_abonos: round2(abonadoAntes + sinCaja), abonado_excel: abonadoAntes };
+    }
+    return { ...f, abonado_caja: enCaja, otros_abonos: sinCaja, abonado_excel: 0 };
+  });
+}
 
 // ── 💵 Préstamo al dueño de la selectora: se descuenta de a poco de lo que la Matriz le debe ──────────────────────────
 cashRouter.get("/payables/prestamo-selectora", asyncRoute(async (req, res) => {
