@@ -1271,7 +1271,27 @@ type MillingPiladoEntry = {
   destino?: "TULA" | "SACO";
   // N.º de tulas de la línea (base del estibador), solo para líneas TULA.
   tulas?: number;
+  // 🏷️ Saco de marca con que se llenó el renglón SACO (2026-12-02): el arroz entra como bultos llenos de la marca y
+  // los sacos bajan al guardar/finalizar el proceso (al vender ya no se descuentan otra vez). null = sin marca.
+  sackId?: string | null;
+  marca?: string | null;
 };
+
+/** Saco de marca que se puede elegir en el pilado (de la Matriz o propio del dueño del arroz). */
+type MarcaSaco = { id: string; tipo: string; marca: string | null; calidad: string | null; peso_lb: number; product_id: string; stock: number; accionista_id: string | null };
+/** 🏷️ 10 y 25 LB van SIEMPRE en saco de marca (pedido del dueño 2026-12-02); 100 LB y otros pesos, opcional. */
+const PESOS_MARCA_OBLIGATORIA = [10, 25];
+function marcasParaPeso(marcas: MarcaSaco[], peso: number | undefined, calidad: string): MarcaSaco[] {
+  if (!peso) return [];
+  return marcas.filter((m) => Math.abs(Number(m.peso_lb) - peso) < 0.001 && String(m.calidad ?? "").toUpperCase() === calidad.toUpperCase());
+}
+const claveMarcaPilado = (calidad: string, peso: number) => `bascula-erp:marca-pilado:${calidad}:${peso}`;
+function marcaPiladoRecordada(calidad: string, peso: number): string {
+  try { return localStorage.getItem(claveMarcaPilado(calidad, peso)) ?? ""; } catch { return ""; }
+}
+function recordarMarcaPilado(calidad: string, peso: number, valor: string) {
+  try { localStorage.setItem(claveMarcaPilado(calidad, peso), valor); } catch { /* sin almacenamiento: no se recuerda */ }
+}
 
 // Clasificación de un lote por su tipo de operación, para filtros y badges de
 // Producción. 'Solo Secada' (SECADO) termina su ciclo en la secadora y NO se pila.
@@ -2830,6 +2850,9 @@ export function App() {
   // (comercial). Las tulas suelen agotarse a mitad del proceso, así que un mismo
   // lote puede mezclar líneas de Tula y de Saco.
   const [millingPiladoDestino, setMillingPiladoDestino] = useState<"TULA" | "SACO">("SACO");
+  // 🏷️ Marca del saco del renglón que se está escribiendo ("" = sin elegir, "SIN" = sin marca) y las marcas posibles.
+  const [millingSackId, setMillingSackId] = useState<string>("");
+  const [marcasSaco, setMarcasSaco] = useState<MarcaSaco[]>([]);
   // N.º de tulas de la línea (base del estibador), solo cuando el destino es TULA.
   const [millingPiladoTulas, setMillingPiladoTulas] = useState("");
   // Peso personalizado (lb) para la opción "Pico" del selector de presentaciones.
@@ -4890,6 +4913,13 @@ export function App() {
   // para: (a) el texto informativo (servicio → cobro en CxC, no «Gana»); (b) NO
   // redirigir a «Gana» al finalizar. Señal: operation_type ≠ COMPRA, o el código
   // termina en -P/-S, o is_maquila. (Los 'Solo Secado' -S ni llegan aquí.)
+  // 🏷️ Marcas de saco del pilado: las de la Matriz y las propias del dueño del arroz (el socio activo en Producción).
+  useEffect(() => {
+    if (!millingSource?.lot_id) return;
+    apiGet<MarcaSaco[]>(`/processing-batches/marcas-saco${activeAccionistaId ? `?dueno=${activeAccionistaId}` : ""}`)
+      .then((r) => setMarcasSaco(Array.isArray(r) ? r : []))
+      .catch(() => setMarcasSaco([]));
+  }, [millingSource?.lot_id, activeAccionistaId]);
   const millingEsServicio = useMemo(() => {
     const esServicioLot = (l: unknown): boolean => {
       const o = l as { operation_type?: unknown; is_maquila?: unknown; lot_code?: unknown };
@@ -13005,6 +13035,43 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   // formulario, o null si no hay una cantidad válida (o falta el dato del destino:
   // n.º de tulas / peso personalizado). Sirve para auto-capturar el QQ escrito
   // que el operador no alcanzó a añadir con [+ Añadir] al guardar/finalizar.
+  const calidadPilado = millingSource?.rice_type === "CORRIENTE" ? "CORRIENTE" : "0.11";
+  const pesoRenglonPilado = millingPiladoDestino !== "SACO" ? undefined
+    : millingPiladoPresentation === PESO_PERSONALIZADO ? (Number(millingCustomLb) > 0 ? Number(millingCustomLb) : undefined)
+    : sackWeightLbOf(millingPiladoPresentation);
+  const marcasDelRenglon = millingEsServicio ? [] : marcasParaPeso(marcasSaco, pesoRenglonPilado, calidadPilado);
+  const marcaObligatoria = Boolean(pesoRenglonPilado && PESOS_MARCA_OBLIGATORIA.includes(pesoRenglonPilado) && marcasDelRenglon.length);
+  const idsMarcasRenglon = marcasDelRenglon.map((m) => m.id).join(",");
+  // Al cambiar el peso se propone la última marca usada con ese peso en este equipo (10/25: obligatoria; otros: «Sin marca»).
+  useEffect(() => {
+    if (!pesoRenglonPilado || !idsMarcasRenglon) { setMillingSackId(""); return; }
+    const recordada = marcaPiladoRecordada(calidadPilado, pesoRenglonPilado);
+    const obligatoria = PESOS_MARCA_OBLIGATORIA.includes(pesoRenglonPilado);
+    if (recordada && idsMarcasRenglon.split(",").includes(recordada)) setMillingSackId(recordada);
+    else setMillingSackId(obligatoria ? "" : "SIN");
+  }, [pesoRenglonPilado, calidadPilado, idsMarcasRenglon]);
+  /** Marca del renglón que se está escribiendo; "FALTA" si es 10/25 LB y no se eligió. */
+  function marcaDelRenglonActual(): { sackId: string | null; marca: string | null } | "FALTA" {
+    if (millingPiladoDestino !== "SACO" || !marcasDelRenglon.length) return { sackId: null, marca: null };
+    const m = marcasDelRenglon.find((x) => x.id === millingSackId);
+    if (m) return { sackId: m.id, marca: m.marca ?? m.tipo };
+    return marcaObligatoria ? "FALTA" : { sackId: null, marca: null };
+  }
+  /** Renglones de 10/25 LB sin marca (cuando hay marcas de ese peso): no se puede finalizar así. */
+  function renglonesSinMarca(entries: MillingPiladoEntry[]): string[] {
+    if (millingEsServicio) return [];
+    return entries
+      .filter((e) => e.destino !== "TULA" && !e.sackId)
+      .filter((e) => { const peso = sackWeightLbOf(e.presentation); return Boolean(peso && PESOS_MARCA_OBLIGATORIA.includes(peso) && marcasParaPeso(marcasSaco, peso, calidadPilado).length); })
+      .map((e) => `${e.presentation} (${e.quantityQq} QQ)`);
+  }
+  function cambiarMarcaRenglon(entryId: string, sackId: string) {
+    const m = marcasSaco.find((x) => x.id === sackId) ?? null;
+    setMillingPiladoEntries((current) => (Array.isArray(current) ? current : []).map((e) => (e.id === entryId ? { ...e, sackId: m?.id ?? null, marca: m ? (m.marca ?? m.tipo) : null } : e)));
+    const peso = m ? Number(m.peso_lb) : undefined;
+    if (peso) recordarMarcaPilado(calidadPilado, peso, m!.id);
+  }
+
   function buildPendingPiladoEntry(): MillingPiladoEntry | null {
     const quantityQq = Number(millingPiladoQq);
     if (!Number.isFinite(quantityQq) || quantityQq <= 0) return null;
@@ -13024,7 +13091,9 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         presentation = `${lb} LB`;
       }
     }
-    return { id: `${Date.now()}-auto`, presentation, quantityQq, destino: millingPiladoDestino, tulas };
+    const mk = marcaDelRenglonActual();
+    const marcaRenglon = mk === "FALTA" ? { sackId: null, marca: null } : mk;
+    return { id: `${Date.now()}-auto`, presentation, quantityQq, destino: millingPiladoDestino, tulas, ...marcaRenglon };
   }
 
   // Auto-captura: si hay un QQ escrito sin añadir, lo incorpora a las entradas y
@@ -13086,6 +13155,14 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       }
     }
 
+    const mk = marcaDelRenglonActual();
+    if (mk === "FALTA") {
+      setMessage("🏷️ Elige la marca del saco: 10 y 25 LB van siempre en marca.");
+      return;
+    }
+    if (millingPiladoDestino === "SACO" && pesoRenglonPilado && marcasDelRenglon.length) {
+      recordarMarcaPilado(calidadPilado, pesoRenglonPilado, mk.sackId ?? "SIN");
+    }
     const destino = millingPiladoDestino;
     setMillingPiladoEntries((current) => {
       const entries = Array.isArray(current) ? current : [];
@@ -13096,7 +13173,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         presentation,
         quantityQq,
         destino,
-        tulas
+        tulas,
+        ...(destino === "SACO" ? mk : {})
       }
     ];
     });
@@ -13647,6 +13725,11 @@ Motivo (obligatorio):`, ""));
       showFinalizeValidation("Registre al menos una salida real: arroz pilado, arrocillo o polvillo");
       return;
     }
+    const faltaMarca = renglonesSinMarca(effEntries);
+    if (faltaMarca.length) {
+      showFinalizeValidation(`🏷️ Falta la marca del saco en: ${faltaMarca.join(", ")}. Elígela en la lista de renglones (10 y 25 LB van siempre en marca).`);
+      return;
+    }
     if (effTotalQq <= 0 && !(await confirmar(`⚠️ No ha registrado arroz pilado.\n\nSolo constan ${effSubproductosQq.enReal()} QQ de subproductos. Si finaliza, el lote quedará cerrado con 0 QQ de arroz blanco.\n\n¿Confirma que este resultado es correcto?`))) return;
     const fechaPiladoEnvio = fechaPilado && fechaPilado !== hoyLocal() ? fechaPilado : undefined;
     if (fechaPiladoEnvio && !(await confirmar(`📅 Esta producción se registrará con fecha ${fechaPiladoEnvio.split("-").reverse().join("/")} (no hoy).\n\nEl inventario, el pago del pilador/estibador y el servicio de pilado quedan en ese día. ¿Continuar?`))) return;
@@ -13717,7 +13800,8 @@ Motivo (obligatorio):`, ""));
           sack_weight_lb: esTula ? undefined : sackWeightLbOf(entry.presentation),
           quantity: entry.quantityQq,
           destino: esTula ? "TULA" : "SACO",
-          tulas: esTula ? (Number(entry.tulas) || 0) : undefined
+          tulas: esTula ? (Number(entry.tulas) || 0) : undefined,
+          sack_id: esTula ? undefined : (entry.sackId ?? undefined)
         };
       }),
       broken_rice: Number(millingReport.broken34 || 0) > 0 ? {
@@ -18972,11 +19056,30 @@ Motivo (obligatorio):`, ""));
                               onChange={(event) => setMillingCustomLb(event.target.value)} placeholder="Ej: 96" />
                           </label>
                         )}
-                        {/* Los sacos ya NO se descuentan al pilar: salen del inventario al
-                            VENDER (Confirmar Preparación del pedido). Aquí solo cuentan
-                            para el pago del estibador. */}
+                        {/* 🏷️ Marca del saco (2026-12-02): con marca, los sacos bajan aquí y los bultos quedan llenos para
+                            los pedidos (al vender ya no se descuentan otra vez). Sin marca, se descuentan al vender. */}
+                        {marcasDelRenglon.length > 0 && (
+                          <div className="millMarca">
+                            <span className="millMarca__tit">🏷️ Marca del saco{marcaObligatoria ? " · obligatoria en 10 y 25 LB" : ""}</span>
+                            <div className="millMarca__chips">
+                              {marcasDelRenglon.map((m) => (
+                                <button key={m.id} type="button" className={millingSackId === m.id ? "millMarca__chip is-on" : "millMarca__chip"} onClick={() => setMillingSackId(m.id)}>
+                                  {m.marca ?? m.tipo}
+                                  <small>{Number(m.stock).toLocaleString("en-US")} sacos</small>
+                                </button>
+                              ))}
+                              {!marcaObligatoria && (
+                                <button type="button" className={millingSackId === "SIN" || !millingSackId ? "millMarca__chip is-on" : "millMarca__chip"} onClick={() => setMillingSackId("SIN")}>
+                                  Sin marca
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         <div style={{ gridColumn: "1 / -1", fontSize: 11.5, color: "#475569", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "5px 10px", marginTop: 2 }}>
-                          📦 Los sacos se descuentan al vender (marca + peso), no al pilar. Aquí cuentan para el pago del estibador.
+                          {marcasDelRenglon.length > 0
+                            ? "🏷️ Con marca: los sacos bajan aquí y los bultos quedan llenos para los pedidos (al vender no se descuentan otra vez). Sin marca: se descuentan al vender."
+                            : "📦 Los sacos se descuentan al vender (marca + peso), no al pilar. Aquí cuentan para el pago del estibador."}
                         </div>
                       </>
                     ) : (
@@ -18996,6 +19099,9 @@ Motivo (obligatorio):`, ""));
                         onChange={(event) => setMillingPiladoQq(event.target.value)}
                         placeholder="0.00"
                       />
+                      {pesoRenglonPilado && Number(millingPiladoQq) > 0 ? (
+                        <small className="millMarca__bultos">= {Math.round((Number(millingPiladoQq) * 100) / pesoRenglonPilado).toLocaleString("en-US")} bultos</small>
+                      ) : null}
                     </label>
                     <button className="addLineButton" type="button" onClick={addMillingPiladoEntry}>
                       <span>+</span> Añadir
@@ -19009,6 +19115,19 @@ Motivo (obligatorio):`, ""));
                           {entry.destino === "TULA" ? "🧺 Tula" : `📦 ${entry.presentation}`}
                           {entry.destino === "TULA" && entry.tulas != null ? <span className="muted" style={{ fontWeight: 400 }}> · {entry.tulas} tula(s)</span> : null}
                         </strong>
+                        {entry.destino !== "TULA" && (() => {
+                          const peso = sackWeightLbOf(entry.presentation);
+                          const ops = millingEsServicio ? [] : marcasParaPeso(marcasSaco, peso, calidadPilado);
+                          if (!ops.length) return null;
+                          const falta = !entry.sackId && Boolean(peso && PESOS_MARCA_OBLIGATORIA.includes(peso));
+                          return (
+                            <select className={falta ? "millMarca__sel is-falta" : "millMarca__sel"} value={entry.sackId ?? ""}
+                              onChange={(ev) => cambiarMarcaRenglon(entry.id, ev.target.value)} aria-label="Marca del saco">
+                              <option value="">{falta ? "⚠️ Elige la marca" : "Sin marca"}</option>
+                              {ops.map((m) => <option key={m.id} value={m.id}>🏷️ {m.marca ?? m.tipo}</option>)}
+                            </select>
+                          );
+                        })()}
                         <span>{entry.quantityQq.enReal()} QQ</span>
                         <button type="button" onClick={() => removeMillingPiladoEntry(entry.id)}>
                           Quitar

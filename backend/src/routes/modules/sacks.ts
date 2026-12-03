@@ -537,7 +537,7 @@ const CODIGO_BASE: Record<string, string> = { "0.11": "ARROZ-PILADO-011", "CORRI
 sacksRouter.get("/empacados", asyncRoute(async (req, res) => {
   const ambito = await ambitoSacos(req as AuthenticatedRequest, { exigirManejo: false });
   const r = await pool.query(
-    `SELECT e.id, e.created_at, e.bultos, e.peso_lb::float AS peso_lb, e.qq::float AS qq, e.nota, e.anulado_at,
+    `SELECT e.id, e.created_at, e.bultos, e.peso_lb::float AS peso_lb, e.qq::float AS qq, e.nota, e.anulado_at, e.sin_sacos,
             s.tipo AS saco, p.name AS marca, a.name AS dueno, u.name AS registrado_por
        FROM empacados_adelantados e
        JOIN sack_inventory s ON s.id = e.sack_id JOIN products p ON p.id = e.product_id
@@ -557,9 +557,12 @@ sacksRouter.post("/empacar", asyncRoute(async (req, res) => {
     sack_id: z.string().uuid(),
     bultos: z.number().int().positive().max(100000),
     dueno_id: z.string().uuid().optional(),
-    nota: z.string().trim().max(200).optional()
+    nota: z.string().trim().max(200).optional(),
+    // «Ya estaban llenos» (antes del conteo de sacos): pasan a bultos llenos SIN bajar sacos (ya no estaban en el conteo).
+    sin_sacos: z.boolean().optional()
   }).parse(req.body);
   const dueno = body.dueno_id ?? ambito.accionistaId;
+  const sinSacos = body.sin_sacos === true;
   const result = await inTransaction(async (client) => {
     await assertSacosDelAmbito(client, ambito, [body.sack_id]);
     const s = (await client.query("SELECT * FROM sack_inventory WHERE id = $1 FOR UPDATE", [body.sack_id])).rows[0];
@@ -582,10 +585,12 @@ sacksRouter.post("/empacar", asyncRoute(async (req, res) => {
         WHERE product_id = $1 AND warehouse_id = $2 AND accionista_id = $3 AND ownership = 'OWNED'`,
       [base.id, bodega.id, dueno])).rows[0].q);
     const e = (await client.query(
-      `INSERT INTO empacados_adelantados (accionista_id, sack_id, product_id, base_product_id, warehouse_id, bultos, peso_lb, qq, nota, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-      [dueno, s.id, marca.id, base.id, bodega.id, body.bultos, peso, qq, body.nota || null, r.user?.id ?? null])).rows[0];
-    const texto = `📦 Empacado adelantado: ${body.bultos} bultos ${s.tipo} (${acc.name})`;
+      `INSERT INTO empacados_adelantados (accionista_id, sack_id, product_id, base_product_id, warehouse_id, bultos, peso_lb, qq, nota, created_by, sin_sacos)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+      [dueno, s.id, marca.id, base.id, bodega.id, body.bultos, peso, qq, body.nota || null, r.user?.id ?? null, sinSacos])).rows[0];
+    const texto = sinSacos
+      ? `📦 Ya estaban llenos: ${body.bultos} bultos ${s.tipo} (${acc.name})`
+      : `📦 Empacado adelantado: ${body.bultos} bultos ${s.tipo} (${acc.name})`;
     await consumeInventoryFIFO(client, {
       productId: base.id, warehouseId: bodega.id, accionistaId: dueno, quantity: qq,
       referenceType: "empacado_adelantado", referenceId: e.id, createdBy: r.user?.id ?? null, notes: texto, permitirNegativo: true
@@ -594,12 +599,14 @@ sacksRouter.post("/empacar", asyncRoute(async (req, res) => {
       `INSERT INTO inventory_movements (product_id, warehouse_id, movement, quantity, reference_type, reference_id, ownership, notes, created_by, accionista_id, sack_weight_lb)
        VALUES ($1, $2, 'IN', $3, 'empacado_adelantado', $4, 'OWNED', $5, $6, $7, $8)`,
       [marca.id, bodega.id, qq, e.id, texto, r.user?.id ?? null, dueno, peso]);
-    const nuevoStock = round2(Number(s.stock) - body.bultos);
-    await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'SALIDA', $2, $3)",
-      [s.id, body.bultos, `${texto}${body.nota ? ` · ${body.nota}` : ""} [empacado:${e.id}]`]);
-    await client.query("UPDATE sack_inventory SET stock = $2, updated_at = now() WHERE id = $1", [s.id, nuevoStock]);
+    const nuevoStock = sinSacos ? round2(Number(s.stock)) : round2(Number(s.stock) - body.bultos);
+    if (!sinSacos) {
+      await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'SALIDA', $2, $3)",
+        [s.id, body.bultos, `${texto}${body.nota ? ` · ${body.nota}` : ""} [empacado:${e.id}]`]);
+      await client.query("UPDATE sack_inventory SET stock = $2, updated_at = now() WHERE id = $1", [s.id, nuevoStock]);
+    }
     return {
-      id: e.id, saco: s.tipo, marca: marca.name, base: base.name, dueno: acc.name, bultos: body.bultos, qq,
+      id: e.id, saco: s.tipo, marca: marca.name, base: base.name, dueno: acc.name, bultos: body.bultos, qq, sin_sacos: sinSacos,
       sacos_quedan: nuevoStock, base_quedan: Math.round((tenia - qq) * 1000) / 1000
     };
   });
@@ -630,10 +637,12 @@ sacksRouter.post("/empacar/:id/anular", requirePermiso("ANULAR"), asyncRoute(asy
               'Anulado el empacado adelantado', $2, accionista_id, sack_weight_lb
          FROM inventory_movements WHERE reference_type = 'empacado_adelantado' AND reference_id = $1 AND movement <> 'REVERSAL'`,
       [id, r.user?.id ?? null]);
-    const s = (await client.query("SELECT id, tipo, stock FROM sack_inventory WHERE id = $1 FOR UPDATE", [e.sack_id])).rows[0];
-    await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'ENTRADA', $2, $3)",
-      [s.id, e.bultos, `Anulado el empacado adelantado de ${e.bultos} bultos ${s.tipo} [empacado:${id}]`]);
-    await client.query("UPDATE sack_inventory SET stock = stock + $2, updated_at = now() WHERE id = $1", [s.id, e.bultos]);
+    if (!e.sin_sacos) { // «ya estaban llenos» no bajó sacos: no hay nada que devolver
+      const s = (await client.query("SELECT id, tipo, stock FROM sack_inventory WHERE id = $1 FOR UPDATE", [e.sack_id])).rows[0];
+      await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'ENTRADA', $2, $3)",
+        [s.id, e.bultos, `Anulado el empacado adelantado de ${e.bultos} bultos ${s.tipo} [empacado:${id}]`]);
+      await client.query("UPDATE sack_inventory SET stock = stock + $2, updated_at = now() WHERE id = $1", [s.id, e.bultos]);
+    }
     await client.query("UPDATE empacados_adelantados SET anulado_at = now(), anulado_por = $2 WHERE id = $1", [id, r.user?.id ?? null]);
   });
   res.json({ ok: true });

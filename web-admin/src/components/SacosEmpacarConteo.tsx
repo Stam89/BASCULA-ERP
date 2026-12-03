@@ -7,9 +7,11 @@ import type { Saco } from "./SacosModule";
 // · Empacar adelantado: producción llena bultos de una marca sin pedido. Bajan los sacos YA y el arroz base pasa a
 //   bultos llenos de la marca; al preparar el pedido salen primero y no se vuelven a gastar sacos.
 // · Conteo: se escribe lo que se contó en bodega y el sistema ajusta, mostrando las diferencias.
+// · 🏷️ Desde 2026-12-02 lo normal es poner la MARCA en Producción (renglón SACO). Aquí queda para re-empacar arroz que ya
+//   estaba en bodega y para «Ya estaban llenos»: bultos llenos antes del conteo de sacos → pasan a llenos SIN bajar sacos.
 
 type Aviso = (m: string, tipo?: "success" | "error" | "warn") => void;
-type Empacado = { id: string; created_at: string; bultos: number; peso_lb: number; qq: number; saco: string; marca: string; dueno: string; anulado_at: string | null };
+type Empacado = { id: string; created_at: string; bultos: number; peso_lb: number; qq: number; saco: string; marca: string; dueno: string; anulado_at: string | null; sin_sacos?: boolean };
 const num = (v: unknown) => Number(v ?? 0) || 0;
 const fmt = (n: number) => n.toLocaleString("es-EC", { maximumFractionDigits: 2 });
 
@@ -26,6 +28,9 @@ export function EmpacarAdelantado({ sacos, duenos, duenoPropio, avisar, onCambio
   const [sackId, setSackId] = useState("");
   const [bultos, setBultos] = useState("");
   const [dueno, setDueno] = useState("");
+  // AHORA = se llenan hoy (bajan los sacos) · YA = ya estaban llenos antes del conteo (no bajan sacos)
+  const [modo, setModo] = useState<"AHORA" | "YA">("AHORA");
+  const yaLlenos = modo === "YA";
   const [busy, setBusy] = useState(false);
   const [lista, setLista] = useState<Empacado[]>([]);
   const saco = deMarca.find((s) => s.id === sackId);
@@ -42,12 +47,15 @@ export function EmpacarAdelantado({ sacos, duenos, duenoPropio, avisar, onCambio
     if (!saco) { avisar("Elige la marca y el peso del saco", "error"); return; }
     if (!(n > 0)) { avisar("Escribe cuántos bultos se llenaron", "error"); return; }
     const base = saco.calidad === "0.11" ? "0.11" : "Corriente";
-    if (!(await confirmar(`📦 ${n} bultos de ${saco.tipo} (${fmt(qq)} QQ) de ${nombreDueno}.\n\n• Bajan ${n} sacos ${saco.tipo} (quedan ${fmt(num(saco.stock) - n)}).\n• ${fmt(qq)} QQ de ${base} pasan a bultos llenos de ${saco.marca ?? saco.tipo}.\n\nCuando llegue el pedido, esos bultos salen primero y no se vuelven a gastar sacos.`))) return;
+    const texto = yaLlenos
+      ? `📦 ${n} bultos de ${saco.tipo} (${fmt(qq)} QQ) de ${nombreDueno} que YA ESTABAN LLENOS.\n\n• NO bajan sacos (ya no estaban en el conteo de sacos vacíos).\n• ${fmt(qq)} QQ de ${base} pasan a bultos llenos de ${saco.marca ?? saco.tipo}.\n\nAl vender, esos bultos salen primero y no se gastan sacos.`
+      : `📦 ${n} bultos de ${saco.tipo} (${fmt(qq)} QQ) de ${nombreDueno}.\n\n• Bajan ${n} sacos ${saco.tipo} (quedan ${fmt(num(saco.stock) - n)}).\n• ${fmt(qq)} QQ de ${base} pasan a bultos llenos de ${saco.marca ?? saco.tipo}.\n\nCuando llegue el pedido, esos bultos salen primero y no se vuelven a gastar sacos.`;
+    if (!(await confirmar(texto))) return;
     setBusy(true);
     try {
-      const r = await apiPost<{ sacos_quedan: number; base_quedan: number; base: string }>("/sacks/empacar", { sack_id: saco.id, bultos: n, dueno_id: dueno || undefined });
-      avisar(`📦 Anotado: ${n} bultos de ${saco.tipo}. Quedan ${fmt(r.sacos_quedan)} sacos.`, "success");
-      if (r.sacos_quedan < 0) avisar(`Ojo: los sacos ${saco.tipo} quedaron en ${fmt(r.sacos_quedan)}. Haga un conteo o registre la compra.`, "warn");
+      const r = await apiPost<{ sacos_quedan: number; base_quedan: number; base: string }>("/sacks/empacar", { sack_id: saco.id, bultos: n, dueno_id: dueno || undefined, sin_sacos: yaLlenos || undefined });
+      avisar(yaLlenos ? `📦 Anotado: ${n} bultos de ${saco.tipo} que ya estaban llenos (sin bajar sacos).` : `📦 Anotado: ${n} bultos de ${saco.tipo}. Quedan ${fmt(r.sacos_quedan)} sacos.`, "success");
+      if (!yaLlenos && r.sacos_quedan < 0) avisar(`Ojo: los sacos ${saco.tipo} quedaron en ${fmt(r.sacos_quedan)}. Haga un conteo o registre la compra.`, "warn");
       if (r.base_quedan < -0.005) avisar(`Ojo: ${nombreDueno} no tenía tanto ${r.base}; quedó en ${fmt(r.base_quedan)} QQ.`, "warn");
       setBultos("");
       await cargar();
@@ -56,11 +64,11 @@ export function EmpacarAdelantado({ sacos, duenos, duenoPropio, avisar, onCambio
   }
 
   async function anular(e: Empacado) {
-    if (!(await confirmar(`¿Anular el empacado de ${e.bultos} bultos ${e.saco} (${e.dueno})?\n\nVuelven los sacos y el arroz suelto.`))) return;
+    if (!(await confirmar(`¿Anular ${e.bultos} bultos ${e.saco} (${e.dueno})?\n\n${e.sin_sacos ? "Vuelve el arroz suelto (ese registro no había bajado sacos)." : "Vuelven los sacos y el arroz suelto."}`))) return;
     setBusy(true);
     try {
       await apiPost(`/sacks/empacar/${e.id}/anular`, {});
-      avisar("Empacado anulado: volvieron los sacos y el arroz", "success");
+      avisar(e.sin_sacos ? "Anulado: volvió el arroz suelto" : "Empacado anulado: volvieron los sacos y el arroz", "success");
       await cargar();
       onCambio?.();
     } catch (x) { avisar(x instanceof Error ? x.message : "No se pudo anular", "error"); } finally { setBusy(false); }
@@ -68,8 +76,13 @@ export function EmpacarAdelantado({ sacos, duenos, duenoPropio, avisar, onCambio
 
   return (
     <section className="sacxCard sacEmp">
-      <h3 className="sacxCard__titulo">📦 Empacar adelantado <small>(bultos llenos sin pedido)</small></h3>
-      <p className="muted sacEmp__ayuda">Cuando se llenan bultos antes de tener el pedido: los sacos bajan hoy y, al vender, esos bultos salen primero sin volver a gastar sacos.</p>
+      <h3 className="sacxCard__titulo">📦 Bultos llenos sin pedido</h3>
+      <p className="muted sacEmp__ayuda">Lo normal es poner la 🏷️ marca del saco en Producción. Aquí: arroz que ya estaba en bodega y se empaca, o bultos que ya estaban llenos el día del conteo.</p>
+      <div className="sacEmp__chips" role="radiogroup" aria-label="¿Cuándo se llenaron?">
+        <span>¿Cuándo se llenaron?</span>
+        <button type="button" className={!yaLlenos ? "is-on" : ""} onClick={() => setModo("AHORA")}>Se llenan ahora (bajan sacos)</button>
+        <button type="button" className={yaLlenos ? "is-on" : ""} onClick={() => setModo("YA")}>Ya estaban llenos (no bajan sacos)</button>
+      </div>
       {duenos.length > 0 && (
         <div className="sacEmp__chips" role="radiogroup" aria-label="¿De quién es el arroz?">
           <span>¿De quién es el arroz?</span>
@@ -91,15 +104,15 @@ export function EmpacarAdelantado({ sacos, duenos, duenoPropio, avisar, onCambio
         </label>
       </div>
       <div className="sacEmp__total">
-        <span>{saco && n > 0 ? <>= <b>{fmt(qq)} QQ</b> de {saco.calidad === "0.11" ? "0.11" : "Corriente"} · bajan <b>{n}</b> sacos</> : <span className="muted">Elija el saco y los bultos</span>}</span>
-        <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>📦 Anotar empacado</button>
+        <span>{saco && n > 0 ? <>= <b>{fmt(qq)} QQ</b> de {saco.calidad === "0.11" ? "0.11" : "Corriente"} · {yaLlenos ? <>no bajan sacos</> : <>bajan <b>{n}</b> sacos</>}</> : <span className="muted">Elija el saco y los bultos</span>}</span>
+        <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>{yaLlenos ? "📦 Anotar bultos llenos" : "📦 Anotar empacado"}</button>
       </div>
       {lista.length > 0 && (
         <div className="sacEmp__lista">
           <small className="muted">Últimos empacados</small>
           {lista.slice(0, 8).map((e) => (
             <div key={e.id} className={`sacEmp__item ${e.anulado_at ? "is-anulado" : ""}`}>
-              <span>{new Date(e.created_at).toLocaleDateString("es-EC", { day: "2-digit", month: "2-digit" })} · {e.bultos} × {e.saco} · {e.dueno}</span>
+              <span>{new Date(e.created_at).toLocaleDateString("es-EC", { day: "2-digit", month: "2-digit" })} · {e.bultos} × {e.saco} · {e.dueno}{e.sin_sacos ? " · ya estaban llenos" : ""}</span>
               <span>{fmt(e.qq)} QQ</span>
               {e.anulado_at ? <small className="muted">anulado</small>
                 : <button type="button" className="btnGhost" disabled={busy} onClick={() => { void anular(e); }}>Anular</button>}

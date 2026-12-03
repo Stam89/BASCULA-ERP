@@ -37,17 +37,17 @@ export async function anularProcesoProduccion(
   // ── 1. Frenos ──────────────────────────────────────────────────────────
   const movs = (await client.query(
     `SELECT m.id, m.product_id, m.warehouse_id, m.lot_id, m.movement::text AS movement, m.quantity::float AS quantity,
-            m.ownership, m.accionista_id, p.name AS producto
+            m.ownership, m.accionista_id, p.name AS producto, m.sack_weight_lb::float AS peso
        FROM inventory_movements m JOIN products p ON p.id = m.product_id
       WHERE m.reference_type = 'processing_batches' AND m.reference_id = $1 AND m.movement IN ('PROCESS_INPUT', 'PROCESS_OUTPUT')`,
     [batchId]
-  )).rows as Array<{ id: string; product_id: string; warehouse_id: string; lot_id: string | null; movement: string; quantity: number; ownership: string; accionista_id: string | null; producto: string }>;
+  )).rows as Array<{ id: string; product_id: string; warehouse_id: string; lot_id: string | null; movement: string; quantity: number; ownership: string; accionista_id: string | null; producto: string; peso: number | null }>;
 
   // 1a. El arroz producido no puede haberse vendido/usado: tras quitar las salidas, la existencia no puede quedar negativa.
-  const grupos = new Map<string, { product_id: string; warehouse_id: string; ownership: string; accionista_id: string | null; producto: string; salida: number }>();
+  const grupos = new Map<string, { product_id: string; warehouse_id: string; ownership: string; accionista_id: string | null; producto: string; peso: number | null; salida: number }>();
   for (const m of movs.filter((x) => x.movement === "PROCESS_OUTPUT")) {
-    const k = [m.product_id, m.warehouse_id, m.ownership, m.accionista_id ?? "-"].join("|");
-    const g = grupos.get(k) ?? { product_id: m.product_id, warehouse_id: m.warehouse_id, ownership: m.ownership, accionista_id: m.accionista_id, producto: m.producto, salida: 0 };
+    const k = [m.product_id, m.warehouse_id, m.ownership, m.accionista_id ?? "-", m.peso ?? "-"].join("|");
+    const g = grupos.get(k) ?? { product_id: m.product_id, warehouse_id: m.warehouse_id, ownership: m.ownership, accionista_id: m.accionista_id, producto: m.peso ? `${m.producto} ${m.peso} LB` : m.producto, peso: m.peso, salida: 0 };
     g.salida += m.quantity;
     grupos.set(k, g);
   }
@@ -55,8 +55,9 @@ export async function anularProcesoProduccion(
     await lockInventoryStock(client, { productId: g.product_id, warehouseId: g.warehouse_id, accionistaId: g.accionista_id, ownership: g.ownership as "OWNED" | "MAQUILA" | "SERVICE_ONLY" });
     const stock = Number((await client.query(
       `SELECT COALESCE(SUM(quantity), 0)::float AS s FROM inventory_movements
-        WHERE product_id = $1 AND warehouse_id = $2 AND ownership = $3 AND accionista_id IS NOT DISTINCT FROM $4`,
-      [g.product_id, g.warehouse_id, g.ownership, g.accionista_id]
+        WHERE product_id = $1 AND warehouse_id = $2 AND ownership = $3 AND accionista_id IS NOT DISTINCT FROM $4
+          AND ($5::numeric IS NULL OR sack_weight_lb = $5::numeric)`,
+      [g.product_id, g.warehouse_id, g.ownership, g.accionista_id, g.peso]
     )).rows[0].s);
     if (stock - g.salida < -0.001) {
       throw new ApiError(409, `No se puede anular: de «${g.producto}» este proceso produjo ${r2(g.salida)} QQ pero en bodega solo quedan ${r2(stock)} (ya se vendió o usó una parte). Primero corrige esas ventas/usos.`);
@@ -112,9 +113,9 @@ export async function anularProcesoProduccion(
   for (const m of movs) {
     await client.query(
       `INSERT INTO inventory_movements
-         (product_id, warehouse_id, lot_id, movement, quantity, reference_type, reference_id, ownership, notes, created_by, accionista_id)
-       VALUES ($1, $2, $3, 'REVERSAL', $4, 'produccion_anulada', $5, $6, $7, $8, $9)`,
-      [m.product_id, m.warehouse_id, m.lot_id, -m.quantity, batchId, m.ownership, nota, opts.userId, m.accionista_id]
+         (product_id, warehouse_id, lot_id, movement, quantity, reference_type, reference_id, ownership, notes, created_by, accionista_id, sack_weight_lb)
+       VALUES ($1, $2, $3, 'REVERSAL', $4, 'produccion_anulada', $5, $6, $7, $8, $9, $10)`,
+      [m.product_id, m.warehouse_id, m.lot_id, -m.quantity, batchId, m.ownership, nota, opts.userId, m.accionista_id, m.peso]
     );
     if (m.movement === "PROCESS_OUTPUT") salidasRevertidas++; else entradasRestauradas++;
   }

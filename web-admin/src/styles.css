@@ -7533,3 +7533,15 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .sacCont__tabla input { width: 90px; text-align: right; }
 .sacCont .is-menos, .sacEmp__item .is-menos { color: #dc2626; font-weight: 700; }
 .sacCont .is-mas, .sacEmp__item .is-mas { color: #15803d; font-weight: 700; }
+
+/* 🏷️ Marca del saco en el pilado (2026-12-02): botones por marca del peso elegido; 10 y 25 LB obligatoria. */
+.millMarca { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.millMarca__tit { font-size: 12px; font-weight: 700; }
+.millMarca__chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.millMarca__chip { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; border: 1.5px solid var(--c-border); background: var(--c-surface); color: inherit; border-radius: 12px; padding: 6px 14px; font-size: 13px; font-weight: 700; cursor: pointer; line-height: 1.15; min-height: 40px; }
+.millMarca__chip small { font-size: 10.5px; font-weight: 500; opacity: .75; }
+.millMarca__chip.is-on { background: var(--c-brand); border-color: var(--c-brand); color: #fff; }
+.millMarca__chip.is-on small { opacity: .9; }
+.millMarca__bultos { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 700; color: var(--c-brand); }
+.millMarca__sel { max-width: 150px; font-size: 12px; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--c-border); background: var(--c-surface); color: inherit; }
+.millMarca__sel.is-falta { border-color: #dc2626; color: #b91c1c; font-weight: 700; }

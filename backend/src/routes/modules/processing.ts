@@ -11,6 +11,7 @@ import { ApiError } from "../../http/error-handler.js";
 import { nextCode } from "../../utils/codes.js";
 import { createLotProcessReport } from "../../utils/process-reports.js";
 import { descontarSacosServicio } from "../../services/sacos.js";
+import { bultosDe, moverSacosMarca, sacosMarcaDelPilado, type SacoMarca } from "../../services/marca-produccion.js";
 import { getMatrizId } from "../../services/matriz.js";
 import { round2 } from "../../utils/rice-formulas.js";
 import { createProductionWorkerPayments, ensureLaborTables, sincronizarNominaBorrador } from "./labor.js";
@@ -36,7 +37,9 @@ const draftSchema = z.object({
     quantityQq: z.number().nonnegative(),
     // MIX Tula/Saco por línea (opcionales por retrocompatibilidad del borrador).
     destino: z.enum(["TULA", "SACO"]).optional(),
-    tulas: z.number().nonnegative().optional()
+    tulas: z.number().nonnegative().optional(),
+    // 🏷️ Saco de marca con que se llenó el renglón SACO (entra como bultos llenos de la marca y bajan sus sacos).
+    sackId: z.string().uuid().nullable().optional()
   })).default([]),
   saved_by: z.string().uuid().optional(),
   // Bodega de producto terminado donde ya cuenta lo guardado (si no llega, la de producto terminado).
@@ -280,6 +283,20 @@ processingRouter.patch("/:id/gana-whatsapp", asyncRoute(async (req, res) => {
   res.json({ ok: true, compartido_whatsapp: r.rows[0].compartido_whatsapp });
 }));
 
+// 🏷️ Sacos de marca para el renglón SACO del pilado: los de la Matriz y los propios del dueño del arroz (ej. ISABELA de un socio).
+processingRouter.get("/marcas-saco", asyncRoute(async (req, res) => {
+  const dueno = typeof req.query.dueno === "string" && /^[0-9a-f-]{36}$/i.test(req.query.dueno) ? req.query.dueno : null;
+  const r = await pool.query(
+    `SELECT id, tipo, marca, calidad, peso_lb::float AS peso_lb, product_id, stock::float AS stock, accionista_id
+       FROM sack_inventory
+      WHERE categoria = 'MARCA' AND activo AND product_id IS NOT NULL AND peso_lb > 0
+        AND (accionista_id IS NULL OR accionista_id = $1::uuid)
+      ORDER BY COALESCE(marca, tipo), peso_lb DESC, tipo`,
+    [dueno]
+  );
+  res.json(r.rows);
+}));
+
 processingRouter.get("/drafts/:dryingId", asyncRoute(async (req, res) => {
   const result = await pool.query(
     "SELECT COALESCE(drying_report_id, lot_id) AS drying_report_id, report, pilado_entries, saved_at FROM milling_drafts WHERE drying_report_id = $1 OR lot_id = $1",
@@ -431,7 +448,9 @@ const finishProductionSchema = z.object({
     // descuenta sacos). Sin destino explícito se trata como SACO (retrocompat).
     // `tulas` = N.º de tulas de esa línea (base del estibador), solo si TULA.
     destino: z.enum(["TULA", "SACO"]).optional(),
-    tulas: z.number().nonnegative().optional()
+    tulas: z.number().nonnegative().optional(),
+    // 🏷️ Saco de marca (renglón SACO): el arroz entra como bultos llenos de la marca y los sacos bajan aquí, una vez.
+    sack_id: z.string().uuid().nullable().optional()
   })).optional(),
   broken_rice: productionOutputSchema.extend({
     unit: productionUnitSchema.default("QQ")
@@ -685,6 +704,24 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
 
     const processedQq = outputToQq(body.white_rice);
     const sacksUsed = round3(body.sacks_used ?? 0);
+
+    // 🏷️ Marca del saco por renglón (no en maquila: ese arroz no es de la empresa). buildOutputRows pone primero una fila
+    // de ARROZ_BLANCO por presentación y en el mismo orden, así que la fila i es la presentación i.
+    const presBody = body.white_rice_presentations ?? [];
+    const baseCode = String((await client.query("SELECT code FROM products WHERE id = $1", [body.white_rice.product_id])).rows[0]?.code ?? "");
+    const sacosMarca = isMaquila
+      ? new Map<string, SacoMarca>()
+      : await sacosMarcaDelPilado(client, presBody.filter((p) => p.destino !== "TULA").map((p) => p.sack_id), { baseCode, accionistaId: accionistaId ?? null, estricto: true });
+    const sacoDeFila = (i: number, label: string): SacoMarca | null => {
+      const p = label === "ARROZ_BLANCO" && i < presBody.length ? presBody[i] : null;
+      if (!p || p.destino === "TULA" || !p.sack_id) return null;
+      const s = sacosMarca.get(p.sack_id) ?? null;
+      if (s && p.sack_weight_lb && Math.abs(Number(p.sack_weight_lb) - s.peso_lb) > 0.001) {
+        throw new ApiError(400, `El saco «${s.tipo}» es de ${s.peso_lb} LB y el renglón dice ${p.sack_weight_lb} LB. Revisa la marca de ese renglón.`);
+      }
+      return s;
+    };
+    const bultosMarca = new Map<string, { saco: SacoMarca; bultos: number }>();
     let packagingAlert: null | {
       insumoId: string;
       nombre: string;
@@ -693,11 +730,12 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
       isCritical: boolean;
     } = null;
 
-    for (const item of outputs) {
+    for (const [i, item] of outputs.entries()) {
+      const saco = sacoDeFila(i, item.label);
       await client.query(
         `INSERT INTO processing_outputs
-         (processing_batch_id, product_id, warehouse_id, quantity, unit, presentation, sack_weight_lb, is_byproduct)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         (processing_batch_id, product_id, warehouse_id, quantity, unit, presentation, sack_weight_lb, is_byproduct, sack_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           processingBatchId,
           item.output.product_id,
@@ -706,7 +744,8 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
           item.output.unit,
           item.output.presentation ?? null,
           item.output.sack_weight_lb ?? null,
-          item.isByproduct
+          item.isByproduct,
+          saco?.id ?? null
         ]
       );
 
@@ -729,20 +768,29 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
           ]
         );
       } else {
+        // Con marca: bultos llenos de la marca (producto de la marca + libras del saco); sin marca: arroz suelto como siempre.
+        const qqFila = outputToQq(item.output);
         await client.query(
           `INSERT INTO inventory_movements
-           (product_id, warehouse_id, lot_id, movement, quantity, reference_type, reference_id, ownership, created_by, accionista_id)
-           VALUES ($1, $2, $3, 'PROCESS_OUTPUT', $4, 'processing_batches', $5, 'OWNED', $6, $7)`,
+           (product_id, warehouse_id, lot_id, movement, quantity, reference_type, reference_id, ownership, created_by, accionista_id, sack_weight_lb, notes)
+           VALUES ($1, $2, $3, 'PROCESS_OUTPUT', $4, 'processing_batches', $5, 'OWNED', $6, $7, $8, $9)`,
           [
-            item.output.product_id,
+            saco ? saco.product_id : item.output.product_id,
             item.output.warehouse_id,
             body.lot_id,
             item.output.quantity,
             processingBatchId,
             body.created_by,
-            accionistaId
+            accionistaId,
+            saco ? saco.peso_lb : null,
+            saco ? `🏷️ ${bultosDe(qqFila, saco.peso_lb)} bultos llenos ${saco.tipo}` : null
           ]
         );
+        if (saco) {
+          const b = bultosMarca.get(saco.id) ?? { saco, bultos: 0 };
+          b.bultos += bultosDe(qqFila, saco.peso_lb);
+          bultosMarca.set(saco.id, b);
+        }
       }
     }
 
@@ -775,6 +823,11 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
     const socioNombre = (batch.lot_accionista_name as string | null) ?? "Matriz";
 
     let sacosMatriz: Array<{ tipo: string; sacos: number; nuevo_stock: number }> = [];
+    for (const { saco, bultos } of bultosMarca.values()) {
+      if (!(bultos > 0)) continue;
+      const nuevo = await moverSacosMarca(client, saco.id, bultos, `🏷️ Producción · Lote ${lotCode} · ${socioNombre}: ${bultos} bultos llenos`, { refBatch: processingBatchId });
+      sacosMatriz.push({ tipo: saco.tipo, sacos: bultos, nuevo_stock: nuevo });
+    }
     const sacosPorPeso = new Map<number, number>();
     for (const p of presLines) {
       if (p.destino === "TULA") continue; // tula reutilizable: no es saca
