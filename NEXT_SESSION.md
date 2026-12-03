@@ -2,7 +2,7 @@
 
 Actualizado: 2026-12-03
 
-## ▶ 03/12 · Despacho: «💵 Pagó solo una parte» (efectivo parcial → resto Por Cobrar, `pagado_ahora`); flete de venta $1/QQ por defecto, aviso >$3/QQ, tope $10/QQ (`FLETE_MAX_POR_QQ`) — PUBLICADO (eeeba52). Flete real de Geovanny Cujilema corregido $2,500 → $50. Falta: cuánto pagó de verdad Geovanny (la venta entró completa $2,405 en efectivo a STALYN).
+## ▶ 03/12 · Despacho: «💵 Pagó solo una parte» (efectivo parcial → resto Por Cobrar, `pagado_ahora`); flete de venta $1/QQ por defecto, aviso >$3/QQ, tope $10/QQ (`FLETE_MAX_POR_QQ`) — PUBLICADO (eeeba52). Flete real de Geovanny Cujilema corregido $2,500 → $50. Geovanny: cobro de $2,405 anulado y abono de $1,200 en efectivo registrado (debe $1,205).
 
 ## ▶ 03/12 · ✏️ Corregir precio de una venta en Historial de ventas (clave para corregir; ajusta venta, pedido y Por Cobrar) — PUBLICADO (5dc7181)
 
