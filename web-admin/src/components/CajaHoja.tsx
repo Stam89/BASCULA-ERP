@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { money } from "../format";
+import { categoryLabel, money } from "../format";
 import { CLASE_DE_CATEGORIA, NOMBRE_CORTO, categoriaPorNombreCorto, detectarMaquina, nombreCortoPorConcepto } from "./cajaHojaMaquina";
 import { categoriaPorPalabras, diceAgricultor, diceCobro, diceFondo, dicePago, leerCuadrilla, leerPersona, leerResponsable, leerVenta, type ActividadHoja, type ModoHoja, type ProductoHoja, buscarRegla, dicePalabras, tieneSuFlujo, type ReglaCaja } from "./cajaHojaLeer";
 import { calcularVentaDetalle, DESCUENTO_QQ_DEFECTO, formatoCantidad } from "../ventaDetalle";
@@ -15,7 +15,7 @@ import { calcularVentaDetalle, DESCUENTO_QQ_DEFECTO, formatoCantidad } from "../
 
 export type HojaMov = {
   id: string; movement: "INCOME" | "EXPENSE"; category: string; amount: string | number; description: string | null;
-  reference_type: string | null; created_at: string; reversal_of?: string | null; reversed_at?: string | null;
+  reference_type: string | null; reference_id?: string | null; created_at: string; reversal_of?: string | null; reversed_at?: string | null;
   reversed_reason?: string | null; subcategoria?: string | null; proveedor_nombre?: string | null; medio?: string | null;
   es_fondo?: boolean; fondo_estado?: string | null; responsable?: string | null; codigo?: string | null;
   maq_activo?: string | null; area?: string | null;
@@ -57,7 +57,40 @@ export type HojaNueva = {
   cuadrilla?: { actividadId: string; actividad: string; cantidad: number; quien: string };
   /** 🛒 Venta al detalle. */
   venta?: { producto: ProductoHoja; modo: ModoHoja; cantidad: number; qq: number; libras: number; cliente: string; fiado: boolean };
+  /** 🏦→💵 Retiro del banco a la gaveta. «traspaso»: en la caja mixta, sale del banco que lleva el sistema y el total no
+   *  cambia. «entrada»: el banco no se lleva (o no tiene ese saldo en el sistema) y entra como «Retiro del banco a caja». */
+  retiroBanco?: "traspaso" | "entrada";
 };
+
+/**
+ * 🧹 Anulados de la sesión (pedido del dueño 2026-12-03): un movimiento anulado y su anulación, cuando los dos están en
+ * esta caja, se cancelan entre sí. No cuentan en el saldo ni en las entradas o salidas, y se ven solo con «Ver anulados».
+ * Si la anulación es de un movimiento de una caja ya cerrada, esa fila sí movió esta caja y sigue contando.
+ */
+export function anuladosDeLaSesion(movs: ReadonlyArray<{ id: string; reversal_of?: string | null }>): Set<string> {
+  const ids = new Set(movs.map((m) => m.id));
+  const fuera = new Set<string>();
+  for (const m of movs) if (m.reversal_of && ids.has(m.reversal_of)) { fuera.add(m.id); fuera.add(m.reversal_of); }
+  return fuera;
+}
+
+type MovMin = { id: string; movement: string; reference_type: string | null; reference_id?: string | null; reversed_at?: string | null; reversal_of?: string | null };
+/** ⇄ Traspasos efectivo↔banco vigentes de esta caja (retiro, depósito o la parte por transferencia de una venta): la
+ *  línea que entra → la que sale. No son entrada ni salida del negocio: el total de la caja no cambia. */
+export function traspasosDeLaSesion(movs: ReadonlyArray<MovMin>): Map<string, string> {
+  const salidas = new Set(movs.filter((m) => m.reference_type === "traspaso_interno" && m.movement === "EXPENSE" && !m.reversed_at).map((m) => m.id));
+  const pares = new Map<string, string>();
+  for (const m of movs) {
+    if (m.reference_type === "traspaso_interno" && m.movement === "INCOME" && !m.reversed_at && m.reference_id && salidas.has(m.reference_id)) pares.set(m.id, m.reference_id);
+  }
+  return pares;
+}
+/** Lo que no cuenta como entrada ni salida: lo anulado en esta caja y las dos líneas de cada traspaso. */
+export function neutrosDeLaSesion(movs: ReadonlyArray<MovMin>): Set<string> {
+  const fuera = anuladosDeLaSesion(movs);
+  for (const [entra, sale] of traspasosDeLaSesion(movs)) { fuera.add(entra); fuera.add(sale); }
+  return fuera;
+}
 
 /** Rubro flexible (migración 20261129): donaciones, refrigerios, aportes menores… con descripción libre. */
 export const RUBRO_VARIOS = { EGRESO: "GASTOS_VARIOS", INGRESO: "INGRESOS_VARIOS" } as const;
@@ -85,12 +118,24 @@ const CATEGORIA_FIJA: Partial<Record<HojaDestino["tipo"], string>> = {
 const numero = (x: string) => Number(x.replace(",", "."));
 const etiquetaActividad = (a: ActividadHoja) => `${a.name} · $${a.unit_rate}`;
 // ⚡ Tipo de operación (pedido del dueño 2026-11-24): «automático» lo lee de lo escrito, como siempre; los otros fijan qué es.
-type Op = "" | "venta" | "arroz" | "compra" | "gasto";
+// 5 · Retiro del banco (2026-12-03): el dinero sale del banco y entra a la gaveta, sin botones sueltos.
+type Op = "" | "venta" | "arroz" | "compra" | "gasto" | "banco";
 const OPS: Array<{ clave: Op; texto: string; tecla: string }> = [
   { clave: "", texto: "0 · Automático", tecla: "0" }, { clave: "venta", texto: "1 · Venta", tecla: "1" }, { clave: "arroz", texto: "2 · Pago arroz", tecla: "2" },
-  { clave: "compra", texto: "3 · Compra", tecla: "3" }, { clave: "gasto", texto: "4 · Gasto", tecla: "4" }
+  { clave: "compra", texto: "3 · Compra", tecla: "3" }, { clave: "gasto", texto: "4 · Gasto", tecla: "4" }, { clave: "banco", texto: "5 · Retiro del banco", tecla: "5" }
 ];
+const CAT_RETIRO_BANCO = "RETIRO_BANCO";
 const DETALLE_CANTIDAD = / · [\d.,]+( qq)? × \$[\d.,]+$/i;
+// ✂️ Detalle corto en la hoja (pedido del dueño 2026-12-03): sin lo que ya dicen las etiquetas de la fila. El texto
+// completo queda al pasar el mouse y el buscador sigue buscando en él.
+const detalleCorto = (d: string) => d
+  .replace(/^Transporte y Cosechadora · /, "")
+  .replace(/^Mantenimiento [^/:]+\/[^:]+: /, "")
+  .replace(/^Venta detalle por asignar: /, "")
+  .replace(/^Cobro crédito: /, "")
+  .replace(/^💳 Llegó al banco por transferencia \(no entró a la gaveta\): /, "💳 Llegó al banco: ")
+  .replace(/^💳 Pagado con banco \/ tarjeta de débito \(no salió de la gaveta\): /, "💳 Pagado con banco: ")
+  .trim() || d;
 type Orden = "registro" | "fecha";
 const leerOrden = (): Orden => { try { return localStorage.getItem("bascula-erp:caja-orden") === "fecha" ? "fecha" : "registro"; } catch { return "registro"; } };
 const diaLargo = (iso: string) => new Date(iso).toLocaleDateString("es-EC", { weekday: "long", day: "2-digit", month: "long", timeZone: "America/Guayaquil" });
@@ -104,9 +149,13 @@ type FilaEnCola = { id: number; fila: HojaNueva; campos: Campos; estado: "espera
 export function CajaHoja({
   movimientos, creditos, verOtros, origenExterno, saldoInicial, categorias, sugerencias, mixto, puedeAnular,
   esCompleja, onGuardar, onFormularioCompleto, onAnular, onAnularCredito, onRepetir, onLiquidarFondo,
-  destinos = [], puedeBanco = false, abiertaEl = null,
+  destinos = [], puedeBanco = false, abiertaEl = null, retiroBanco = false, bancoDisponible = null,
   productos = [], actividades = [], clientes = [], descuentoQq = DESCUENTO_QQ_DEFECTO, socios = [], memoria = [], reglas = [], onRefrescar, onError
 }: {
+  /** Ofrece «5 · Retiro del banco» (no en una caja que es solo de banco). */
+  retiroBanco?: boolean;
+  /** Caja mixta: lo que el sistema tiene en el banco (el retiro sale de ahí si alcanza). */
+  bancoDisponible?: number | null;
   /** Reglas de Configuración: «si dice esto, es esta categoría». */
   reglas?: ReglaCaja[];
   /** La última categoría que se le puso a cada concepto en esta caja (meses anteriores incluidos). */
@@ -190,6 +239,7 @@ export function CajaHoja({
   const setOrden = (o: Orden) => { setOrdenState(o); try { localStorage.setItem("bascula-erp:caja-orden", o); } catch { /* solo se recuerda por equipo */ } };
   const [busca, setBusca] = useState("");
   const [ver, setVer] = useState<"todo" | "INCOME" | "EXPENSE">("todo");
+  const [verAnulados, setVerAnulados] = useState(false);
   const [cola, setCola] = useState<FilaEnCola[]>([]);
   const colaRef = useRef<FilaEnCola[]>([]);
   const corriendo = useRef(false);
@@ -285,15 +335,19 @@ export function CajaHoja({
   const esVenta = tipoQuien === "venta";
   const esCuadrilla = tipoQuien === "cuadrilla";
   const esFondo = tipoQuien === "fondo";
-  const catFija = tipoQuien ? CATEGORIA_FIJA[tipoQuien] : undefined;
+  // 🏦→💵 Retiro del banco: siempre es una entrada a la gaveta y no pide categoría ni «¿Para qué?».
+  const esRetiro = op === "banco";
+  const catFija = esRetiro ? nombreCat.get(CAT_RETIRO_BANCO) ?? "Retiro del banco a caja" : tipoQuien ? CATEGORIA_FIJA[tipoQuien] : undefined;
   const cat = catFija ? null : resolverCat(catTxt);
-  const tipo: "INCOME" | "EXPENSE" | null = tipoQuien && SIEMPRE_SALIDA.has(tipoQuien) ? "EXPENSE" : tipoQuien && SIEMPRE_ENTRADA.has(tipoQuien) ? "INCOME"
+  const tipo: "INCOME" | "EXPENSE" | null = esRetiro ? "INCOME"
+    : tipoQuien && SIEMPRE_SALIDA.has(tipoQuien) ? "EXPENSE" : tipoQuien && SIEMPRE_ENTRADA.has(tipoQuien) ? "INCOME"
     : cat ? (cat.tipo === "INGRESO" ? "INCOME" : "EXPENSE") : null;
   // Mientras escribe el concepto, «¿Para qué?» aparece solo (si la cajera no lo eligió a mano).
   useEffect(() => {
     if (!conQuien || quienManual) return;
     if (op === "venta") setQuienTxt((detectarVenta(texto) ?? destinos.find((d) => d.tipo === "venta"))?.valor ?? "");
     else if (op === "arroz") setQuienTxt(agricultorEscrito()?.valor ?? "");
+    else if (op === "banco") setQuienTxt("");
     else setQuienTxt(detectarQuien(texto)?.valor ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [texto, quienManual, destinos, op]);
@@ -408,27 +462,44 @@ export function CajaHoja({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [texto, tipoQuien, quien?.id, catManual, catFija, codigosCat, reglas]);
 
-  // Saldo acumulado con TODOS los movimientos, en el orden elegido: como se fueron REGISTRANDO (por defecto) o por su fecha.
-  // El saldo de cada fila es el que quedó justo después de ella; luego se muestran de la más nueva a la más vieja.
+  // 🧹 Lo anulado en esta misma caja (el movimiento y su anulación) no mueve el saldo ni los totales.
+  const anulados = useMemo(() => anuladosDeLaSesion(movimientos), [movimientos]);
+  // ⇄ Cada traspaso efectivo↔banco va en una sola fila (la de la línea que entra), sin entrada ni salida.
+  const traspasos = useMemo(() => traspasosDeLaSesion(movimientos), [movimientos]);
+  const neutros = useMemo(() => neutrosDeLaSesion(movimientos), [movimientos]);
+  const nAnulados = useMemo(() => movimientos.filter((m) => anulados.has(m.id) && !m.reversal_of).length
+    + creditos.filter((c) => c.status === "CANCELLED").length, [movimientos, creditos, anulados]);
+  // Saldo acumulado con los movimientos vigentes, en el orden elegido: como se fueron REGISTRANDO (por defecto) o por su
+  // fecha. El saldo de cada fila es el que quedó justo después de ella; luego se muestran de la más nueva a la más vieja.
+  // Con «Ver anulados», el anulado aparece donde se registró, sin saldo; su anulación no se repite como otra fila.
   const filas = useMemo(() => {
     const reg = (m: HojaMov) => Number(m.registro ?? 0);
     const porFecha = (a: HojaMov, b: HojaMov) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : reg(a) - reg(b));
     const conRegistro = movimientos.every((m) => reg(m) > 0);
     const enOrden = [...movimientos].sort(orden === "registro" && conRegistro ? (a, b) => reg(a) - reg(b) : porFecha);
+    const salidasDeTraspaso = new Set(traspasos.values());
+    const porId = new Map(movimientos.map((m) => [m.id, m]));
     let saldo = saldoInicial;
-    const conSaldo = enOrden.map((m, n) => {
-      saldo = r2(saldo + (m.movement === "INCOME" ? 1 : -1) * Number(m.amount));
-      return { k: "mov" as const, t: m.created_at, pos: n, m, saldo };
+    const conSaldo = enOrden.flatMap((m, n) => {
+      const anulada = anulados.has(m.id);
+      if (anulada && m.reversal_of) return [];
+      if (salidasDeTraspaso.has(m.id)) return [];
+      const sale = traspasos.has(m.id) ? porId.get(traspasos.get(m.id)!) : undefined;
+      const traspaso = sale ? { de: sale.medio ?? "EFECTIVO", a: m.medio ?? "BANCO" } : null;
+      if (!anulada && !traspaso) saldo = r2(saldo + (m.movement === "INCOME" ? 1 : -1) * Number(m.amount));
+      return [{ k: "mov" as const, t: m.created_at, pos: n, m, saldo, anulada, traspaso }];
     });
     // Los egresos a crédito van después del último movimiento de su hora, sin mover el saldo (son Cuentas por Pagar).
-    type Fila = typeof conSaldo[number] | { k: "cred"; t: string; pos: number; c: HojaCredito; saldo: number };
-    const todas: Fila[] = conSaldo.filter((f) => verOtros || !origenExterno(f.m));
+    type Fila = typeof conSaldo[number] | { k: "cred"; t: string; pos: number; c: HojaCredito; saldo: number; anulada: boolean; traspaso?: undefined };
+    const todas: Fila[] = conSaldo.filter((f) => (verOtros || !origenExterno(f.m)) && (verAnulados || !f.anulada));
     for (const c of creditos) {
+      const anulada = c.status === "CANCELLED";
+      if (anulada && !verAnulados) continue;
       const previo = [...conSaldo].reverse().find((f) => f.t <= c.created_at);
-      todas.push({ k: "cred", t: c.created_at, pos: (previo?.pos ?? -1) + 0.5, c, saldo: previo ? previo.saldo : saldoInicial });
+      todas.push({ k: "cred", t: c.created_at, pos: (previo?.pos ?? -1) + 0.5, c, saldo: previo ? previo.saldo : saldoInicial, anulada });
     }
     return todas.sort((a, b) => b.pos - a.pos || (a.t < b.t ? 1 : -1));
-  }, [movimientos, creditos, verOtros, origenExterno, saldoInicial, orden]);
+  }, [movimientos, creditos, verOtros, origenExterno, saldoInicial, orden, anulados, traspasos, verAnulados]);
 
   // 🔎 Buscar y filtrar no cambia los saldos: cada fila conserva el suyo.
   const filasVistas = useMemo(() => {
@@ -436,7 +507,7 @@ export function CajaHoja({
     const soloMonto = /^[\d.,]+$/.test(t) ? numero(t) : NaN;
     return filas.filter((f) => {
       const mov = f.k === "mov" ? f.m.movement : "EXPENSE";
-      if (ver !== "todo" && mov !== ver) return false;
+      if (ver !== "todo" && (mov !== ver || f.traspaso)) return false;
       if (!t) return true;
       const monto = Number(f.k === "mov" ? f.m.amount : f.c.amount);
       if (Number.isFinite(soloMonto) && Math.abs(monto - soloMonto) < 0.005) return true;
@@ -445,8 +516,8 @@ export function CajaHoja({
     });
   }, [filas, busca, ver, nombreCat]);
   const totVistos = useMemo(() => ({
-    entra: r2(filasVistas.reduce((x, f) => x + (f.k === "mov" && f.m.movement === "INCOME" ? Number(f.m.amount) : 0), 0)),
-    sale: r2(filasVistas.reduce((x, f) => x + (f.k === "mov" && f.m.movement === "EXPENSE" ? Number(f.m.amount) : 0), 0))
+    entra: r2(filasVistas.reduce((x, f) => x + (f.k === "mov" && !f.anulada && !f.traspaso && f.m.movement === "INCOME" ? Number(f.m.amount) : 0), 0)),
+    sale: r2(filasVistas.reduce((x, f) => x + (f.k === "mov" && !f.anulada && !f.traspaso && f.m.movement === "EXPENSE" ? Number(f.m.amount) : 0), 0))
   }), [filasVistas]);
   // Un renglón por cada grupo seguido del mismo día, con lo que entró y salió en él.
   const bloques = useMemo(() => {
@@ -456,7 +527,7 @@ export function CajaHoja({
       let b = lista[lista.length - 1];
       if (!b || b.dia !== dia) { b = { dia, t: f.t, entra: 0, sale: 0, filas: [] }; lista.push(b); }
       b.filas.push(f);
-      if (f.k === "mov") { if (f.m.movement === "INCOME") b.entra = r2(b.entra + Number(f.m.amount)); else b.sale = r2(b.sale + Number(f.m.amount)); }
+      if (f.k === "mov" && !f.anulada && !f.traspaso) { if (f.m.movement === "INCOME") b.entra = r2(b.entra + Number(f.m.amount)); else b.sale = r2(b.sale + Number(f.m.amount)); }
     }
     return lista;
   }, [filasVistas]);
@@ -475,12 +546,20 @@ export function CajaHoja({
     return () => clearTimeout(reloj);
   }, [movimientos]);
 
-  const totEntradas = r2(movimientos.filter((m) => m.movement === "INCOME").reduce((s, m) => s + Number(m.amount), 0));
-  const totSalidas = r2(movimientos.filter((m) => m.movement === "EXPENSE").reduce((s, m) => s + Number(m.amount), 0));
+  const vigentes = movimientos.filter((m) => !neutros.has(m.id));
+  const totEntradas = r2(vigentes.filter((m) => m.movement === "INCOME").reduce((s, m) => s + Number(m.amount), 0));
+  const totSalidas = r2(vigentes.filter((m) => m.movement === "EXPENSE").reduce((s, m) => s + Number(m.amount), 0));
   const saldoFinal = r2(saldoInicial + totEntradas - totSalidas);
-  // Lo que aún se está guardando ya cuenta para el saldo que se ve en la fila.
-  const noMueveGaveta = (f: HojaNueva) => !!(f.banco || f.pagadoPor || f.credito || f.venta?.fiado);
+  // Lo que aún se está guardando ya cuenta para el saldo que se ve en la fila. En la caja mixta el saldo de la hoja es
+  // efectivo + banco: el retiro que sale del banco del sistema solo cambia el dinero de lugar.
+  const noMueveGaveta = (f: HojaNueva) => !!(f.banco || f.pagadoPor || f.credito || f.venta?.fiado || f.retiroBanco === "traspaso");
   const efectoCola = r2(cola.filter((c) => c.estado !== "error" && !noMueveGaveta(c.fila)).reduce((s, c) => s + (c.fila.movement === "INCOME" ? c.fila.amount : -c.fila.amount), 0));
+  // 🏦 Retiro del banco en la caja mixta: sale del banco que lleva el sistema si alcanza (sin contar lo que ya se está
+  // guardando); si no, el dinero vino de una cuenta que el sistema no lleva y entra como «Retiro del banco a caja».
+  const bancoLibre = mixto && bancoDisponible != null
+    ? r2(bancoDisponible - cola.filter((c) => c.estado !== "error" && c.fila.retiroBanco === "traspaso").reduce((s, c) => s + c.fila.amount, 0)) : null;
+  const montoRetiro = esRetiro ? r2(numero(entrada)) : 0;
+  const retiroComo: "traspaso" | "entrada" = bancoLibre != null && montoRetiro <= bancoLibre + 0.005 ? "traspaso" : "entrada";
 
   // Lo último está arriba: al guardar, la hoja vuelve al inicio.
   useEffect(() => {
@@ -559,6 +638,14 @@ export function CajaHoja({
 
   const guardar = (forzada?: HojaCategoria | null) => {
     setError(""); setPideMaquina(null);
+    // 🏦→💵 Retiro del banco: lo único que pide es cuánto. El banco y el detalle son opcionales.
+    if (esRetiro) {
+      if (!(montoRetiro > 0)) { setError("Escribe en Entradas cuánto se sacó del banco."); enfocar("entrada"); return; }
+      if (retiroComo === "traspaso" && fecha !== hoy) { setError("Sale del banco de esta caja: va con la fecha de hoy. Cambia la fecha a hoy."); return; }
+      encolar({ movement: "INCOME", category: CAT_RETIRO_BANCO, amount: montoRetiro, description: unir("Retiro del banco", texto), codigo: CODIGO, medio: "EFECTIVO",
+        retiroBanco: retiroComo, fecha: fecha !== hoy ? fecha : undefined });
+      return;
+    }
     let destino = conQuien ? resolverQuien(quienTxt) : null;
     if (op === "arroz" && destino?.tipo !== "agricultor") {
       setError(`¿A qué agricultor? Elígelo de la lista del primer recuadro. Si es nuevo, créalo en «🌾 Arroz en cáscara».`); enfocar("sujeto"); return;
@@ -644,6 +731,7 @@ export function CajaHoja({
     if (c === "sujeto") {
       const t = (valor ?? sujeto).trim();
       if (valor !== undefined) setSujeto(valor);
+      if (op === "banco") { enfocar("entrada"); return; }
       if (op === "arroz" && t) { enfocar("salida"); return; }
       if (concepto.trim()) { siguiente("concepto", undefined, t); return; }
       if (!t) { enfocar("concepto"); return; }
@@ -659,7 +747,7 @@ export function CajaHoja({
       const cTxt = valor ?? concepto;
       if (valor !== undefined && valor !== concepto) setConcepto(valor);
       const txt = unir(s, cTxt);
-      if (op === "venta") { enfocar("entrada"); return; }
+      if (op === "venta" || op === "banco") { enfocar("entrada"); return; }
       if (op === "arroz") { enfocar("salida"); return; }
       const detectado = !quienManual ? detectarQuien(txt) : quien;
       if (detectado && !quienManual) setQuienTxt(detectado.valor);
@@ -724,6 +812,7 @@ export function CajaHoja({
   const opcionesSujeto = useMemo(() => {
     const vistos = new Set<string>(); const lista: Opcion[] = [];
     if (op === "arroz") return agricultores.map((a) => ({ valor: a.nombre, detalle: a.detalle }));
+    if (op === "banco") return lista;
     const poner = (valor: string, detalle?: string) => { const k = sinTilde(valor); if (k && !vistos.has(k)) { vistos.add(k); lista.push({ valor, detalle }); } };
     for (const m of maquinasPlanta) { poner(m.area, "área"); if (sinTilde(m.section) !== "otros") poner(`${m.section} ${m.area}`, "máquina"); }
     for (const r of reglas) if (r.quien) poner(r.quien, r.categoria_nombre ?? undefined);
@@ -744,7 +833,8 @@ export function CajaHoja({
     if (maquina) return `🔧 ${maquina.trim()}`;
     return "";
   };
-  const etiquetaCat = (codigo: string | null | undefined) => (codigo ? nombreCat.get(codigo) ?? codigo.replace(/_/g, " ").toLowerCase() : "—");
+  // Etiqueta corta: el nombre del catálogo; si es de un módulo, el nombre conocido; si no, el código en minúsculas.
+  const etiquetaCat = (codigo: string | null | undefined) => (codigo ? nombreCat.get(codigo) ?? (categoryLabel(codigo) !== codigo ? categoryLabel(codigo) : codigo.replace(/_/g, " ").toLowerCase()) : "—");
 
   return (
     <div className="cjh">
@@ -755,6 +845,12 @@ export function CajaHoja({
             <button key={k} type="button" aria-pressed={ver === k} onClick={() => setVer(k)}>{t}</button>
           ))}
         </span>
+        {nAnulados > 0 && (
+          <button type="button" className="cjh-veranul" aria-pressed={verAnulados} onClick={() => setVerAnulados((v) => !v)}
+            title="Lo anulado no cuenta en el saldo ni en los totales: se ve en gris, sin saldo">
+            {verAnulados ? "🙈 Ocultar anulados" : `🗑 Ver anulados (${nAnulados})`}
+          </button>
+        )}
         <span className="cjh-seg" role="group" aria-label="Orden de la hoja" title="Lo más nuevo va arriba. «Como se registró» sigue el orden en que se guardó; «Por fecha», el día de cada movimiento. El saldo se calcula según el orden elegido.">
           {([["registro", "Como se registró"], ["fecha", "Por fecha"]] as const).map(([k, t]) => (
             <button key={k} type="button" aria-pressed={orden === k} onClick={() => setOrden(k)}>{t}</button>
@@ -778,18 +874,19 @@ export function CajaHoja({
                 <input type="date" value={fecha} max={hoy} min={abiertaEl ? diaEc(new Date(abiertaEl)) : undefined}
                   className={fecha !== hoy ? "is-otra" : ""} aria-label="Fecha del movimiento" title="Cambia la fecha si el movimiento es de un día anterior"
                   onChange={(e) => setFecha(e.target.value || hoy)} />
-                <select className="cjh-op" value={op} aria-label="Tipo de operación" title="Qué vas a registrar. Con el cuadro elegido, escribe 1, 2, 3 o 4"
+                <select className="cjh-op" value={op} aria-label="Tipo de operación" title="Qué vas a registrar. Con el cuadro elegido, escribe del 1 al 5"
                   onChange={(e) => elegirOp(e.target.value as Op)}>
-                  {OPS.filter((o) => (o.clave !== "venta" || destinos.some((d) => d.tipo === "venta")) && (o.clave !== "arroz" || agricultores.length > 0)).map((o) => <option key={o.clave} value={o.clave}>{o.texto}</option>)}
+                  {OPS.filter((o) => (o.clave !== "venta" || destinos.some((d) => d.tipo === "venta")) && (o.clave !== "arroz" || agricultores.length > 0)
+                    && (o.clave !== "banco" || retiroBanco)).map((o) => <option key={o.clave} value={o.clave}>{o.texto}</option>)}
                 </select>
               </td>
               <td>
                 <div className="cjh-dos">
                   <CeldaSugerida inputRef={(el) => { refs.current.sujeto = el; }} value={sujeto} opciones={opcionesSujeto} minimo={1} elegirPrimera={false}
-                    placeholder={op === "arroz" ? "¿Qué agricultor?" : op === "venta" ? "Cliente (si no, Enter)" : op === "compra" ? "¿A quién se compra?" : "¿Quién o qué? Ej: Danny · Secadora 3"} disabled={false} ariaLabel="Cliente, persona o máquina"
+                    placeholder={op === "arroz" ? "¿Qué agricultor?" : op === "venta" ? "Cliente (si no, Enter)" : op === "compra" ? "¿A quién se compra?" : op === "banco" ? "¿De qué banco? (opcional)" : "¿Quién o qué? Ej: Danny · Secadora 3"} disabled={false} ariaLabel="Cliente, persona o máquina"
                     onChange={setSujeto} onEnter={(v) => siguiente("sujeto", v)} onEscape={limpiarTodo} />
                   <CeldaSugerida inputRef={(el) => { refs.current.concepto = el; }} value={concepto} opciones={opcionesConcepto} minimo={2} elegirPrimera={false}
-                    placeholder={op === "arroz" ? "Detalle (opcional)" : op === "venta" ? "¿Qué se vendió? Ej: 20 lb de 0,11" : op === "compra" ? "¿Qué se compró?" : "¿Qué se hizo? Ej: reparación · cambio de bandas · comida"} disabled={false} ariaLabel="Concepto o descripción"
+                    placeholder={op === "arroz" ? "Detalle (opcional)" : op === "venta" ? "¿Qué se vendió? Ej: 20 lb de 0,11" : op === "compra" ? "¿Qué se compró?" : op === "banco" ? "Detalle (opcional): cajero, cheque, papeleta…" : "¿Qué se hizo? Ej: reparación · cambio de bandas · comida"} disabled={false} ariaLabel="Concepto o descripción"
                     onChange={setConcepto} onEnter={(v) => siguiente("concepto", v)} onEscape={limpiarTodo} />
                 </div>
                 <div className="cjh-nueva__tags">
@@ -801,7 +898,7 @@ export function CajaHoja({
                       onChange={(v) => { setCatTxt(v); setCatManual(true); setError(""); }} onEnter={(v) => siguiente("categoria", v)} onEscape={limpiarTodo}
                       onBlur={() => { if (cat && !categoriaPorNombreCorto(catTxt)) setCatTxt(cat.nombre); }} />
                   </label>
-                  {conQuien && (
+                  {conQuien && !esRetiro && (
                     <label>
                       <span>¿Para qué?</span>
                       <CeldaSugerida inputRef={(el) => { refs.current.quien = el; }} value={quienTxt} opciones={opcionesQuien} minimo={0} elegirPrimera
@@ -826,7 +923,7 @@ export function CajaHoja({
               <td className="num cjh-saldo">
                 {(() => {
                   const n = numero(tipo === "INCOME" ? entrada : salida);
-                  const fuera = !!pago || (esVenta && fiado);
+                  const fuera = !!pago || (esVenta && fiado) || (esRetiro && retiroComo === "traspaso");
                   return tipo && n > 0 ? money(r2(saldoFinal + efectoCola + (fuera ? 0 : tipo === "INCOME" ? n : -n))) : "";
                 })()}
               </td>
@@ -836,7 +933,7 @@ export function CajaHoja({
                     title="¿Cómo se pagó? Cámbialo si no salió de la gaveta (banco, lo pagó un socio, a crédito)"
                     onClick={(e) => setMenuPago(menuPago ? null : e.currentTarget)}>{pagoElegido?.icono ?? "💳"}</button>
                 )}
-                {mixto && (
+                {mixto && !esRetiro && (
                   <select value={medio} onChange={(e) => setMedio(e.target.value as "EFECTIVO" | "BANCO")} aria-label="Efectivo o banco">
                     <option value="EFECTIVO">💵 Efectivo</option>
                     <option value="BANCO">🏦 Banco</option>
@@ -929,7 +1026,8 @@ export function CajaHoja({
               </tr>
             ))}
             {filasVistas.length === 0 && (
-              <tr className="cjh-vacio"><td colSpan={6}>{filas.length ? "Ningún movimiento coincide con lo que buscas." : "Todavía no hay movimientos en esta caja."}</td></tr>
+              <tr className="cjh-vacio"><td colSpan={6}>{filas.length ? "Ningún movimiento coincide con lo que buscas."
+                : nAnulados && !verAnulados ? "Solo hay movimientos anulados y no cuentan. Para verlos: «Ver anulados»." : "Todavía no hay movimientos en esta caja."}</td></tr>
             )}
             {bloques.map((b, n) => (
               <Fragment key={`${b.dia}-${n}`}>
@@ -954,9 +1052,32 @@ export function CajaHoja({
                     </td>
                     <td />
                     <td className="num cjh-sin">{money(Number(c.amount))}<small>no sale de caja</small></td>
-                    <td className="num">{money(f.saldo)}</td>
+                    <td className="num">{anulado ? "—" : money(f.saldo)}</td>
                     <td className="cjh-acc">
                       {puedeAnular && !anulado && abonado < 0.005 && !c.transporte && <button type="button" onClick={() => onAnularCredito(c)}>Anular</button>}
+                    </td>
+                  </tr>
+                );
+              }
+              if (f.traspaso) {
+                // ⇄ Traspaso efectivo↔banco: una sola fila, sin entrada ni salida (el total de la caja no cambia).
+                const m = f.m;
+                const alBanco = f.traspaso.a === "BANCO";
+                const textoT = m.description || (alBanco ? "Depósito al banco" : "Retiro del banco");
+                return (
+                  <tr key={m.id} className={`is-traspaso ${nuevos.has(m.id) ? "is-nuevo" : ""}`}>
+                    <td className="cjh-fecha">{fechaCorta(m.created_at)}</td>
+                    <td>
+                      <span className="cjh-txt" title={textoT.length > 60 ? textoT : undefined}>{textoT}</span>
+                      <span className="cjh-tags">
+                        <span className="cjh-tag is-banco">{alBanco ? "💵→🏦" : "🏦→💵"} {money(Number(m.amount))} {alBanco ? "de la gaveta al banco" : "del banco a la gaveta"}</span>
+                      </span>
+                      <small>No es entrada ni salida: el total de la caja no cambia.</small>
+                    </td>
+                    <td /><td />
+                    <td className="num cjh-saldo">{money(f.saldo)}</td>
+                    <td className="cjh-acc">
+                      {puedeAnular && <button type="button" title="Anula las dos líneas del traspaso" onClick={() => onAnular(m)}>Anular</button>}
                     </td>
                   </tr>
                 );
@@ -966,26 +1087,34 @@ export function CajaHoja({
               const esAnulacion = !!m.reversal_of;
               const origen = origenExterno(m);
               const entra = m.movement === "INCOME";
+              // La máquina va una sola vez, como etiqueta (antes salía «🔧 OTROS» y abajo «🔧 MONTACARGA · OTROS»).
+              const maqTxt = m.maq_activo || m.area ? `🔧 ${[m.area, m.maq_activo].filter(Boolean).join(" · ")}` : "";
+              const quienMov = quienDeMovimiento(m);
+              const quienTag = maqTxt && (!quienMov || quienMov.startsWith("🔧")) ? maqTxt : quienMov;
+              const maqEnTag = !!maqTxt && quienTag === maqTxt;
+              const textoCompleto = m.description || etiquetaCat(m.category);
+              const textoFila = detalleCorto(textoCompleto);
               return (
                 <tr key={m.id} className={`${entra ? "is-in" : "is-out"} ${anulado ? "is-anulado" : ""} ${esAnulacion ? "is-reverso" : ""} ${origen ? "is-externo" : ""} ${nuevos.has(m.id) ? "is-nuevo" : ""}`}>
                   <td className="cjh-fecha">{fechaCorta(m.created_at)}</td>
                   <td>
-                    {m.description || etiquetaCat(m.category)}
+                    {/* Detalle corto (2 líneas como máximo; el texto completo al pasar el mouse) y lo demás como etiquetas. */}
+                    <span className="cjh-txt" title={textoCompleto !== textoFila || textoFila.length > 60 ? textoCompleto : undefined}>{textoFila}</span>
                     <span className="cjh-tags">
                       <span className="cjh-tag">{etiquetaCat(m.category)}</span>
-                      {quienDeMovimiento(m) && <span className="cjh-tag is-quien">{quienDeMovimiento(m)}</span>}
+                      {quienTag && <span className="cjh-tag is-quien">{quienTag}</span>}
+                      {mixto && m.medio === "BANCO" && <span className="cjh-tag is-banco">🏦 Banco</span>}
+                      {origen && <span className="cjh-tag is-origen">↪ {origen}</span>}
+                      {esAnulacion && <span className="cjh-tag is-anul" title="Anula un movimiento de una caja ya cerrada: aquí sí cuenta">↩ Anulación</span>}
                       {m.codigo && m.codigo !== CODIGO && <span className="cjh-tag">cód. {m.codigo}</span>}
                     </span>
-                    {(m.subcategoria || m.proveedor_nombre || origen || anulado || esAnulacion || (mixto && m.medio === "BANCO") || m.maq_activo || m.area) && (
+                    {(m.subcategoria || m.proveedor_nombre || anulado || (maqTxt && !maqEnTag)) && (
                       <small>
                         {[
                           m.subcategoria,
                           m.proveedor_nombre ? `🏪 ${m.proveedor_nombre}` : "",
-                          (m.maq_activo || m.area) ? `🔧 ${[m.area, m.maq_activo].filter(Boolean).join(" · ")}` : "",
-                          mixto && m.medio === "BANCO" ? "🏦 Banco" : "",
-                          origen ? `↪ ${origen}` : "",
-                          esAnulacion ? "Anulación" : "",
-                          anulado ? `ANULADO${m.reversed_reason ? `: ${m.reversed_reason}` : ""}` : ""
+                          maqEnTag ? "" : maqTxt,
+                          anulado ? `ANULADO el ${fechaCorta(m.reversed_at!)}${m.reversed_reason ? `: ${m.reversed_reason}` : ""}${f.anulada ? " · no cuenta en el saldo" : ""}` : ""
                         ].filter(Boolean).join(" · ")}
                       </small>
                     )}
@@ -997,7 +1126,7 @@ export function CajaHoja({
                   </td>
                   <td className="num cjh-entra">{entra ? money(Number(m.amount)) : ""}</td>
                   <td className="num cjh-sale">{entra ? "" : money(Number(m.amount))}</td>
-                  <td className={`num cjh-saldo ${f.saldo < 0 ? "is-neg" : ""}`}>{money(f.saldo)}</td>
+                  <td className={`num cjh-saldo ${f.saldo < 0 && !f.anulada ? "is-neg" : ""}`} title={f.anulada ? "Anulado: no cuenta en el saldo" : undefined}>{f.anulada ? "—" : money(f.saldo)}</td>
                   <td className="cjh-acc">
                     {m.es_fondo && m.fondo_estado === "POR_LIQUIDAR" && !anulado && !esAnulacion && (
                       <button type="button" title="Registrar el gasto real y el vuelto que regresa a caja" onClick={() => onLiquidarFondo(m)}>💸 Liquidar</button>
@@ -1021,7 +1150,7 @@ export function CajaHoja({
           </tbody>
           <tfoot>
             <tr>
-              <td colSpan={2}>{busca.trim() || ver !== "todo" ? `SOLO LO QUE SE VE (${filasVistas.length})` : "TOTALES DE LA SESIÓN"}</td>
+              <td colSpan={2}>{busca.trim() || ver !== "todo" ? `SOLO LO QUE SE VE (${filasVistas.length})` : "TOTALES DE LA SESIÓN"}{nAnulados > 0 && <small>sin lo anulado</small>}</td>
               <td className="num cjh-entra">{money(busca.trim() || ver !== "todo" ? totVistos.entra : totEntradas)}</td>
               <td className="num cjh-sale">{money(busca.trim() || ver !== "todo" ? totVistos.sale : totSalidas)}</td>
               <td className="num cjh-saldo"><b>{money(saldoFinal)}</b></td>
@@ -1043,6 +1172,11 @@ export function CajaHoja({
             {movimientos.some((m) => origenExterno(m)) && <span className="cjh-leyenda">En gris: lo que se registró desde otros módulos (pedidos, anticipos, compras…).</span>}</span>
         )}
         {pagoElegido && !error && <span className="cjh-aviso">{pagoElegido.icono} {pagoElegido.titulo}: {pagoElegido.detalle}.</span>}
+        {esRetiro && !error && <span className="cjh-aviso">🏦→💵 {!mixto
+          ? "Entra a la gaveta como «Retiro del banco a caja». Esta caja no lleva el saldo del banco."
+          : retiroComo === "traspaso"
+            ? `Sale del banco de esta caja (el sistema tiene ${money(bancoLibre ?? 0)}) y entra a la gaveta: el total no cambia.`
+            : `En el banco de esta caja el sistema tiene ${money(bancoLibre ?? 0)}: entra a la gaveta como «Retiro del banco a caja» (sube el total; el banco no cambia).`}</span>}
         {fecha !== hoy && !error && <span className="cjh-aviso">📅 Se registrará con fecha {fecha.split("-").reverse().join("/")}. <kbd>Esc</kbd> vuelve a hoy.</span>}
       </div>
       {menuPago && (

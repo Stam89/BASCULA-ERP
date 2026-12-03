@@ -111,6 +111,11 @@ export function categoryLabel(cat: string): string {
     GASTO_DE_TRANSPORTE: "Gasto de Transporte pagado por la Matriz",
     COBRO_PEDIDO: "Cobro de pedido",
     COBRO_CREDITO: "Cobro a crédito",
+    // Las que ponen los módulos (no están en el catálogo de Caja) — 2026-12-03, etiquetas cortas de la hoja.
+    TRASPASO_INTERNO: "Traspaso efectivo ↔ banco",
+    RETIRO_BANCO: "Retiro del banco a caja",
+    PAGO_FOMENTO: "Abono de fomento",
+    FOMENTO_ENTREGA: "Fomento entregado",
     VENTA: "Venta",
     VENTA_CONTADO: "Venta contado",
     COBRO_MAQUILA: "Cobro maquila",

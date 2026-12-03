@@ -2,6 +2,27 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 · 💵 Caja más clara (tanda 3, fase 1 del pedido del 03/12) — PUBLICADO
+- Lo ANULADO (el original y su reverso de la misma sesión) ya no sale en la hoja ni cuenta en saldo ni totales. El
+  botón «🗑 Ver anulados (N)» lo muestra en gris: «ANULADO el …: motivo · no cuenta en el saldo», saldo «—».
+  Helpers en CajaHoja.tsx: anuladosDeLaSesion / traspasosDeLaSesion / neutrosDeLaSesion. App.tsx los usa en las
+  tarjetas, el contador y la impresión «Movimientos de caja» (con su sección «Anulados»).
+- Traspaso efectivo↔banco (reference_type traspaso_interno: EXPENSE de origen + INCOME de destino con reference_id = la
+  salida) = UNA fila neutra «🏦→💵 / 💵→🏦 $X …», fuera de Entradas/Salidas. Anular esa fila anula las dos líneas.
+- Resumen arriba (App.tsx, bloque .cjk): Gaveta · Banco (solo MIXTO) · Entradas de hoy · Salidas de hoy · Total
+  disponible (solo MIXTO). Caja EFECTIVO (CEYRO): 3 tarjetas y «esta caja no lleva banco».
+- «5 · Retiro del banco» es una Op de la fila de captura (sin botones sueltos); el monto va en Entradas. Caja MIXTA con
+  banco suficiente en el sistema (bancoDisponible − lo que está en cola) → POST /cash/registers/:id/traspaso RETIRO
+  (solo con fecha de hoy; el total no cambia). Si no alcanza, o la caja es EFECTIVO → INCOME RETIRO_BANCO «Retiro del
+  banco a caja» (sube el total). El pie avisa ANTES de guardar cuál de los dos será.
+- Etiquetas: categoryLabel (format.ts) traduce TRASPASO_INTERNO, RETIRO_BANCO, PAGO_FOMENTO y FOMENTO_ENTREGA; el
+  detalle se acorta (detalleCorto) y el texto completo queda en el title; la máquina sale una sola vez.
+- Sin backend ni migraciones. Dato REAL visto: ROVINSON (caja MIXTA) tiene el 1/12 «💳 Llegó al banco» $700 (fomento de
+  CAFURINGA) de cuando su caja era EFECTIVO: salió de la gaveta pero el sistema no lo sumó al Banco. Se le avisó al
+  dueño; corregir SOLO si lo ordena.
+- FALTA fase 2 «rubros claros»: atajos para cobro de crédito, fomento, deuda de agricultor, polvillo, báscula, comida,
+  agua/hielo, gasolina, reparación y gastos operativos; y a quién va (Piladora / Transporte / Rovinson / Stalyn).
+
 ## ▶ 03/12 · 🧾 Por Pagar: UNA liquidación por agricultor (tanda 1 de 3 del pedido del 03/12)
 - Pedido del dueño 03/12 (con foto del Excel de JONNY ORTEGA): en Por Pagar, al escoger una liquidación del cliente,
   todos sus lotes pendientes (mismo agricultor) en UNA sola hoja; y poder poner flete/cosechadora/báscula/fomento
@@ -25,8 +46,7 @@ Actualizado: 2026-12-03
   Sin anticipos (esos van en liquidaciones). Candados: anular el saldo inicial pide quitar antes los descuentos; en
   Fomentos ese abono no se edita ni borra. Regla nueva de integridad (63): cuenta = base − descuentos y fomento =
   lo abonado. Probado en la copia (cruces, tope de fomento, deshacer a 0, hoja impresa).
-- FALTA: Tanda 3: Caja (anulados fuera del saldo con «Ver anulados (N)», resumen arriba, etiquetas cortas,
-  «🏦→💵 Retiro del banco» como Op de la hoja, rubros claros).
+- Tanda 3 (Caja): fase 1 PUBLICADA (ver arriba); falta la fase 2 «rubros claros».
 
 ## ▶ 02/12 23:45 · 🏷️ Marca del saco en PRODUCCIÓN (un solo registro de los sacos)
 - Dueño: 10 y 25 LB van SIEMPRE en saco de marca (obligatoria); 100 LB y otros pesos, opcional.

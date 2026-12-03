@@ -7560,3 +7560,26 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .millMarca__bultos { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 700; color: var(--c-brand); }
 .millMarca__sel { max-width: 150px; font-size: 12px; padding: 3px 6px; border-radius: 8px; border: 1px solid var(--c-border); background: var(--c-surface); color: inherit; }
 .millMarca__sel.is-falta { border-color: #dc2626; color: #b91c1c; font-weight: 700; }
+
+/* 🧹 Caja más clara (pedido del dueño 2026-12-03): resumen arriba con gaveta · banco · entradas · salidas · total; lo
+   anulado fuera del saldo («Ver anulados»); detalle corto y etiquetas de medio, origen y anulación. */
+.cjk.cjk--5 { grid-template-columns: 1.25fr 1fr 1fr 1fr 1.25fr; }
+.cjk-card.is-banco strong { color: #1d4ed8; }
+.cjk-card.is-total { border-color: #94a3b8; background: #f8fafc; }
+.cjk-card.is-total strong { font-size: 24px; color: #0f172a; }
+@media (max-width: 900px) {
+  .cjk.cjk--5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cjk.cjk--5 .is-saldo { grid-column: auto; }
+  .cjk.cjk--5 .is-total { grid-column: 1 / -1; }
+}
+.cjh-veranul { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 11px; font-size: 12.5px; font-weight: 700; background: #fff; color: #64748b; cursor: pointer; min-height: 0; }
+.cjh-veranul[aria-pressed="true"] { background: #f1f5f9; color: #334155; border-color: #94a3b8; }
+.cjh-txt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.cjh-tag.is-banco { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.cjh-tag.is-origen { background: #f8fafc; color: #64748b; border-style: dashed; }
+.cjh-tag.is-anul { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
+.cjh-tabla tbody tr.is-anulado td { background: #f8fafc !important; color: #64748b; }
+.cjh-tabla tbody tr.is-anulado td.cjh-saldo { text-decoration: none; text-align: center; }
+.cjh-tabla tfoot td small { display: inline; margin-left: 8px; font-size: 11px; font-weight: 500; color: #64748b; }
+.cjh-tabla tbody tr.is-traspaso td { background: #f8fbff !important; }
+.cjh-tabla tbody tr.is-traspaso td small { color: #64748b; }

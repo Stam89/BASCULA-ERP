@@ -77,7 +77,7 @@ import { PanelIntegral, type PanelData } from "./components/PanelIntegral";
 import { EstadoSistema } from "./components/EstadoSistema";
 import { FotosTicket } from "./components/FotosTicket";
 import { CajaDia } from "./components/CajaDia";
-import { CajaHoja, claveMaq, type HojaCredito, type HojaDestino, type HojaNueva } from "./components/CajaHoja";
+import { anuladosDeLaSesion, CajaHoja, claveMaq, neutrosDeLaSesion, traspasosDeLaSesion, type HojaCredito, type HojaDestino, type HojaNueva } from "./components/CajaHoja";
 import { CajaResumenGlobal } from "./components/CajaResumenGlobal";
 
 // Módulos bajo demanda: si la pestaña quedó con una versión anterior y el
@@ -5376,7 +5376,8 @@ export function App() {
 
   async function reverseCashMovement(m: CashMovement) {
     const reason = (await pedirTexto({
-      titulo: `Anular ${m.movement === "INCOME" ? "ingreso" : "egreso"} de ${money(Number(m.amount))}`,
+      titulo: m.reference_type === "traspaso_interno" ? `Anular el traspaso de ${money(Number(m.amount))} (sus dos líneas)`
+        : `Anular ${m.movement === "INCOME" ? "ingreso" : "egreso"} de ${money(Number(m.amount))}`,
       mensaje: "Se crea un movimiento contrario; el original queda para auditoría. Escribe el motivo (queda registrado y no se puede deshacer).",
       confirmar: "Anular", tono: "peligro", minimo: 3, placeholder: "Ej: se registró dos veces"
     }));
@@ -5402,6 +5403,24 @@ export function App() {
     const registerId = dashboard.current_cash_register?.id;
     if (!registerId) throw new Error("No hay caja abierta");
     const d = f.destino;
+    // 🏦→💵 Retiro del banco (2026-12-03). «traspaso» (caja mixta con ese saldo en el banco del sistema): baja el banco,
+    // sube la gaveta y el total no cambia. «entrada»: el banco no se lleva aquí y entra como «Retiro del banco a caja».
+    if (f.retiroBanco) {
+      const mixta = dashboard.current_cash_register?.tipo === "MIXTO";
+      if (f.retiroBanco === "traspaso" && mixta) {
+        if (f.fecha) throw new Error("El retiro que sale del banco de esta caja va con la fecha de hoy.");
+        const detalle = f.description.replace(/^Retiro del banco( · )?/, "").trim();
+        await apiPost(`/cash/registers/${registerId}/traspaso`, { direccion: "RETIRO", monto: f.amount, descripcion: detalle ? detalle.slice(0, 200) : undefined });
+        addToast(`🏦→💵 ${money(f.amount)} del banco a la gaveta`, "success");
+        return;
+      }
+      await apiPost(`/cash/${registerId}/movements`, {
+        movement: "INCOME", category: "RETIRO_BANCO", amount: f.amount, description: f.description, codigo: f.codigo, fecha: f.fecha,
+        medio: mixta ? "EFECTIVO" : undefined
+      });
+      addToast(`🏦→💵 Retiro del banco de ${money(f.amount)}: entró a la gaveta`, "success");
+      return;
+    }
     // 🛒 Venta al detalle escrita en la hoja: «20 lb de 0,11». Sin dueño elegido queda por asignar.
     if (f.venta && d?.tipo === "venta") {
       const v = f.venta;
@@ -10876,7 +10895,17 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const opening = Number(cashSummary.opening_balance);
     const openingCash = Number(cashSummary.opening_balance_cash ?? 0);
     const openingBank = Number(cashSummary.opening_balance_bank ?? 0);
-    const rows = cashMovements.map((m, i) => {
+    // Lo anulado en esta caja (el movimiento y su anulación) va aparte y no suma (2026-12-03).
+    const fuera = anuladosDeLaSesion(cashMovements);
+    const vigentes = cashMovements.filter((m) => !fuera.has(m.id));
+    const anuladosCaja = cashMovements.filter((m) => fuera.has(m.id) && !m.reversal_of);
+    const totIngresos = round2(vigentes.filter((m) => m.movement === "INCOME").reduce((s, m) => s + Number(m.amount), 0));
+    const totEgresos = round2(vigentes.filter((m) => m.movement === "EXPENSE").reduce((s, m) => s + Number(m.amount), 0));
+    const anuladosHtml = anuladosCaja.length ? `<h4 style="margin:16px 0 4px;color:#64748b">Anulados (no cuentan en el saldo)</h4>
+    <table><thead><tr><th>Fecha/Hora</th><th>Categoría</th><th>Descripción</th><th>Motivo</th><th>Ingreso</th><th>Egreso</th></tr></thead><tbody>${
+      anuladosCaja.map((m) => `<tr style="color:#64748b"><td>${new Date(m.created_at).toLocaleString("es-EC")}</td><td>${m.category}</td><td>${m.description ?? ""}</td><td>${m.reversed_reason ?? ""}</td><td>${m.movement === "INCOME" ? money(Number(m.amount)) : ""}</td><td>${m.movement === "EXPENSE" ? money(Number(m.amount)) : ""}</td></tr>`).join("")
+    }</tbody></table>` : "";
+    const rows = vigentes.map((m, i) => {
       const isIncome = m.movement === "INCOME";
       return `<tr>
         <td>${i+1}</td>
@@ -10895,7 +10924,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     <table><thead><tr><th>#</th><th>Fecha/Hora</th><th>Categoría</th><th>Concepto</th><th>Proveedor</th><th>Estado</th><th>Monto</th></tr></thead><tbody>${
       cajaCreditos.map((c, i) => `<tr><td>${i + 1}</td><td>${new Date(c.created_at).toLocaleString("es-EC")}</td><td>${c.categoria ?? ""}</td><td>${c.description ?? ""}</td><td>${c.proveedor_nombre ?? ""}</td><td>${c.status === "CANCELLED" ? "ANULADO" : Number(c.balance) < 0.005 ? "Pagada" : "Por pagar"}</td><td>${money(Number(c.amount))}</td></tr>`).join("")
     }</tbody><tfoot><tr class="tot"><td colspan="6">TOTAL A CRÉDITO</td><td>${money(creditosVig.reduce((s, c) => s + Number(c.amount), 0))}</td></tr></tfoot></table>` : "";
-    const balance = (opening + cashSummary.total_income - cashSummary.total_expense).enReal();
+    const balance = (opening + totIngresos - totEgresos).enReal();
     const saldoLinea = openingCash > 0 || openingBank > 0
       ? `Efectivo: ${money(openingCash)} · Banco: ${money(openingBank)} · Total: ${money(opening)}`
       : `Saldo inicial: ${money(opening)}`;
@@ -10909,10 +10938,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     <table><thead><tr><th>#</th><th>Fecha/Hora</th><th>Categoría</th><th>Descripción</th><th>Proveedor</th><th>Pago</th><th>Ingreso</th><th>Egreso</th></tr></thead>
     <tbody>${rows}</tbody>
     <tfoot>
-      <tr class="tot"><td colspan="6">TOTALES</td><td style="color:green">${money(cashSummary.total_income)}</td><td style="color:#c00">${money(cashSummary.total_expense)}</td></tr>
+      <tr class="tot"><td colspan="6">TOTALES</td><td style="color:green">${money(totIngresos)}</td><td style="color:#c00">${money(totEgresos)}</td></tr>
       <tr class="tot"><td colspan="6">SALDO FINAL</td><td colspan="2">$${balance}</td></tr>
     </tfoot></table>
     ${creditosHtml}
+    ${anuladosHtml}
     </body></html>`;
     const w = ventanaDeImpresion("caja_movimientos");
     if (!w) return;
@@ -21479,33 +21509,61 @@ Motivo (obligatorio):`, ""));
                         </div>
                       )}
 
-                      {/* 💰 Saldos en tiempo real: lo que hay, lo de HOY y con cuánto se abrió. */}
+                      {/* 💰 Resumen arriba (pedido del dueño 2026-12-03): gaveta · banco · entradas · salidas · total disponible.
+                          Lo anulado en esta caja (el movimiento y su anulación) no cuenta en las entradas ni en las salidas. */}
                       {(() => {
+                        if (cajaDelDia) return null; // la hoja del día trae sus propios saldos
                         const hoy = hoyLocal();
-                        const deHoy = cashMovements.filter((m) => fechaLocal(new Date(m.created_at)) === hoy);
-                        const entHoy = round2(deHoy.filter((m) => m.movement === "INCOME").reduce((t, m) => t + Number(m.amount), 0));
-                        const salHoy = round2(deHoy.filter((m) => m.movement === "EXPENSE").reduce((t, m) => t + Number(m.amount), 0));
-                        const mixta = caja.tipo === "MIXTO" && cashSummary?.saldo_efectivo !== undefined;
+                        // Sin lo anulado y sin los traspasos efectivo↔banco (no son entrada ni salida).
+                        const fuera = neutrosDeLaSesion(cashMovements);
+                        const vigentes = cashMovements.filter((m) => !fuera.has(m.id));
+                        const deHoy = vigentes.filter((m) => fechaLocal(new Date(m.created_at)) === hoy);
+                        const suma = (l: typeof vigentes, mov: "INCOME" | "EXPENSE") => round2(l.filter((m) => m.movement === mov).reduce((t, m) => t + Number(m.amount), 0));
+                        const cuantos = (mov: "INCOME" | "EXPENSE") => deHoy.filter((m) => m.movement === mov).length;
+                        const tipoCaja = caja.tipo ?? "EFECTIVO";
+                        const mixta = tipoCaja === "MIXTO" && cashSummary?.saldo_efectivo !== undefined;
                         const gaveta = mixta ? Number(cashSummary!.saldo_efectivo) : saldoActual;
                         const abiertaHoy = caja.opened_at ? fechaLocal(new Date(caja.opened_at)) === hoy : true;
-                        if (cajaDelDia) return null; // la hoja del día trae sus propios saldos
+                        const pie = (mov: "INCOME" | "EXPENSE") => abiertaHoy ? `${cuantos(mov)} movimiento(s)` : `en la sesión ${money(suma(vigentes, mov))}`;
                         return (
-                          <div className="cjk">
-                            <div className="cjk-card is-saldo">
-                              <small>💵 Saldo actual en gaveta</small>
-                              <strong>{money(gaveta)}</strong>
-                              <span>{mixta ? <>🏦 Banco {money(Number(cashSummary?.saldo_banco ?? 0))} · total {money(saldoActual)}</> : "lo que debe haber ahora"}</span>
-                            </div>
+                          <div className={`cjk ${mixta ? "cjk--5" : ""}`}>
+                            {tipoCaja === "BANCO" ? (
+                              <div className="cjk-card is-saldo">
+                                <small>🏦 Saldo en el banco</small>
+                                <strong>{money(saldoActual)}</strong>
+                                <span>lo que debe haber en la cuenta</span>
+                              </div>
+                            ) : (
+                              <div className="cjk-card is-saldo">
+                                <small>💵 Gaveta</small>
+                                <strong>{money(gaveta)}</strong>
+                                <span>{mixta ? "efectivo que debe haber" : "lo que debe haber ahora · esta caja no lleva banco"}</span>
+                              </div>
+                            )}
+                            {mixta && (
+                              <div className="cjk-card is-banco">
+                                <small>🏦 Banco</small>
+                                <strong>{money(Number(cashSummary?.saldo_banco ?? 0))}</strong>
+                                <span>transferencias y depósitos</span>
+                              </div>
+                            )}
                             <div className="cjk-card is-in">
                               <small>＋ Entradas de hoy</small>
-                              <strong>{money(entHoy)}</strong>
-                              <span>{abiertaHoy ? `${deHoy.filter((m) => m.movement === "INCOME").length} movimiento(s)` : `en la sesión ${money(cashSummary?.total_income ?? 0)}`}</span>
+                              <strong>{money(suma(deHoy, "INCOME"))}</strong>
+                              <span>{pie("INCOME")}</span>
                             </div>
                             <div className="cjk-card is-out">
                               <small>－ Salidas de hoy</small>
-                              <strong>{money(salHoy)}</strong>
-                              <span>{abiertaHoy ? `${deHoy.filter((m) => m.movement === "EXPENSE").length} movimiento(s)` : `en la sesión ${money(cashSummary?.total_expense ?? 0)}`}</span>
+                              <strong>{money(suma(deHoy, "EXPENSE"))}</strong>
+                              <span>{pie("EXPENSE")}</span>
                             </div>
+                            {mixta && (
+                              <div className="cjk-card is-total">
+                                <small>＝ Total disponible</small>
+                                <strong>{money(saldoActual)}</strong>
+                                <span>gaveta + banco</span>
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -21743,7 +21801,7 @@ Motivo (obligatorio):`, ""));
                   <div className="cajaMovimientosPanel cj-card cj-col-list" style={{ padding: 0, overflow: "hidden" }}>
                     <div className="cj-panel-head">
                       <span>{cajaDelDia ? "📒 Hoja del día" : "📋 Hoja de movimientos de la sesión"}</span>
-                      {!cajaDelDia && <span className="cj-count">{cashMovements.length + cajaCreditos.length}</span>}
+                      {!cajaDelDia && <span className="cj-count" title="Sin contar lo anulado; cada traspaso es una fila">{cashMovements.length - anuladosDeLaSesion(cashMovements).size - traspasosDeLaSesion(cashMovements).size + cajaCreditos.filter((c) => c.status !== "CANCELLED").length}</span>}
                       {esMatrizActiva && (
                         <span className="cjd-vistas" style={{ marginLeft: "auto" }}>
                           <button type="button" aria-pressed={cajaDelDia} onClick={() => setCajaVista("dia")}>📒 Hoja del día</button>
@@ -21841,6 +21899,8 @@ Motivo (obligatorio):`, ""));
                             || codigo === "COMPRA_ACTIVO_FIJO" || codigo === CATEGORIA_MATERIALES || esCategoriaSacos(codigo)))}
                           destinos={destinosHoja}
                           puedeBanco={esMatrizActiva && dashboard.current_cash_register?.tipo === "EFECTIVO"}
+                          retiroBanco={(dashboard.current_cash_register?.tipo ?? "EFECTIVO") !== "BANCO"}
+                          bancoDisponible={dashboard.current_cash_register?.tipo === "MIXTO" && cashSummary?.saldo_banco != null ? Number(cashSummary.saldo_banco) : null}
                           onGuardar={guardarFilaHoja}
                           productos={productosVentaDetalle()}
                           actividades={cuadActivities.filter((a) => a.is_active !== false).map((a) => ({ id: a.id, name: a.name, unit_rate: Number(a.unit_rate) }))}
