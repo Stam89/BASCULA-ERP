@@ -2,6 +2,20 @@
 
 Actualizado: 2026-12-02
 
+## ⏳ PROPUESTA 02/12 23:20 (esperando OK del dueño): marca del saco en PRODUCCIÓN (un solo registro)
+- Hallazgo: el pilado ya anota renglones SACO por peso (desde 15/10: 31 QQ en 10 LB = 310 bultos, 20.5 QQ en 25 LB = 82)
+  pero sin marca; los sacos solo bajan al Confirmar Preparación (regla de 2026-09). Con «Empacar adelantado» en Sacos
+  se anotaría dos veces lo mismo.
+- Diseño: en el renglón SACO del pilado, elegir marca (chips de las marcas de esa calidad + «Sin marca»; se recuerda la
+  última por peso en el equipo; 10/25 LB obligatoria si el dueño confirma que siempre van en saco de marca).
+  · Guardar Proceso: delta de sacos (nueva columna sack_movements.ref_draft = túnel) + el arroz de esos renglones entra
+    como bultos llenos de la marca (product marca + sack_weight_lb) en sincronizarInventarioBorrador (clave + peso).
+  · Finalizar: retirar borrador (inventario y sacos) y postear: renglón con marca → movimiento de la marca con
+    sack_weight_lb + SALIDA de sacos con ref_batch; processing_outputs sigue con el arroz base (+ columna sack_id).
+  · Anular producción: el REVERSAL debe copiar sack_weight_lb (hoy no lo copia); los sacos ya vuelven por ref_batch.
+  · Pedido: los bultos llenos salen primero sin gastar sacos (ya existe). Tulas, maquila y nómina no cambian.
+  · «Empacar adelantado» de Sacos queda solo para re-empacar arroz que ya estaba en bodega (renombrar).
+
 ## ▶ 02/12 23:00 · Sacos: conteo físico cargado + «📦 Empacar adelantado» + «📋 Conteo de sacos»
 - Conteo del papel del dueño cargado (con respaldo; movimientos «Conteo físico 02/12/2026» en el kárdex):
   Flor 100/25/10 = 5000/2000/200 · Conejo 100/25/10 = 500/200/0 · Oso 100/25/10 = 500/200/100 ·
