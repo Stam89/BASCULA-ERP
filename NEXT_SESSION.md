@@ -2,6 +2,18 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 · Venta detalle sin stock, con fecha y total a mano + tendal por día — PUBLICADO (1a0f967, 068a002)
+- /sales/retail: TODOS los caminos venden sin stock (crearVenta con permitirNegativo: true → movimiento «Sin stock
+  suficiente: queda en negativo», que la regla de integridad ya exime). Por asignar no mueve inventario.
+- VentaDetalleCard: «📅 Fecha de la venta» (vacío = hoy; min = apertura de la caja, max = hoy; queda puesta para la
+  próxima y el botón dice «Registrar venta del dd/mm»). Manda `fecha` (el backend ya re-fechaba caja, venta e inventario).
+- Total a mano: en Libra/QQ el «Total $» se puede escribir (totalTxt); manda sobre la tarifa y el precio por unidad sale
+  de él (cada línea lleva su total → sale_items cuadra). En Dólares ya era a mano (monto + peso).
+- Tendal: sin hora inicio/fin; «📅 Día que se tendió» → filled_at (y dry_start_at = ese día 00:00 si cambió). La
+  cuadrilla del tendal se paga con filled_at primero (registrarPagoCuadrillaTendal, en crear y en finalizar). Fin = al finalizar.
+- PENDIENTE: recalentado de lotes ya secos (tendal o túnel): propuesta enviada al dueño, esperar sus respuestas.
+- PENDIENTE: cargar la caja del 2/12 (foto del dueño) en la caja real de CEYRO: falta saber de quién era el arroz.
+
 ## ▶ 03/12 · ⚡ Caja: atajos de un toque y «¿De quién es?» (tanda 3, fase 2) — PUBLICADO
 - Debajo de la fila de captura (tr.cjh-atajos; OJO: la clase vieja .cjh-rapidos del CSS es de otra versión y choca):
   «⚡ Rápido» = 📥 Cobro de deuda · 🌾 Pago a agricultor · 🌱 Fomento · 🟤 Polvillo · ⚖️ Báscula · 🍽️ Comida ·
