@@ -26,6 +26,8 @@ export const rubrosSchema = z.object({
   fomento: z.number().nonnegative().transform(round2),
   anticipos: z.number().nonnegative().transform(round2),
   otros: z.number().nonnegative().transform(round2),
+  // 💲 Precio por QQ (dueño 2026-12-03: «muchas veces se cambia el precio»). Sin dato = el mismo. Cambia el bruto.
+  precio_qq: z.number().positive().max(1000).optional(),
   // Solo cuando el rubro no tenía cuenta y ahora sí lleva valor: a quién se le debe.
   flete_destino: destino,
   flete_prestador: z.string().trim().max(120).optional(),
@@ -329,7 +331,13 @@ export async function editarRubrosLiquidacion(client: PoolClient, input: {
     flete: round2(Number(bd.flete ?? 0)), cosecha: round2(Number(bd.cosechadora ?? 0)), bascula: round2(Number(bd.bascula ?? 0)),
     fomento: round2(Number(bd.fomento ?? 0)), anticipos: round2(Number(liq.advances_discount ?? 0))
   };
-  const bruto = round2(Number(liq.gross_amount));
+  const precioAntes = Number((liq as Liq & { price_per_quintal?: string }).price_per_quintal ?? 0);
+  const cambiaPrecio = d.precio_qq != null && Math.abs(d.precio_qq - precioAntes) > 0.00005;
+  if (cambiaPrecio && !(Number(liq.quintals) > 0)) throw new ApiError(409, "Esta liquidación no tiene QQ: no se le puede cambiar el precio.");
+  const bruto = cambiaPrecio ? round2(Number(liq.quintals) * d.precio_qq!) : round2(Number(liq.gross_amount));
+  if (cambiaPrecio) {
+    await client.query("UPDATE liquidations SET price_per_quintal = $2, gross_amount = $3 WHERE id = $1", [liq.id, d.precio_qq, bruto]);
+  }
   const pedidos = round2(d.flete + d.cosecha + d.bascula + d.fomento + d.otros + d.anticipos);
   if (pedidos > bruto + 0.005) {
     throw new ApiError(409, `Los descuentos ($${pedidos.toFixed(2)}) pasan del bruto de la liquidación ($${bruto.toFixed(2)}).`);

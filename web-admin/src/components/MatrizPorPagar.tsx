@@ -442,7 +442,9 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                           </span>
                         </td>
                         <td className="num">{f.qq ? f.qq.toFixed(2) : "—"}</td>
-                        <td className="num">{f.precio_qq ? money(f.precio_qq) : "—"}</td>
+                        <td className="num">{puedeCorregir && f.liquidation_id && !esExcel(f) && (f.qq ?? 0) > 0
+                          ? <button type="button" className="btnGhost" style={{ padding: "2px 6px" }} onClick={() => setEditando({ fila: f })} title="Cambiar el precio por QQ (recalcula bruto, neto y saldo)">{f.precio_qq ? money(f.precio_qq) : "—"} ✏️</button>
+                          : f.precio_qq ? money(f.precio_qq) : "—"}</td>
                         <td className="num">{n(f.bruto)}</td>
                         {editable ? <>{tdRubro(f, "flete", fl, "Flete")}{tdRubro(f, "cosecha", co, "Cosechadora")}{tdRubro(f, "bascula", ba, "Báscula")}
                           {tdRubro(f, "fomento", null, "Fomento")}
@@ -881,10 +883,15 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
   const [cosechaDest, setCosechaDest] = useState<Destino>("transporte");
   const [cosechaPrest, setCosechaPrest] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  // 💲 Precio por QQ (solo liquidaciones con QQ): cambia el bruto.
+  const [precio, setPrecio] = useState(() => (f.precio_qq ? String(f.precio_qq) : ""));
   const num = (k: Clave) => r2(Number(v[k]) || 0);
   const cambio = (k: Clave) => Math.abs(num(k) - r2(ini[k])) > 0.004;
   const excel = esExcel(f);
-  const bruto = r2(f.bruto ?? 0);
+  const conPrecio = !excel && !!f.liquidation_id && (f.qq ?? 0) > 0;
+  const precioNum = Number(precio);
+  const cambiaPrecio = conPrecio && precioNum > 0 && Math.abs(precioNum - (f.precio_qq ?? 0)) > 0.00005;
+  const bruto = cambiaPrecio ? r2((f.qq ?? 0) * precioNum) : r2(f.bruto ?? 0);
   const desc = r2(num("flete") + num("cosecha") + num("bascula") + num("fomento") + num("anticipos") + num("otros"));
   const desc0 = r2((Object.keys(ini) as Clave[]).reduce((t, k) => t + r2(ini[k]), 0));
   const neto = excel ? r2(f.neto - (desc - desc0)) : r2(bruto - desc);
@@ -894,7 +901,7 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
   const fl = rubroFlete(f), co = rubroCosecha(f), ba = rubroBascula(f, esMatriz);
   const pideDestFlete = !fl.conCuenta && ini.flete <= 0.004 && num("flete") > 0.004;
   const pideDestCosecha = !co.conCuenta && ini.cosecha <= 0.004 && num("cosecha") > 0.004;
-  const hayCambio = (Object.keys(ini) as Clave[]).some(cambio);
+  const hayCambio = cambiaPrecio || (Object.keys(ini) as Clave[]).some(cambio);
   const nota = (r: Rubro, k: Clave) => {
     if (!r.conCuenta) return r.destino || "Solo se descuenta";
     const cobrado = r2(r.monto - r.falta);
@@ -908,6 +915,7 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
     try {
       const r = await apiPut<{ neto: number; saldo: number; fomento_no_aplicado: number }>(excel ? `/cash/payables/${f.id}/rubros` : `/liquidations/${f.liquidation_id}/rubros`, {
         flete: num("flete"), cosecha: num("cosecha"), bascula: num("bascula"), fomento: num("fomento"), ...(excel ? {} : { anticipos: num("anticipos") }), otros: num("otros"),
+        ...(cambiaPrecio ? { precio_qq: precioNum } : {}),
         ...(pideDestFlete ? { flete_destino: fleteDest, flete_prestador: fletePrest.trim() || undefined } : {}),
         ...(pideDestCosecha ? { cosecha_destino: cosechaDest, cosecha_prestador: cosechaPrest.trim() || undefined } : {})
       });
@@ -954,6 +962,13 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
           </p>
         )}
         <div className="mzEdit__grid">
+          {conPrecio && (
+            <label className="mzEdit__campo">
+              <span>💲 Precio por QQ{cambiaPrecio && <small className="mzEdit__antes"> · antes {money(f.precio_qq ?? 0)}</small>}</span>
+              <input type="number" min="0" step="0.01" inputMode="decimal" value={precio} placeholder="0.00" onChange={(e) => setPrecio(e.target.value)} />
+              <small className="muted">{(f.qq ?? 0).toFixed(2)} QQ × {money(precioNum > 0 ? precioNum : 0)} = bruto {money(bruto)}</small>
+            </label>
+          )}
           {campo("flete", "Flete", pideDestFlete ? "Nuevo: elija abajo a quién se le debe" : nota(fl, "flete"))}
           {pideDestFlete && destino(fleteDest, setFleteDest, fletePrest, setFletePrest, "🚛 Chofer de afuera")}
           {campo("cosecha", "Cosechadora", pideDestCosecha ? "Nuevo: elija abajo a quién se le debe" : nota(co, "cosecha"))}
