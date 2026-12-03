@@ -7583,3 +7583,19 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .cjh-tabla tfoot td small { display: inline; margin-left: 8px; font-size: 11px; font-weight: 500; color: #64748b; }
 .cjh-tabla tbody tr.is-traspaso td { background: #f8fbff !important; }
 .cjh-tabla tbody tr.is-traspaso td small { color: #64748b; }
+/* ⚡ Atajos de lo más frecuente y «¿De quién es?», debajo de la fila de captura (2026-12-03). */
+.cjh-tabla tr.cjh-atajos td { background: #fffdf5 !important; padding: 5px 8px 7px; border-color: #fde68a; }
+.cjh-atajos__fila { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+/* Los dos grupos fluyen en la misma fila: «¿De quién es?» sigue a los atajos y se va a la derecha si cabe. */
+.cjh-atajos__grupo { display: contents; }
+.cjh-atajos__de > .cjh-atajos__titulo { margin-left: auto; padding-left: 14px; }
+.cjh-atajos__titulo { font-size: 10.5px; font-weight: 800; color: #92400e; text-transform: uppercase; letter-spacing: .03em; margin-right: 2px; white-space: nowrap; }
+.cjh-rap { border: 1px solid #e2e8f0; background: #fff; color: #334155; border-radius: 999px; padding: 4px 9px; font-size: 12px; font-weight: 600; line-height: 1.25; cursor: pointer; min-height: 0; white-space: nowrap; }
+.cjh-rap:hover { border-color: #94a3b8; background: #f8fafc; }
+.cjh-rap.is-on { background: #0f172a; color: #fff; border-color: #0f172a; }
+.cjh-rap--de.is-on { background: #1d4ed8; border-color: #1d4ed8; }
+@media (max-width: 700px) {
+  .cjh-tabla tr.cjh-atajos td { grid-column: 1 / -1; }
+  .cjh-atajos__de > .cjh-atajos__titulo { margin-left: 0; padding-left: 0; flex-basis: 100%; margin-top: 2px; }
+  .cjh-rap { padding: 7px 11px; font-size: 13px; }
+}

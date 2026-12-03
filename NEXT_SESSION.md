@@ -2,6 +2,24 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 · ⚡ Caja: atajos de un toque y «¿De quién es?» (tanda 3, fase 2) — PUBLICADO
+- Debajo de la fila de captura (tr.cjh-atajos; OJO: la clase vieja .cjh-rapidos del CSS es de otra versión y choca):
+  «⚡ Rápido» = 📥 Cobro de deuda · 🌾 Pago a agricultor · 🌱 Fomento · 🟤 Polvillo · ⚖️ Báscula · 🍽️ Comida ·
+  💧 Agua / hielo · ⛽ Gasolina · 🔧 Reparación · 🧾 Gastos operativos (en socios: Gastos varios). Solo salen los que
+  existen en esa caja. Cada atajo empieza una fila limpia (como Esc, sin cambiar la fecha) y deja el cursor donde falta.
+  - Comida, agua, báscula y gastos fijan la categoría y QUIÉN (quienManual): «comida cuadrilla» sigue siendo comida.
+  - Gasolina y reparación solo escriben el rubro: la hoja reconoce la máquina (planta o Transporte) y la categoría.
+  - Polvillo = Op venta + «polvillo » (se escribe «1 qq», «20 lb» o «$10»). Fomento abre el panel de Fomentos (onFomentos).
+- «6 · Cobro de deuda» es una Op nueva: el primer recuadro lista solo a los que deben (minimo 0) y va directo al monto;
+  sin detalle queda «NOMBRE · Abono a su deuda». Usa el flujo de siempre (POST /receivable/pay-group, con espejo entre
+  socios). La lista de cobros de la hoja ya NO trae lo que debe Transporte (campo_cxp: el servidor lo rechaza).
+- «¿De quién es?» (solo en la caja de la Matriz, solo salidas): 🏭 Piladora · 🚜 Transporte · 🤝 ROVINSON · 🤝 STALYN.
+  Es «¿Para qué?» más a la vista (asignar() = quienTxt + quienManual). Con 🚜 Transporte elegido, si lo escrito nombra
+  una máquina de Transporte, pasa a esa máquina. La fila del socio ya no repite «Gasto de X:» (sale en la etiqueta 🤝).
+- Probado en la copia: comida, polvillo 1 qq ($14 por asignar), cobro a ROVINSON (con su espejo), báscula, agua para
+  ROVINSON (GASTO_POR_SOCIO), reparación MONTACARGA, gasolina de PLATAFORMA. Integridad de la copia: 63 reglas, solo el
+  hallazgo conocido.
+
 ## ▶ 03/12 · 💵 Caja más clara (tanda 3, fase 1 del pedido del 03/12) — PUBLICADO
 - Lo ANULADO (el original y su reverso de la misma sesión) ya no sale en la hoja ni cuenta en saldo ni totales. El
   botón «🗑 Ver anulados (N)» lo muestra en gris: «ANULADO el …: motivo · no cuenta en el saldo», saldo «—».
@@ -20,8 +38,7 @@ Actualizado: 2026-12-03
 - Sin backend ni migraciones. Dato REAL visto: ROVINSON (caja MIXTA) tiene el 1/12 «💳 Llegó al banco» $700 (fomento de
   CAFURINGA) de cuando su caja era EFECTIVO: salió de la gaveta pero el sistema no lo sumó al Banco. Se le avisó al
   dueño; corregir SOLO si lo ordena.
-- FALTA fase 2 «rubros claros»: atajos para cobro de crédito, fomento, deuda de agricultor, polvillo, báscula, comida,
-  agua/hielo, gasolina, reparación y gastos operativos; y a quién va (Piladora / Transporte / Rovinson / Stalyn).
+- Fase 2 «rubros claros»: PUBLICADA (ver arriba).
 
 ## ▶ 03/12 · 🧾 Por Pagar: UNA liquidación por agricultor (tanda 1 de 3 del pedido del 03/12)
 - Pedido del dueño 03/12 (con foto del Excel de JONNY ORTEGA): en Por Pagar, al escoger una liquidación del cliente,
@@ -46,7 +63,7 @@ Actualizado: 2026-12-03
   Sin anticipos (esos van en liquidaciones). Candados: anular el saldo inicial pide quitar antes los descuentos; en
   Fomentos ese abono no se edita ni borra. Regla nueva de integridad (63): cuenta = base − descuentos y fomento =
   lo abonado. Probado en la copia (cruces, tope de fomento, deshacer a 0, hoja impresa).
-- Tanda 3 (Caja): fase 1 PUBLICADA (ver arriba); falta la fase 2 «rubros claros».
+- Tanda 3 (Caja): fases 1 y 2 PUBLICADAS (ver arriba). El pedido del 03/12 quedó completo.
 
 ## ▶ 02/12 23:45 · 🏷️ Marca del saco en PRODUCCIÓN (un solo registro de los sacos)
 - Dueño: 10 y 25 LB van SIEMPRE en saco de marca (obligatoria); 100 LB y otros pesos, opcional.

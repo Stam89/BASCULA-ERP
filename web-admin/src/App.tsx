@@ -21851,7 +21851,8 @@ Motivo (obligatorio):`, ""));
                         return { valor: `🌾 ${f.full_name}`, tipo: "agricultor", id: f.id, nombre: f.full_name,
                           detalle: debe > 0.005 ? `se le debe ${money(debe)}: se paga primero y lo que pase queda de anticipo` : "no se le debe nada: queda de anticipo" };
                       });
-                      const cobrosHoja: HojaDestino[] = groupReceivables(accountsReceivable).map((g) => {
+                      // Lo que debe Transporte y Cosechadora no se cobra aquí (el servidor lo rechaza): se paga allá o con los fletes.
+                      const cobrosHoja: HojaDestino[] = groupReceivables(accountsReceivable.filter((ar) => ar.reference_type !== "campo_cxp")).map((g) => {
                         const items = g.items.filter((x) => Number(x.balance) > 0.005);
                         const saldo = round2(items.reduce((t, x) => t + Number(x.balance), 0));
                         return { valor: `📥 Cobro · ${g.nombre}`, tipo: "cobro" as const, nombre: g.nombre, cuentas: items.map((x) => x.id), saldo, detalle: `debe ${money(saldo)}` };
@@ -21900,6 +21901,7 @@ Motivo (obligatorio):`, ""));
                           destinos={destinosHoja}
                           puedeBanco={esMatrizActiva && dashboard.current_cash_register?.tipo === "EFECTIVO"}
                           retiroBanco={(dashboard.current_cash_register?.tipo ?? "EFECTIVO") !== "BANCO"}
+                          onFomentos={puedeVerSubTab("Caja", "fomentos") ? () => setCajaSubTab("fomentos") : undefined}
                           bancoDisponible={dashboard.current_cash_register?.tipo === "MIXTO" && cashSummary?.saldo_banco != null ? Number(cashSummary.saldo_banco) : null}
                           onGuardar={guardarFilaHoja}
                           productos={productosVentaDetalle()}

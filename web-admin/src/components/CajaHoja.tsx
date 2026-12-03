@@ -119,10 +119,12 @@ const numero = (x: string) => Number(x.replace(",", "."));
 const etiquetaActividad = (a: ActividadHoja) => `${a.name} · $${a.unit_rate}`;
 // ⚡ Tipo de operación (pedido del dueño 2026-11-24): «automático» lo lee de lo escrito, como siempre; los otros fijan qué es.
 // 5 · Retiro del banco (2026-12-03): el dinero sale del banco y entra a la gaveta, sin botones sueltos.
-type Op = "" | "venta" | "arroz" | "compra" | "gasto" | "banco";
+// 6 · Cobro de deuda (2026-12-03): el primer recuadro muestra solo a los que deben.
+type Op = "" | "venta" | "arroz" | "compra" | "gasto" | "banco" | "cobro";
 const OPS: Array<{ clave: Op; texto: string; tecla: string }> = [
   { clave: "", texto: "0 · Automático", tecla: "0" }, { clave: "venta", texto: "1 · Venta", tecla: "1" }, { clave: "arroz", texto: "2 · Pago arroz", tecla: "2" },
-  { clave: "compra", texto: "3 · Compra", tecla: "3" }, { clave: "gasto", texto: "4 · Gasto", tecla: "4" }, { clave: "banco", texto: "5 · Retiro del banco", tecla: "5" }
+  { clave: "compra", texto: "3 · Compra", tecla: "3" }, { clave: "gasto", texto: "4 · Gasto", tecla: "4" }, { clave: "banco", texto: "5 · Retiro del banco", tecla: "5" },
+  { clave: "cobro", texto: "6 · Cobro de deuda", tecla: "6" }
 ];
 const CAT_RETIRO_BANCO = "RETIRO_BANCO";
 const DETALLE_CANTIDAD = / · [\d.,]+( qq)? × \$[\d.,]+$/i;
@@ -150,7 +152,7 @@ export function CajaHoja({
   movimientos, creditos, verOtros, origenExterno, saldoInicial, categorias, sugerencias, mixto, puedeAnular,
   esCompleja, onGuardar, onFormularioCompleto, onAnular, onAnularCredito, onRepetir, onLiquidarFondo,
   destinos = [], puedeBanco = false, abiertaEl = null, retiroBanco = false, bancoDisponible = null,
-  productos = [], actividades = [], clientes = [], descuentoQq = DESCUENTO_QQ_DEFECTO, socios = [], memoria = [], reglas = [], onRefrescar, onError
+  productos = [], actividades = [], clientes = [], descuentoQq = DESCUENTO_QQ_DEFECTO, socios = [], memoria = [], reglas = [], onRefrescar, onError, onFomentos
 }: {
   /** Ofrece «5 · Retiro del banco» (no en una caja que es solo de banco). */
   retiroBanco?: boolean;
@@ -160,6 +162,8 @@ export function CajaHoja({
   reglas?: ReglaCaja[];
   /** La última categoría que se le puso a cada concepto en esta caja (meses anteriores incluidos). */
   memoria?: Array<{ concepto: string; category: string }>;
+  /** 🌱 Abre el panel de Fomentos de la Caja (entregar o recibir abono), si esta caja lo tiene. */
+  onFomentos?: () => void;
   /** Productos que se venden al detalle (con su tarifa por libra). */
   productos?: ProductoHoja[];
   /** Trabajos de la cuadrilla con su tarifa. */
@@ -240,6 +244,8 @@ export function CajaHoja({
   const [busca, setBusca] = useState("");
   const [ver, setVer] = useState<"todo" | "INCOME" | "EXPENSE">("todo");
   const [verAnulados, setVerAnulados] = useState(false);
+  // ⚡ Atajo tocado (pedido del dueño 2026-12-03): queda marcado hasta guardar o limpiar la fila.
+  const [rapido, setRapido] = useState("");
   const [cola, setCola] = useState<FilaEnCola[]>([]);
   const colaRef = useRef<FilaEnCola[]>([]);
   const corriendo = useRef(false);
@@ -322,14 +328,16 @@ export function CajaHoja({
   };
   const detectarVenta = (txt: string) => { const d = detectarQuien(txt); return d?.tipo === "venta" ? d : null; };
   // Pago de arroz: el agricultor escrito en el primer recuadro (o en la línea).
-  const agricultorEscrito = () => {
+  // Cobro de deuda: igual, entre los que deben.
+  const personaEscrita = (lista: typeof agricultores) => {
     const t = sinTilde(sujeto);
     if (!t && !concepto.trim()) return null;
-    const exacto = agricultores.find((a) => sinTilde(a.nombre) === t);
+    const exacto = lista.find((a) => sinTilde(a.nombre) === t);
     if (exacto) return exacto;
-    const empieza = t.length >= 3 ? agricultores.filter((a) => sinTilde(a.nombre).startsWith(t)) : [];
-    return empieza.length === 1 ? empieza[0] : leerPersona(texto, agricultores);
+    const empieza = t.length >= 3 ? lista.filter((a) => sinTilde(a.nombre).startsWith(t)) : [];
+    return empieza.length === 1 ? empieza[0] : leerPersona(texto, lista);
   };
+  const agricultorEscrito = () => personaEscrita(agricultores);
   const quien = resolverQuien(quienTxt);
   const tipoQuien = quien?.tipo;
   const esVenta = tipoQuien === "venta";
@@ -344,9 +352,15 @@ export function CajaHoja({
     : cat ? (cat.tipo === "INGRESO" ? "INCOME" : "EXPENSE") : null;
   // Mientras escribe el concepto, «¿Para qué?» aparece solo (si la cajera no lo eligió a mano).
   useEffect(() => {
-    if (!conQuien || quienManual) return;
+    if (!conQuien) return;
+    if (quienManual) {
+      // 🚜 «Transporte» elegido de un toque: si lo escrito nombra una de sus máquinas, el gasto va a esa máquina.
+      if (quien?.tipo === "transporte" && !quien.id) { const d = detectarQuien(texto); if (d?.tipo === "transporte" && d.id) setQuienTxt(d.valor); }
+      return;
+    }
     if (op === "venta") setQuienTxt((detectarVenta(texto) ?? destinos.find((d) => d.tipo === "venta"))?.valor ?? "");
     else if (op === "arroz") setQuienTxt(agricultorEscrito()?.valor ?? "");
+    else if (op === "cobro") setQuienTxt(personaEscrita(porCobrar)?.valor ?? "");
     else if (op === "banco") setQuienTxt("");
     else setQuienTxt(detectarQuien(texto)?.valor ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -360,7 +374,7 @@ export function CajaHoja({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conCantidad, montoManual, totalOp]);
   const elegirOp = (o: Op) => {
-    setOp(o); setError(""); setQuienManual(false); setQuienTxt(""); setCatManual(false); opVisto.current = false;
+    setOp(o); setError(""); setQuienManual(false); setQuienTxt(""); setCatManual(false); opVisto.current = false; setRapido("");
     if (o !== "arroz" && o !== "compra") { if (opCant || opPrecio) { setOpCant(""); setOpPrecio(""); } if (!montoManual) setSalida(""); }
     enfocar("sujeto");
   };
@@ -580,7 +594,7 @@ export function CajaHoja({
     setQuienTxt(""); setQuienManual(false); setCatManual(false); setMontoManual(false); setPago(PAGO_GAVETA); setPideMaquina(null);
     setResponsable(""); setRespManual(false); setAcreedor(""); setActTxt(""); setCantTxt(""); setTarifaTxt(""); setCuadTxt("CUADRILLA");
     setCuadManual({ act: false, cant: false, tarifa: false }); setClienteTxt("CONSUMIDOR FINAL"); setFiado(false);
-    setOpCant(""); setOpPrecio(""); opVisto.current = false;
+    setOpCant(""); setOpPrecio(""); opVisto.current = false; setRapido("");
     enfocar("sujeto");
   };
 
@@ -650,6 +664,9 @@ export function CajaHoja({
     if (op === "arroz" && destino?.tipo !== "agricultor") {
       setError(`¿A qué agricultor? Elígelo de la lista del primer recuadro. Si es nuevo, créalo en «🌾 Arroz en cáscara».`); enfocar("sujeto"); return;
     }
+    if (op === "cobro" && destino?.tipo !== "cobro") {
+      setError("¿Quién paga? Elígelo de la lista del primer recuadro: solo salen los que deben."); enfocar("sujeto"); return;
+    }
     if (op === "venta" && destino?.tipo !== "venta") { setError("Elegiste Venta: en «¿Para qué?» tiene que ir una venta."); enfocar("quien"); return; }
     if (conQuien && !destino) { setError(`No hay «${quienTxt.trim()}» en ¿Para qué?. Elígelo de la lista.`); enfocar("quien"); return; }
     // Quien escribe rápido llega al monto antes de que la categoría aparezca en la celda: se calcula aquí también.
@@ -690,7 +707,7 @@ export function CajaHoja({
     if (t !== "cuadrilla" && !(monto > 0)) { setError(`Escribe el monto en ${nombreMonto}.`); enfocar(celdaMonto); return; }
     if (texto.length < 2) { setError("Escribe qué se hizo."); enfocar("concepto"); return; }
     const conDetalle = conCantidad && totalOp > 0 && Math.abs(totalOp - monto) < 0.005;
-    const descripcion = `${op === "arroz" && !concepto.trim() ? unir(sujeto, "Pago de arroz en cáscara") : texto}${conDetalle ? ` · ${numero(opCant)}${op === "arroz" ? " QQ" : ""} × $${numero(opPrecio)}` : ""}`;
+    const descripcion = `${op === "arroz" && !concepto.trim() ? unir(sujeto, "Pago de arroz en cáscara") : op === "cobro" && !concepto.trim() ? unir(sujeto, "Abono a su deuda") : texto}${conDetalle ? ` · ${numero(opCant)}${op === "arroz" ? " QQ" : ""} × $${numero(opPrecio)}` : ""}`;
     const base: HojaNueva = { movement: tipoFila, category: elegida?.codigo ?? "", amount: monto, description: descripcion, codigo: CODIGO, medio,
       destino: destino ?? undefined, fecha: fecha !== hoy ? fecha : undefined };
     if (t === "venta") {
@@ -733,6 +750,7 @@ export function CajaHoja({
       if (valor !== undefined) setSujeto(valor);
       if (op === "banco") { enfocar("entrada"); return; }
       if (op === "arroz" && t) { enfocar("salida"); return; }
+      if (op === "cobro" && t) { enfocar("entrada"); return; }
       if (concepto.trim()) { siguiente("concepto", undefined, t); return; }
       if (!t) { enfocar("concepto"); return; }
       // Quien escribe toda la línea en el primer recuadro («comida», «20 lb de 0,11») sigue como antes: pasa a «qué se hizo».
@@ -747,7 +765,7 @@ export function CajaHoja({
       const cTxt = valor ?? concepto;
       if (valor !== undefined && valor !== concepto) setConcepto(valor);
       const txt = unir(s, cTxt);
-      if (op === "venta" || op === "banco") { enfocar("entrada"); return; }
+      if (op === "venta" || op === "banco" || op === "cobro") { enfocar("entrada"); return; }
       if (op === "arroz") { enfocar("salida"); return; }
       const detectado = !quienManual ? detectarQuien(txt) : quien;
       if (detectado && !quienManual) setQuienTxt(detectado.valor);
@@ -813,14 +831,80 @@ export function CajaHoja({
     const vistos = new Set<string>(); const lista: Opcion[] = [];
     if (op === "arroz") return agricultores.map((a) => ({ valor: a.nombre, detalle: a.detalle }));
     if (op === "banco") return lista;
+    if (op === "cobro") return porCobrar.map((a) => ({ valor: a.nombre, detalle: a.detalle }));
     const poner = (valor: string, detalle?: string) => { const k = sinTilde(valor); if (k && !vistos.has(k)) { vistos.add(k); lista.push({ valor, detalle }); } };
     for (const m of maquinasPlanta) { poner(m.area, "área"); if (sinTilde(m.section) !== "otros") poner(`${m.section} ${m.area}`, "máquina"); }
     for (const r of reglas) if (r.quien) poner(r.quien, r.categoria_nombre ?? undefined);
     for (const k of catPorSujeto.keys()) poner(k.toUpperCase());
     return lista;
-  }, [maquinasPlanta, reglas, catPorSujeto, op, agricultores]);
+  }, [maquinasPlanta, reglas, catPorSujeto, op, agricultores, porCobrar]);
   const opcionesQuien = useMemo(() => destinos.map((d) => ({ valor: d.valor, detalle: d.detalle, tono: d.tipo === "propio" ? "" : d.tipo === "socio" || SIEMPRE_ENTRADA.has(d.tipo) ? "is-in" : "is-out" })), [destinos]);
   const opcionesActividad = useMemo(() => actividades.map((a) => ({ valor: etiquetaActividad(a) })), [actividades]);
+
+  // ⚡ Atajos de lo más frecuente (pedido del dueño 2026-12-03): un toque llena la fila como si se hubiera escrito y la hoja
+  //    sigue igual (Enter de casilla en casilla, el monto guarda, Esc limpia). Solo salen los que existen en esta caja.
+  const enfocarAlFinal = (celda: Celda) => setTimeout(() => {
+    const el = refs.current[celda];
+    if (!el || el.disabled) return;
+    el.focus(); const n = el.value.length; el.setSelectionRange(n, n);
+  }, 0);
+  const polvillo = useMemo(() => productos.find((p) => /polvillo/i.test(p.label)), [productos]);
+  const conCat = (codigo: string) => (codigosCat.has(codigo) ? codigo : null);
+  // Cada atajo empieza una fila limpia (como Esc, sin cambiar la fecha) con su tipo de operación.
+  const empezar = (clave: string, o: Op) => { limpiar(); elegirOp(o); setRapido(clave); };
+  // Lo de siempre: queda escrito el rubro, la categoría fija (si tiene) y el cursor donde falta el dato.
+  const preparar = (clave: string, txt: string, codigo: string | null, foco: Celda) => {
+    empezar(clave, "");
+    setConcepto(txt);
+    // Con el rubro fijo, lo que se escriba al lado no lo vuelve otra cosa («comida cuadrilla» sigue siendo comida). Gasolina y
+    // reparación sí dejan que la hoja reconozca la máquina (de la planta o de Transporte).
+    if (codigo) { setCatTxt(nombreCat.get(codigo) ?? ""); setCatManual(true); setQuienTxt(""); setQuienManual(true); }
+    if (foco === "concepto") enfocarAlFinal("concepto"); else enfocar(foco);
+  };
+  const operativo = conCat("GASTO_OPERATIVO") ?? conCat("GASTOS_VARIOS");
+  const rapidos: Array<{ clave: string; icono: string; texto: string; ayuda: string; sujeto?: string; usar: () => void }> = [
+    ...(porCobrar.length ? [{ clave: "cobro", icono: "📥", texto: "Cobro de deuda", ayuda: "Un cliente abona lo que debe: elige quién paga (salen solo los que deben) y escribe cuánto",
+      usar: () => empezar("cobro", "cobro") }] : []),
+    ...(agricultores.length ? [{ clave: "arroz", icono: "🌾", texto: "Pago a agricultor", ayuda: "Lo que se le debe a un agricultor: se paga primero su deuda y lo que pase queda de anticipo",
+      usar: () => empezar("arroz", "arroz") }] : []),
+    ...(onFomentos ? [{ clave: "fomento", icono: "🌱", texto: "Fomento", ayuda: "Entregar fomento o recibir su abono: abre el panel de Fomentos",
+      usar: () => onFomentos() }] : []),
+    ...(polvillo && destinos.some((x) => x.tipo === "venta") ? [{ clave: "polvillo", icono: "🟤", texto: "Polvillo", ayuda: "Venta de polvillo: escribe cuánto (1 qq · 20 lb · $10) y el monto sale solo",
+      usar: () => { empezar("polvillo", "venta"); setConcepto(`${polvillo.label.toLowerCase()} `); enfocarAlFinal("concepto"); } }] : []),
+    ...(conCat("SERVICIO_BASCULA") ? [{ clave: "bascula", icono: "⚖️", texto: "Báscula", ayuda: "Cobro del servicio de báscula (entrada)",
+      usar: () => preparar("bascula", "Báscula ", "SERVICIO_BASCULA", "concepto") }] : []),
+    ...(conCat("ALIMENTACION") ? [
+      { clave: "comida", icono: "🍽️", texto: "Comida", ayuda: "Alimentación (salida)", usar: () => preparar("comida", "Comida ", "ALIMENTACION", "concepto") },
+      { clave: "agua", icono: "💧", texto: "Agua / hielo", ayuda: "Alimentación (salida)", usar: () => preparar("agua", "Agua / hielo ", "ALIMENTACION", "concepto") }
+    ] : []),
+    ...(conCat("GASTOS_FIAT") || conCat("GASOLINA_MONTACARGA") ? [{ clave: "gasolina", icono: "⛽", texto: "Gasolina", sujeto: "¿Qué vehículo o máquina?",
+      ayuda: "Escribe el vehículo o la máquina: la categoría sale sola (montacarga, vehículos, Transporte)", usar: () => preparar("gasolina", "Gasolina", null, "sujeto") }] : []),
+    ...(hayPlanta || destinos.some((x) => x.tipo === "transporte" && x.id) ? [{ clave: "reparacion", icono: "🔧", texto: "Reparación", sujeto: "¿Qué máquina?",
+      ayuda: "Mantenimiento de una máquina: queda en su hoja de vida (de la planta o de Transporte)", usar: () => preparar("reparacion", "Reparación", null, "sujeto") }] : []),
+    ...(operativo ? [{ clave: "operativo", icono: "🧾", texto: operativo === "GASTO_OPERATIVO" ? "Gastos operativos" : "Gastos varios", ayuda: `${nombreCat.get(operativo) ?? ""} (salida)`,
+      usar: () => preparar("operativo", "", operativo, "concepto") }] : [])
+  ];
+  const sujetoRapido = rapidos.find((r) => r.clave === rapido)?.sujeto;
+
+  // 🏷️ ¿De quién es? (pedido del dueño 2026-12-03): en la caja de la Matriz se ve y se cambia de un toque si el gasto es de
+  //    la piladora, de Transporte y Cosechadora o de un socio. Es lo mismo que «¿Para qué?», más a la vista.
+  const asignables = useMemo(() => {
+    const propio = destinos.find((x) => x.tipo === "propio");
+    const transporte = destinos.find((x) => x.tipo === "transporte" && !x.id);
+    const deSocios = destinos.filter((x) => x.tipo === "socio");
+    if (!propio || (!transporte && !deSocios.length)) return [];
+    return [
+      { clave: "propio", texto: "🏭 Piladora", d: propio, ayuda: `Gasto de esta caja (${propio.valor})` },
+      ...(transporte ? [{ clave: "transporte", texto: "🚜 Transporte", d: transporte, ayuda: "Gasto de Transporte y Cosechadora: lo paga esta caja y queda por cobrar (o se cruza)" }] : []),
+      ...deSocios.map((x) => ({ clave: `socio:${x.id}`, texto: x.valor, d: x, ayuda: `Gasto de ${x.valor.replace(/^🤝\s*/, "")}: lo paga esta caja y se le cobra` }))
+    ];
+  }, [destinos]);
+  const asignado = !quien ? "" : quien.tipo === "propio" || quien.tipo === "planta" ? "propio" : quien.tipo === "transporte" ? "transporte" : quien.tipo === "socio" ? `socio:${quien.id}` : "";
+  const verAsignar = asignables.length > 0 && !esRetiro && op !== "venta" && op !== "arroz" && op !== "cobro" && tipo !== "INCOME";
+  const asignar = (a: { clave: string; d: HojaDestino }) => {
+    if (a.clave === asignado) return;
+    setQuienTxt(a.d.valor); setQuienManual(true); setError(""); setPideMaquina(null);
+  };
   const opcionesCliente = useMemo(() => clientes.map((c) => ({ valor: c })), [clientes]);
 
   // Columna «¿De quién?» de lo ya registrado: Transporte (gasto que pagó esta caja), un socio, o el banco.
@@ -874,19 +958,20 @@ export function CajaHoja({
                 <input type="date" value={fecha} max={hoy} min={abiertaEl ? diaEc(new Date(abiertaEl)) : undefined}
                   className={fecha !== hoy ? "is-otra" : ""} aria-label="Fecha del movimiento" title="Cambia la fecha si el movimiento es de un día anterior"
                   onChange={(e) => setFecha(e.target.value || hoy)} />
-                <select className="cjh-op" value={op} aria-label="Tipo de operación" title="Qué vas a registrar. Con el cuadro elegido, escribe del 1 al 5"
+                <select className="cjh-op" value={op} aria-label="Tipo de operación" title="Qué vas a registrar. Con el cuadro elegido, escribe del 1 al 6"
                   onChange={(e) => elegirOp(e.target.value as Op)}>
                   {OPS.filter((o) => (o.clave !== "venta" || destinos.some((d) => d.tipo === "venta")) && (o.clave !== "arroz" || agricultores.length > 0)
-                    && (o.clave !== "banco" || retiroBanco)).map((o) => <option key={o.clave} value={o.clave}>{o.texto}</option>)}
+                    && (o.clave !== "banco" || retiroBanco) && (o.clave !== "cobro" || porCobrar.length > 0)).map((o) => <option key={o.clave} value={o.clave}>{o.texto}</option>)}
                 </select>
               </td>
               <td>
                 <div className="cjh-dos">
-                  <CeldaSugerida inputRef={(el) => { refs.current.sujeto = el; }} value={sujeto} opciones={opcionesSujeto} minimo={1} elegirPrimera={false}
-                    placeholder={op === "arroz" ? "¿Qué agricultor?" : op === "venta" ? "Cliente (si no, Enter)" : op === "compra" ? "¿A quién se compra?" : op === "banco" ? "¿De qué banco? (opcional)" : "¿Quién o qué? Ej: Danny · Secadora 3"} disabled={false} ariaLabel="Cliente, persona o máquina"
+                  <CeldaSugerida inputRef={(el) => { refs.current.sujeto = el; }} value={sujeto} opciones={opcionesSujeto} minimo={op === "cobro" ? 0 : 1} elegirPrimera={false}
+                    placeholder={op === "arroz" ? "¿Qué agricultor?" : op === "venta" ? "Cliente (si no, Enter)" : op === "compra" ? "¿A quién se compra?" : op === "banco" ? "¿De qué banco? (opcional)"
+                      : op === "cobro" ? "¿Quién paga? (salen los que deben)" : sujetoRapido ?? "¿Quién o qué? Ej: Danny · Secadora 3"} disabled={false} ariaLabel="Cliente, persona o máquina"
                     onChange={setSujeto} onEnter={(v) => siguiente("sujeto", v)} onEscape={limpiarTodo} />
                   <CeldaSugerida inputRef={(el) => { refs.current.concepto = el; }} value={concepto} opciones={opcionesConcepto} minimo={2} elegirPrimera={false}
-                    placeholder={op === "arroz" ? "Detalle (opcional)" : op === "venta" ? "¿Qué se vendió? Ej: 20 lb de 0,11" : op === "compra" ? "¿Qué se compró?" : op === "banco" ? "Detalle (opcional): cajero, cheque, papeleta…" : "¿Qué se hizo? Ej: reparación · cambio de bandas · comida"} disabled={false} ariaLabel="Concepto o descripción"
+                    placeholder={op === "arroz" || op === "cobro" ? "Detalle (opcional)" : op === "venta" ? "¿Qué se vendió? Ej: 20 lb de 0,11" : op === "compra" ? "¿Qué se compró?" : op === "banco" ? "Detalle (opcional): cajero, cheque, papeleta…" : "¿Qué se hizo? Ej: reparación · cambio de bandas · comida"} disabled={false} ariaLabel="Concepto o descripción"
                     onChange={setConcepto} onEnter={(v) => siguiente("concepto", v)} onEscape={limpiarTodo} />
                 </div>
                 <div className="cjh-nueva__tags">
@@ -942,6 +1027,32 @@ export function CajaHoja({
                 <button type="button" className="cjh-guardar" onClick={() => { guardar(); }}>Guardar ↵</button>
               </td>
             </tr>
+            {(rapidos.length > 0 || verAsignar) && (
+              <tr className="cjh-atajos">
+                <td colSpan={6}>
+                  <div className="cjh-atajos__fila">
+                    {rapidos.length > 0 && (
+                      <div className="cjh-atajos__grupo" role="group" aria-label="Atajos de lo más frecuente">
+                        <span className="cjh-atajos__titulo">⚡ Rápido</span>
+                        {rapidos.map((r) => (
+                          <button key={r.clave} type="button" className={`cjh-rap ${rapido === r.clave ? "is-on" : ""}`} title={r.ayuda}
+                            onMouseDown={(e) => e.preventDefault()} onClick={r.usar}>{r.icono} {r.texto}</button>
+                        ))}
+                      </div>
+                    )}
+                    {verAsignar && (
+                      <div className="cjh-atajos__grupo cjh-atajos__de" role="radiogroup" aria-label="¿De quién es el gasto?">
+                        <span className="cjh-atajos__titulo">¿De quién es?</span>
+                        {asignables.map((a) => (
+                          <button key={a.clave} type="button" role="radio" aria-checked={asignado === a.clave} className={`cjh-rap cjh-rap--de ${asignado === a.clave ? "is-on" : ""}`}
+                            title={a.ayuda} onMouseDown={(e) => e.preventDefault()} onClick={() => asignar(a)}>{a.texto}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            )}
             {/* Lo poco que falta según lo que sea: debajo de la misma fila, sin cambiar de pantalla. */}
             {(conCantidad || esVenta || esCuadrilla || esFondo || conCredito || tipoQuien === "agricultor" || tipoQuien === "cobro" || tipoQuien === "pago") && (
               <tr className="cjh-extra">
@@ -1093,7 +1204,8 @@ export function CajaHoja({
               const quienTag = maqTxt && (!quienMov || quienMov.startsWith("🔧")) ? maqTxt : quienMov;
               const maqEnTag = !!maqTxt && quienTag === maqTxt;
               const textoCompleto = m.description || etiquetaCat(m.category);
-              const textoFila = detalleCorto(textoCompleto);
+              // El socio ya sale en su etiqueta 🤝: «Gasto de ROVINSON: …» queda solo en lo que fue.
+              const textoFila = detalleCorto(m.category === "GASTO_POR_SOCIO" ? textoCompleto.replace(/^Gasto de [^:]{2,40}: /, "") : textoCompleto);
               return (
                 <tr key={m.id} className={`${entra ? "is-in" : "is-out"} ${anulado ? "is-anulado" : ""} ${esAnulacion ? "is-reverso" : ""} ${origen ? "is-externo" : ""} ${nuevos.has(m.id) ? "is-nuevo" : ""}`}>
                   <td className="cjh-fecha">{fechaCorta(m.created_at)}</td>
