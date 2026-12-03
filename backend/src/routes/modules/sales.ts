@@ -106,6 +106,9 @@ const retailSaleInputSchema = z.object({
   // «¿De quién es el arroz?»: la caja (casi siempre la Matriz) vende arroz de OTRO socio. La venta y el inventario son
   // de ese socio; el dinero entra a esta caja (COBRO_POR_SOCIO) y esta caja queda debiéndoselo (cobro_por_socio).
   dueno_id: z.string().uuid().optional(),
+  // 💵 La plata la recibió el DUEÑO del arroz en persona (pedido del dueño 2026-12-03: «se me fue a CEYRO pero la cobró
+  // STALYN»): la venta entra a la caja abierta de ese socio como suya y nadie le debe nada a nadie. Solo de contado.
+  cobra_dueno: z.boolean().optional(),
   // 📝 FIADO (pedido del dueño 2026-10-21): cuánto pagó ahora. Sin dato = pagó todo (contado). Si es menos, la venta
   // queda a crédito y lo que falta es Por Cobrar del DUEÑO del arroz a esa persona (lo pagado entra a esta caja).
   pagado: z.number().nonnegative().max(100000000).optional(),
@@ -510,6 +513,9 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
   if (body.por_asignar && (dueno || body.a_cuenta)) {
     throw new ApiError(400, "«Decidir después» no se carga a la cuenta de la persona: para eso elige de quién es el arroz.");
   }
+  if (body.cobra_dueno && (!dueno || body.a_cuenta || body.por_asignar || aCredito)) {
+    throw new ApiError(400, "«La recibió el dueño» es solo para una venta de contado de arroz de otro socio.");
+  }
   const pagoBanco = round2(Number(body.pago_banco ?? 0));
   if (pagoBanco > 0) {
     if (body.a_cuenta) throw new ApiError(400, "Una venta a su cuenta no entra a la caja: no lleva transferencia.");
@@ -520,13 +526,15 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
     body.medio = "EFECTIVO"; // todo entra primero en efectivo; luego la parte del banco pasa al banco
   }
   const result = await inTransaction(async (client) => {
-    const fechaVenta = await fechaValidaDeCaja(client, body.cash_register_id, body.fecha);
-    if (pagoBanco > 0) await prepararCajaParaTransferencia(client, body.cash_register_id);
-    const hecha = await ventaDetalleSegunPago(client);
-    if (pagoBanco > 0) await pasarParteAlBanco(client, body.cash_register_id, pagoBanco, hecha, req as AuthenticatedRequest);
+    // La caja donde entra la plata: esta, o la del dueño del arroz si la recibió él.
+    const cajaCobro = body.cobra_dueno && dueno ? await cajaAbiertaDelSocio(client, req as AuthenticatedRequest, dueno) : body.cash_register_id;
+    const fechaVenta = await fechaValidaDeCaja(client, cajaCobro, body.fecha);
+    if (pagoBanco > 0) await prepararCajaParaTransferencia(client, cajaCobro);
+    const hecha = await ventaDetalleSegunPago(client, cajaCobro);
+    if (pagoBanco > 0) await pasarParteAlBanco(client, cajaCobro, pagoBanco, hecha, req as AuthenticatedRequest);
     // Otro día: el dinero, la venta y su salida de inventario quedan en ese día.
     if (fechaVenta) {
-      await fecharMovimientosDeCaja(client, body.cash_register_id, fechaVenta);
+      await fecharMovimientosDeCaja(client, cajaCobro, fechaVenta);
       const dia = "($2::date + (now() AT TIME ZONE 'America/Guayaquil')::time) AT TIME ZONE 'America/Guayaquil'";
       await client.query(`UPDATE sales SET created_at = ${dia} WHERE id = $1 AND created_at = now()`, [hecha.id, fechaVenta]);
       await client.query(`UPDATE inventory_movements SET created_at = ${dia} WHERE reference_type = 'sales' AND reference_id = $1 AND created_at = now()`, [hecha.id, fechaVenta]);
@@ -536,11 +544,35 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
   });
   res.status(201).json(result);
 
-  async function ventaDetalleSegunPago(client: PoolClient) {
+  async function ventaDetalleSegunPago(client: PoolClient, cajaCobro: string) {
     if (body.por_asignar) return await ventaDetallePorAsignar(client, req as AuthenticatedRequest, body, lineas, aCredito);
     if (body.a_cuenta) return await ventaDetalleACuenta(client, req as AuthenticatedRequest, body, dueno, lineas);
     if (aCredito) return await ventaDetalleFiada(client, req as AuthenticatedRequest, body, dueno, lineas);
     const nombres = nombresDe(lineas);
+    if (dueno && body.cobra_dueno) {
+      // 💵 La recibió el dueño: venta normal suya, en su caja. Esta caja no cobra ni queda debiendo.
+      const socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1", [dueno])).rows[0];
+      const cajero = (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "la Matriz";
+      const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1", [cajaCobro])).rows[0];
+      const medio = caja?.tipo === "BANCO" ? "BANCO" : caja?.tipo === "MIXTO" ? (body.medio ?? "EFECTIVO") : "EFECTIVO";
+      const cliente = await resolverClienteVentaDetalle(client, body.buyer, dueno);
+      const venta = await crearVenta(client, dueno, {
+        customer_id: cliente.id,
+        cash_register_id: cajaCobro,
+        payment_method: medio === "BANCO" ? "TRANSFER" : "CASH",
+        sack_weight_lb: 100,
+        medio,
+        description: `Venta detalle ${nombres} · ${cliente.full_name} (la plata la recibió ${socio?.name ?? "el dueño"}; la anotó ${cajero})`,
+        items: itemsDe(lineas)
+      }, { permitirNegativo: true });
+      await notificar(client, {
+        accionistaId: dueno, tipo: "PAGO",
+        titulo: `${cajero} anotó una venta tuya`,
+        mensaje: `${cajero} anotó la venta de ${nombres} a ${cliente.full_name} por ${dinero(Number(venta.total_amount))}: la plata la recibiste tú y entró a tu caja.`,
+        monto: Number(venta.total_amount), referenciaTipo: "sales", referenciaId: venta.id
+      });
+      return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, dueno: socio?.name, cobro_dueno: true };
+    }
     if (dueno) {
       await exigirCajaAbiertaDelAccionista(client, body.cash_register_id, accionistaId);
       const socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1 AND is_active = true", [dueno])).rows[0];
@@ -595,6 +627,21 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
     return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name };
   }
 }));
+
+// 💵 Caja abierta del socio dueño del arroz, cuando la plata la recibió él (el que anota necesita acceso a su cuenta).
+async function cajaAbiertaDelSocio(client: PoolClient, req: AuthenticatedRequest, socioId: string): Promise<string> {
+  const socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1 AND is_active = true", [socioId])).rows[0];
+  if (!socio) throw new ApiError(404, "El socio dueño del arroz no existe o está inactivo.");
+  if (req.user?.role_name !== "ADMINISTRADOR") {
+    const acceso = await client.query("SELECT 1 FROM user_accionistas WHERE user_id = $1 AND accionista_id = $2", [req.user?.id ?? null, socioId]);
+    if (!acceso.rowCount) throw new ApiError(403, `No tienes acceso a la caja de ${socio.name}: elige «Entró a esta caja» o pide al administrador.`);
+  }
+  const caja = (await client.query(
+    "SELECT id FROM cash_registers WHERE accionista_id = $1 AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1", [socioId]
+  )).rows[0];
+  if (!caja) throw new ApiError(409, `${socio.name} no tiene la caja abierta: ábrela para anotar la plata que recibió.`);
+  return String(caja.id);
+}
 
 // 💵🏦 Pago repartido: la caja tiene que llevar efectivo y banco. Una caja solo de efectivo pasa a mixta (como cuando
 // entra un cobro por transferencia); una caja solo de banco no recibe efectivo.

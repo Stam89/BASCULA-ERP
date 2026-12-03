@@ -9298,7 +9298,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const porAsignar = esMatrizActiva && ventaDetalleDueno === "POR_ASIGNAR";
     const duenoVenta = esMatrizActiva && ventaDetalleDueno && !porAsignar && sociosDelGasto.some((a) => a.id === ventaDetalleDueno) ? ventaDetalleDueno : undefined;
     type ACuenta = { tipo: "AGRICULTOR"; aplicado: number; anticipo: number; total: number; de: string } | { tipo: "FOMENTO"; fomento: string; total: number; de: string };
-    let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta };
+    let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; cobro_dueno?: boolean; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta };
     try {
       // 💵🏦 Pago repartido: lo cobrado entra en efectivo y la parte de la transferencia pasa al banco (no se pregunta).
       exigirMedio(cajaEsMixta && v.pagado !== 0 && !v.pago_banco);
@@ -9308,6 +9308,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
           : undefined,
         a_cuenta: v.a_cuenta,
         dueno_id: duenoVenta,
+        cobra_dueno: duenoVenta && v.cobra_dueno ? true : undefined,
         por_asignar: porAsignar || undefined,
         pagado: v.pagado,
         pago_banco: v.pago_banco,
@@ -9343,7 +9344,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       (porAsignar ? " · 🕒 por asignar: al cierre decide de quién es el arroz" : "") +
       (v.pago_banco ? ` · 💵 ${money(Math.round(((cr ? cr.pagado : v.total) - v.pago_banco) * 100) / 100)} en efectivo y 🏦 ${money(v.pago_banco)} por transferencia` : "") +
       (cr ? ` · 📝 ${cr.pagado > 0 ? `pagó ${money(cr.pagado)} y ` : ""}queda debiendo ${money(cr.debe)} a ${cr.de} (Por Cobrar)` : "") +
-      (venta.dueno ? ` · arroz de ${venta.dueno}: salió de su inventario${(venta.se_lo_debes ?? 0) > 0 ? ` y le debes ${money(venta.se_lo_debes ?? 0)}` : ""}` : ""), "success");
+      (venta.dueno && venta.cobro_dueno ? ` · arroz de ${venta.dueno}: salió de su inventario y la plata entró a SU caja` : "") +
+      (venta.dueno && !venta.cobro_dueno ? ` · arroz de ${venta.dueno}: salió de su inventario${(venta.se_lo_debes ?? 0) > 0 ? ` y le debes ${money(venta.se_lo_debes ?? 0)}` : ""}` : ""), "success");
     // Ticket térmico 80mm (comprobante de mostrador): las libras que se entregan (el cálculo ya las deja enteras por dólares).
     const lbTicket = (n: number) => String(Math.round(n * 1000) / 1000);
     // 🖨️ «Al imprimir» (Impresoras): directo, preguntar antes o no imprimir; lo resuelve imprimirDocumento.
@@ -25542,6 +25544,7 @@ Motivo (obligatorio):`, ""));
               onVerDetalle={verDetalleAgricultor}
               cajaAbierta={dashboard.current_cash_register ? { id: dashboard.current_cash_register.id, tipo: dashboard.current_cash_register.tipo ?? "EFECTIVO" } : null}
               puedeCorregir={canAnular}
+              otrosPagadores={accionistas.filter((a) => a.id !== activeAccionistaId && (a.tipo === "SOCIO" || a.tipo === "MATRIZ")).map((a) => ({ id: a.id, name: a.name }))}
               imprimirFila={async (f) => {
                 // 🖨️ Liquidación: su hoja con el saldo que le queda. Deuda suelta: recibo con su saldo.
                 if (f.liquidation_id && puedeLeerLiquidaciones) { await imprimirHojaDeCuenta(f.liquidation_id); return; }

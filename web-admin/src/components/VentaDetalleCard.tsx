@@ -48,6 +48,8 @@ export type VentaDetalleRegistro = VentaDetalleCalculo & {
   pago_banco?: number;
   /** 📅 Día de la venta si no es hoy (YYYY-MM-DD; pedido del dueño 2026-12-03: ventas de ayer sin registrar). */
   fecha?: string;
+  /** 💵 Arroz de otro socio y la plata la recibió ÉL (entra a su caja; nadie le debe a nadie). Solo de contado. */
+  cobra_dueno?: boolean;
 };
 
 const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
@@ -107,6 +109,9 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const [totalTxt, setTotalTxt] = useState<string | null>(null);
   // 📅 Día de la venta (vacío = hoy). Se queda puesto para pasar varias ventas del mismo día.
   const [fecha, setFecha] = useState("");
+  // 💵 ¿Quién recibió la plata? (arroz de otro socio): false = esta caja, true = el dueño del arroz.
+  const [cobraDueno, setCobraDueno] = useState(false);
+  useEffect(() => { setCobraDueno(false); }, [dueno]);
   const enviandoRef = useRef(false); // candado contra el doble Enter
   const productoRef = useRef<HTMLSelectElement>(null);
   const cantidadRef = useRef<HTMLInputElement>(null);
@@ -225,6 +230,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         ...(pagadoAhora !== undefined ? { pagado: pagadoAhora } : {}),
         ...(pagoBanco > 0 ? { pago_banco: pagoBanco } : {}),
         ...(otroDia ? { fecha } : {}),
+        ...(cobraDueno && dueno && dueno !== "POR_ASIGNAR" && formaPago === "todo" ? { cobra_dueno: true } : {}),
         comprador: {
           full_name: persona?.full_name ?? nombreCliente,
           ...(persona?.customer_id ? { customer_id: persona.customer_id } : {}),
@@ -244,6 +250,10 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         setConTransferencia(false);
         setBancoTxt("");
         setLineas([]);
+        // La fecha y «quién recibió la plata» son de ESTA venta: la próxima empieza en hoy y en esta caja
+        // (2026-12-03: una venta de hoy quedó con la fecha de ayer porque la fecha se quedaba puesta).
+        setFecha("");
+        setCobraDueno(false);
         productoRef.current?.focus();
       }
     } finally {
@@ -416,12 +426,27 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
               cliente pasa a ese socio.
             </small>
           )}
-          {dueno && dueno !== "POR_ASIGNAR" && (
-            <small className="cj-dequien__info">
-              El arroz sale del inventario de <b>{duenos.find((a) => a.id === dueno)?.name}</b> y la venta es suya. Lo que pague entra a esta caja y
-              {" "}{duenoPropio} se lo queda debiendo (Por Cobrar de {duenos.find((a) => a.id === dueno)?.name}).
-            </small>
-          )}
+          {dueno && dueno !== "POR_ASIGNAR" && (() => {
+            const socio = duenos.find((a) => a.id === dueno)?.name ?? "el socio";
+            const puede = formaPago === "todo";
+            const suyo = cobraDueno && puede;
+            return (
+              <>
+                <span className="cj-dequien__tit">¿Quién recibió la plata?</span>
+                <div className="cj-dequien__ops">
+                  <button type="button" className={`cj-dequien__op ${!suyo ? "is-on" : ""}`} onClick={() => setCobraDueno(false)}>💵 Entró a esta caja ({duenoPropio})</button>
+                  <button type="button" className={`cj-dequien__op ${suyo ? "is-on" : ""}`} disabled={!puede}
+                    title={puede ? undefined : "Solo cuando paga todo de contado"} onClick={() => setCobraDueno(true)}>💵 La recibió {socio}</button>
+                </div>
+                <small className="cj-dequien__info">
+                  {suyo
+                    ? <>El arroz sale del inventario de <b>{socio}</b> y la plata entra a <b>la caja de {socio}</b>, como venta suya. {duenoPropio} no cobra ni le debe nada.</>
+                    : <>El arroz sale del inventario de <b>{socio}</b> y la venta es suya. Lo que pague entra a esta caja y
+                      {" "}{duenoPropio} se lo queda debiendo (Por Cobrar de {socio}).</>}
+                </small>
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -498,7 +523,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             onChange={(e) => setFecha(e.target.value === hoy ? "" : e.target.value)} />
         </label>
         {otroDia
-          ? <small>Se registra con fecha <b>{diaCorto(fecha)}</b> (queda puesta para la próxima). <button type="button" className="btnGhost" onClick={() => setFecha("")}>Volver a hoy</button></small>
+          ? <small>Se registra con fecha <b>{diaCorto(fecha)}</b> (solo esta venta; la próxima vuelve a hoy). <button type="button" className="btnGhost" onClick={() => setFecha("")}>Volver a hoy</button></small>
           : <small>Hoy. Si la venta fue otro día, cámbiala aquí.</small>}
       </div>
 

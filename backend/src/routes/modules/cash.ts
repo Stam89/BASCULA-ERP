@@ -1905,14 +1905,26 @@ cashRouter.get("/registers/:id/export-excel", asyncRoute(async (req, res) => {
 }));
 
 // ── 📊 Matriz mensual de Cuentas por Pagar a Agricultores (pedido del dueño 2026-11-12: «como mi Excel, mes a mes») ──
+// 📅 Fecha de la fila (pedido del dueño 2026-12-03: «fue una cáscara del mes pasado pero me aparece en diciembre»): si
+// la liquidación salió de un ticket de báscula, el día en que se PESÓ (el ticket del 30/11 ingresado el 01/12 es de
+// noviembre); si no, el día en que nació la cuenta. Nunca después de ese día.
+const FECHA_FILA_CXP = `LEFT JOIN LATERAL (
+         SELECT LEAST((ap.created_at AT TIME ZONE 'America/Guayaquil')::date, (
+                  SELECT to_date(split_part(ms.raw_payload->>'fecha', ' ', 1), 'DD/MM/YYYY')
+                    FROM mobile_synced_tickets ms
+                   WHERE l.weighing_ticket_id IS NOT NULL AND ms.weighing_ticket_id = l.weighing_ticket_id
+                     AND ms.raw_payload->>'fecha' ~ '^\\d{1,2}/\\d{1,2}/\\d{4}'
+                   LIMIT 1)) AS dia
+       ) fl ON true`;
 // Las pestañas de la matriz (como las hojas del Excel): cada mes con cuentas de agricultores, más el mes en curso.
 cashRouter.get("/payables/matriz-meses", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
   const r = await pool.query(
-    `SELECT to_char(ap.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM') AS mes, count(*)::int AS filas,
+    `SELECT to_char(fl.dia, 'YYYY-MM') AS mes, count(*)::int AS filas,
             COALESCE(SUM(ap.balance), 0)::float AS saldo
        FROM accounts_payable ap
        LEFT JOIN liquidations l ON l.id = ap.liquidation_id
+       ${FECHA_FILA_CXP}
       WHERE ap.accionista_id = $1 AND ap.farmer_id IS NOT NULL AND ap.status::text <> 'CANCELLED'
         AND COALESCE(ap.reference_type, '') NOT IN ('retencion_matriz', 'campo_servicio', 'fomento_cruce')
         AND (l.id IS NULL OR l.cancelled_at IS NULL)
@@ -1957,7 +1969,7 @@ async function filasPorPagarAgricultores(accionistaId: string | undefined, filtr
   const agricultor = "farmerId" in filtro ? filtro.farmerId : null;
   const soloPendientes = "farmerId" in filtro ? !filtro.todas : false;
   const filas = (await pool.query(
-    `SELECT ap.id, to_char(ap.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha,
+    `SELECT ap.id, to_char(fl.dia, 'YYYY-MM-DD') AS fecha,
             ap.farmer_id, f.full_name AS agricultor, ap.reference_type, ap.description,
             ap.amount::float AS monto, ap.balance::float AS saldo, ap.status::text AS estado,
             l.liquidation_number, COALESCE(w.rice_type, lo.rice_type) AS tipo_cascara, lo.lot_code,
@@ -1997,6 +2009,7 @@ async function filasPorPagarAgricultores(accionistaId: string | undefined, filtr
        LEFT JOIN lots lo ON lo.id = l.lot_id
        LEFT JOIN weighing_tickets w ON w.id = l.weighing_ticket_id
        LEFT JOIN cxp_rubros rb ON rb.payable_id = ap.id
+       ${FECHA_FILA_CXP}
        -- Flete y cosechadora de Transporte (campo_servicios nacidos de la liquidación o, en una deuda del Excel, de los
        -- descuentos puestos a mano): cuánto y cuánto le falta cobrar.
        LEFT JOIN LATERAL (
@@ -2027,12 +2040,11 @@ async function filasPorPagarAgricultores(accionistaId: string | undefined, filtr
       WHERE ap.accionista_id = $1 AND ap.status::text <> 'CANCELLED'
         AND COALESCE(ap.reference_type, '') NOT IN ('retencion_matriz', 'campo_servicio', 'fomento_cruce')
         AND (l.id IS NULL OR l.cancelled_at IS NULL)
-        AND ($2::text IS NULL OR (ap.created_at >= ($2 || '-01')::date::timestamp AT TIME ZONE 'America/Guayaquil'
-             AND ap.created_at < (($2 || '-01')::date + interval '1 month')::timestamp AT TIME ZONE 'America/Guayaquil'))
+        AND ($2::text IS NULL OR (fl.dia >= ($2 || '-01')::date AND fl.dia < (($2 || '-01')::date + interval '1 month')::date))
         AND ($3::uuid IS NULL OR ap.farmer_id = $3::uuid)
         AND (NOT $4::boolean OR ap.balance > 0.005)
       -- Por mes: por lote (como el Excel). De un agricultor: por fecha, del lote más viejo al más nuevo.
-      ORDER BY (CASE WHEN $3::uuid IS NULL THEN NULL ELSE ap.created_at END) NULLS FIRST,
+      ORDER BY (CASE WHEN $3::uuid IS NULL THEN NULL ELSE fl.dia END) NULLS FIRST,
                (lo.lot_code IS NULL), NULLIF(regexp_replace(split_part(COALESCE(lo.lot_code, ''), '-', 1), '\\D', '', 'g'), '')::int NULLS LAST,
                lo.lot_code, ap.created_at, f.full_name, ap.id`,
     [accionistaId, mes, agricultor, soloPendientes]
@@ -2197,7 +2209,9 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
       await assertCajaDelAccionista(client, body.cash_register_id, accionistaId);
       cajaId = body.cash_register_id;
     }
-    await avisarSobregiro(client, cajaId, body.amount, req);
+    // 🏦 El otro socio lo pagó por transferencia y su caja es solo de efectivo: no sale de su gaveta (pagado con banco).
+    const pagadorConBanco = !!pagador && pagador.caja_tipo === "EFECTIVO" && body.medio_pago === "BANCO";
+    if (!pagadorConBanco) await avisarSobregiro(client, cajaId, body.amount, req);
     const cuentas = await client.query(
       `SELECT ap.*, f.full_name AS farmer_name
        FROM accounts_payable ap
@@ -2270,6 +2284,9 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
          (cash_register_id, movement, category, reference_type, reference_id, amount, description)
          VALUES ($1, 'EXPENSE', $2, 'accounts_payable', $3, $4, $5) RETURNING id`,
         [cajaId, categoriaDePagoCxP(primera), primera.id, body.amount, `Pago a ${aQuien}${coment}`]);
+    if (pagadorConBanco) {
+      await registrarPagoConBanco(client, { cajaId, gastoId: String(mov.rows[0].id), monto: body.amount, concepto: `Pago por ${socio}: ${aQuien}${coment}`, userId: req.user?.id ?? null });
+    }
     // Desglose: cuánto se abonó a cada cuenta (al anular el pago, TODAS vuelven a deber lo suyo).
     for (const d of desglose) {
       await client.query(
@@ -2372,7 +2389,72 @@ cashRouter.post("/payables/:id/corregir-abono", requirePermiso("ANULAR"), asyncR
   res.json(out);
 }));
 
+// 🤝 Pago EN DOS PARTES (pedido del dueño 2026-12-03: «2015 le transfirió CEYRO y 1000 STALYN»): una parte sale de esta
+// caja y la otra la pagó otro socio (`otra_parte`), todo en una sola operación. Cada parte queda como su propio pago.
 cashRouter.post("/payables/pay-group", asyncRoute(async (req, res) => {
-  const body = pagoGrupoSchema.parse(req.body);
-  res.json(await inTransaction((client) => pagarCuentasEnGrupo(client, req as AuthenticatedRequest, body)));
+  const body = pagoGrupoSchema.extend({
+    amount: z.number().nonnegative().transform(round2),
+    otra_parte: z.object({
+      pagado_por: z.string().uuid(),
+      amount: z.number().positive().transform(round2),
+      medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional()
+    }).optional()
+  }).parse(req.body);
+  const { otra_parte: otra, ...propia } = body;
+  if (!otra && !(propia.amount > 0)) throw new ApiError(400, "Escribe cuánto se paga.");
+  if (otra && (otra.pagado_por === (req as AuthenticatedRequest).accionistaId || propia.pagado_por)) {
+    throw new ApiError(400, "La otra parte tiene que pagarla OTRO socio.");
+  }
+  res.json(await inTransaction(async (client) => {
+    const r1 = propia.amount > 0 ? await pagarCuentasEnGrupo(client, req as AuthenticatedRequest, propia) : null;
+    if (!otra) return r1;
+    // Cada parte con su medio (el disparador de la caja lo lee de la transacción).
+    if (otra.medio_pago) await client.query("SELECT set_config('app.medio_pago', $1, true)", [otra.medio_pago]);
+    const r2 = await pagarCuentasEnGrupo(client, req as AuthenticatedRequest, {
+      payable_ids: propia.payable_ids, amount: otra.amount, pagado_por: otra.pagado_por, medio_pago: otra.medio_pago, comentario: propia.comentario
+    });
+    return { ...r2, paid: round2((r1?.paid ?? 0) + r2.paid), propia: r1, otra_parte: r2 };
+  }));
+}));
+
+// 🧾 YA ESTABA PAGADO (pedido del dueño 2026-12-03: «fue un pago anterior que aún no se había registrado, no debe bajarse
+// de la caja»): la deuda baja sin mover ninguna caja; queda anotado en la cuenta (y en su bitácora). Solo con la clave
+// para corregir y solo deudas con terceros (con otro socio se usa «Cruzar cuentas»).
+export async function saldarSinCaja(client: PoolClient, o: { accionistaId: string | undefined; payableIds: string[]; monto: number; comentario: string }) {
+  const cuentas = (await client.query(
+    `SELECT ap.id, ap.balance::float AS balance, ap.reference_type FROM accounts_payable ap
+      WHERE ap.id = ANY($1) AND ap.accionista_id = $2 AND ap.status::text <> 'CANCELLED'
+      ORDER BY ap.created_at ASC FOR UPDATE`, [o.payableIds, o.accionistaId ?? null]
+  )).rows as Array<{ id: string; balance: number; reference_type: string | null }>;
+  if (cuentas.length !== o.payableIds.length) throw new ApiError(404, "Alguna cuenta no existe o es de otro accionista. Refresca la pantalla.");
+  for (const ap of cuentas) {
+    if (await buscarCuentaHermana(client, "payable", ap.id)) throw new ApiError(409, "Esa deuda es con otro socio: usa «Cruzar cuentas».");
+  }
+  const pendiente = round2(cuentas.reduce((s, ap) => s + ap.balance, 0));
+  if (o.monto > pendiente + 0.001) throw new ApiError(409, `El monto supera el saldo pendiente (${dinero(pendiente)})`);
+  let resta = o.monto;
+  const hechas: Array<{ id: string; monto: number }> = [];
+  for (const ap of cuentas) {
+    if (resta <= 0.004) break;
+    const x = round2(Math.min(resta, ap.balance));
+    if (x <= 0) continue;
+    const nuevo = round2(ap.balance - x);
+    await client.query(
+      `UPDATE accounts_payable SET balance = $2, status = $3, description = COALESCE(description, '') || $4 WHERE id = $1`,
+      [ap.id, nuevo, nuevo < 0.01 ? "PAID" : "PARTIAL", ` · 🧾 Ya estaba pagado (sin caja) ${dinero(x)}: ${o.comentario}`]
+    );
+    hechas.push({ id: ap.id, monto: x });
+    resta = round2(resta - x);
+  }
+  return { saldado: o.monto, cuentas: hechas, queda: round2(pendiente - o.monto) };
+}
+cashRouter.post("/payables/ya-pagado", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    payable_ids: z.array(z.string().uuid()).min(1),
+    amount: z.number().positive().transform(round2),
+    comentario: z.string().trim().min(3, "Escribe cuándo o cómo se pagó (p. ej. «transferencia del 28/11»).").max(200)
+  }).parse(req.body);
+  res.json(await inTransaction((client) => saldarSinCaja(client, {
+    accionistaId: (req as AuthenticatedRequest).accionistaId, payableIds: body.payable_ids, monto: body.amount, comentario: body.comentario
+  })));
 }));
