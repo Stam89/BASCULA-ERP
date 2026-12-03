@@ -25,6 +25,7 @@ import { revertirMovimientoDePrestamo } from "./prestamos.js";
 import { getMatrizId } from "../../services/matriz.js";
 import { anularDescuentoPrestamo, consultarPrestamo, descontarPrestamo, exigirFondoSinDescuentos } from "../../services/prestamo-selectora.js";
 import { fechaEc } from "../../utils/fechas.js";
+import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
 import type { PoolClient } from "pg";
 
 export const cashRouter = Router();
@@ -1938,6 +1939,15 @@ cashRouter.get("/payables/matriz-agricultor", asyncRoute(async (req, res) => {
   res.json(await filasPorPagarAgricultores((req as AuthenticatedRequest).accionistaId, { farmerId: q.farmer_id, todas: q.todas === "1" }));
 }));
 
+// ✏️ Descuentos puestos a mano en una deuda del Excel (flete, cosechadora, báscula, fomento y otros), cada uno con su cruce
+// (pedido del dueño 2026-12-03, «en caso que se me haya pasado por alto»). Solo con la clave para corregir.
+cashRouter.put("/payables/:id/rubros", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const datos = rubrosCuentaSchema.parse(req.body);
+  const r = req as AuthenticatedRequest;
+  const payableId = z.string().uuid().parse(req.params.id);
+  res.json(await inTransaction((client) => editarRubrosCuenta(client, { payableId, accionistaId: r.accionistaId, datos, usuario: r.user?.id ?? null })));
+}));
+
 // Lo cargado del Excel como saldo inicial trae en el detalle «15.19 QQ × $46.00 = $698.74 · abonado $563.48»
 // (lo escribió la carga del 01/12): se muestra como QQ, precio y bruto, y lo «abonado» del Excel va en «otros abonos».
 const DETALLE_EXCEL = /(\d+(?:\.\d+)?) QQ × \$(\d+(?:\.\d+)?) = \$(\d+(?:\.\d+)?)(?: · abonado \$(\d+(?:\.\d+)?))?/;
@@ -1955,12 +1965,13 @@ async function filasPorPagarAgricultores(accionistaId: string | undefined, filtr
             tr.flete_tr, tr.flete_tr_saldo, tr.cosecha_tr, tr.cosecha_tr_saldo,
             tc.flete_3, tc.flete_3_saldo, tc.cosecha_3, tc.cosecha_3_saldo, tc.bascula_mz, tc.bascula_mz_saldo,
             l.quintals::float AS qq, l.price_per_quintal::float AS precio_qq, l.gross_amount::float AS bruto,
-            COALESCE((l.discount_breakdown->>'flete')::float, 0) AS flete,
-            COALESCE((l.discount_breakdown->>'cosechadora')::float, 0) AS cosecha,
-            COALESCE((l.discount_breakdown->>'bascula')::float, 0) AS bascula,
-            COALESCE((l.discount_breakdown->>'fomento')::float, 0) AS fomento,
+            -- De la liquidación o, en una deuda del Excel, lo descontado a mano en Por Pagar (cxp_rubros).
+            COALESCE((l.discount_breakdown->>'flete')::float, rb.flete::float, 0) AS flete,
+            COALESCE((l.discount_breakdown->>'cosechadora')::float, rb.cosecha::float, 0) AS cosecha,
+            COALESCE((l.discount_breakdown->>'bascula')::float, rb.bascula::float, 0) AS bascula,
+            COALESCE((l.discount_breakdown->>'fomento')::float, rb.fomento::float, 0) AS fomento,
             COALESCE(l.advances_discount, 0)::float AS anticipos,
-            COALESCE(l.other_discounts, 0)::float AS otros_descuentos,
+            COALESCE(l.other_discounts, rb.flete + rb.cosecha + rb.bascula + rb.fomento + rb.otros, 0)::float AS otros_descuentos,
             COALESCE(l.net_amount, ap.amount)::float AS neto,
             COALESCE((
               SELECT json_agg(json_build_object('fecha', x.fecha, 'monto', x.monto, 'medio', x.medio, 'detalle', x.detalle,
@@ -1985,17 +1996,20 @@ async function filasPorPagarAgricultores(accionistaId: string | undefined, filtr
        LEFT JOIN liquidations l ON l.id = ap.liquidation_id
        LEFT JOIN lots lo ON lo.id = l.lot_id
        LEFT JOIN weighing_tickets w ON w.id = l.weighing_ticket_id
-       -- Flete y cosechadora de Transporte (campo_servicios nacidos de la liquidación): cuánto y cuánto le falta cobrar.
+       LEFT JOIN cxp_rubros rb ON rb.payable_id = ap.id
+       -- Flete y cosechadora de Transporte (campo_servicios nacidos de la liquidación o, en una deuda del Excel, de los
+       -- descuentos puestos a mano): cuánto y cuánto le falta cobrar.
        LEFT JOIN LATERAL (
-         SELECT COALESCE(SUM(v.valor) FILTER (WHERE s.origen_tipo = 'liquidacion_flete'), 0)::float AS flete_tr,
-                COALESCE(SUM(v.saldo_pendiente) FILTER (WHERE s.origen_tipo = 'liquidacion_flete'), 0)::float AS flete_tr_saldo,
-                COALESCE(SUM(v.valor) FILTER (WHERE s.origen_tipo = 'liquidacion_cosechadora'), 0)::float AS cosecha_tr,
-                COALESCE(SUM(v.saldo_pendiente) FILTER (WHERE s.origen_tipo = 'liquidacion_cosechadora'), 0)::float AS cosecha_tr_saldo
+         SELECT COALESCE(SUM(v.valor) FILTER (WHERE s.origen_tipo IN ('liquidacion_flete', 'cuenta_flete')), 0)::float AS flete_tr,
+                COALESCE(SUM(v.saldo_pendiente) FILTER (WHERE s.origen_tipo IN ('liquidacion_flete', 'cuenta_flete')), 0)::float AS flete_tr_saldo,
+                COALESCE(SUM(v.valor) FILTER (WHERE s.origen_tipo IN ('liquidacion_cosechadora', 'cuenta_cosechadora')), 0)::float AS cosecha_tr,
+                COALESCE(SUM(v.saldo_pendiente) FILTER (WHERE s.origen_tipo IN ('liquidacion_cosechadora', 'cuenta_cosechadora')), 0)::float AS cosecha_tr_saldo
            FROM campo_servicios s JOIN campo_servicios_saldo v ON v.id = s.id
-          WHERE l.id IS NOT NULL
+          WHERE (l.id IS NOT NULL
             AND ((s.origen_tipo = 'liquidacion_flete' AND s.origen_id = l.id)
               OR (s.origen_tipo = 'liquidacion_cosechadora'
-                  AND (s.origen_id = l.id OR s.origen_id IN (SELECT d.id FROM liquidation_harvest_details d WHERE d.liquidation_id = l.id))))
+                  AND (s.origen_id = l.id OR s.origen_id IN (SELECT d.id FROM liquidation_harvest_details d WHERE d.liquidation_id = l.id)))))
+             OR (l.id IS NULL AND s.origen_tipo IN ('cuenta_flete', 'cuenta_cosechadora') AND s.origen_id = ap.id)
        ) tr ON true
        -- Flete y cosechadora de terceros y la báscula que el socio le debe a la Matriz (cuentas por pagar de la liquidación).
        LEFT JOIN LATERAL (
@@ -2006,8 +2020,9 @@ async function filasPorPagarAgricultores(accionistaId: string | undefined, filtr
                 COALESCE(SUM(x.amount) FILTER (WHERE x.reference_type = 'retencion_matriz'), 0)::float AS bascula_mz,
                 COALESCE(SUM(x.balance) FILTER (WHERE x.reference_type = 'retencion_matriz'), 0)::float AS bascula_mz_saldo
            FROM accounts_payable x
-          WHERE l.id IS NOT NULL AND x.liquidation_id = l.id AND x.status::text <> 'CANCELLED'
-            AND x.reference_type IN ('flete_tercero', 'cosechadora_tercero', 'retencion_matriz')
+          WHERE x.status::text <> 'CANCELLED' AND x.reference_type IN ('flete_tercero', 'cosechadora_tercero', 'retencion_matriz')
+            AND ((l.id IS NOT NULL AND x.liquidation_id = l.id)
+              OR (l.id IS NULL AND x.liquidation_id IS NULL AND x.reference_id = ap.id))
        ) tc ON true
       WHERE ap.accionista_id = $1 AND ap.status::text <> 'CANCELLED'
         AND COALESCE(ap.reference_type, '') NOT IN ('retencion_matriz', 'campo_servicio', 'fomento_cruce')

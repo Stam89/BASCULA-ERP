@@ -37,6 +37,10 @@ const CORTO_MES = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEPT
 const ABONOS = 3;
 /** Lo que no es flete, cosecha, báscula ni fomento dentro de «otros descuentos». */
 const otrosDe = (f: Fila) => Math.max(0, r2(f.otros_descuentos - f.flete - f.cosecha - f.bascula - f.fomento));
+/** Deuda cargada del Excel (saldo inicial) con su QQ × precio: sus descuentos se ponen a mano (2026-12-03). */
+const esExcel = (f: Fila) => !f.liquidation_id && f.reference_type === "saldo_inicial" && f.bruto != null;
+/** Fila con descuentos editables: una liquidación o una deuda del Excel. */
+const conRubros = (f: Fila) => (!!f.liquidation_id && f.bruto != null) || esExcel(f);
 /** Abonos 4.º en adelante + lo que bajó sin caja: va todo en «Otros abonos». */
 const otrosAbonosDe = (f: Fila) => r2(f.otros_abonos + f.abonos.slice(ABONOS).reduce((s, a) => s + Number(a.monto), 0));
 const numLote = (codigo: string | null) => (codigo ? codigo.split("-")[0].replace(/^0+/, "") || "0" : "");
@@ -148,12 +152,14 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   const abo = (f: Fila, i: number) => { const t = borr[f.id]?.ab[i]; return t !== undefined ? r2(Number(t) || 0) : r2(Number(f.abonos[i]?.monto ?? 0)); };
   const CLAVES: Clave[] = ["flete", "cosecha", "bascula", "fomento", "anticipos", "otros"];
   const calc = (f: Fila) => {
-    const editable = !!f.liquidation_id && f.bruto != null;
     const desc = r2(CLAVES.reduce((t, k) => t + rub(f, k), 0));
-    const neto = editable ? r2(Number(f.bruto) - desc) : f.neto;
+    // Liquidación: bruto − descuentos. Deuda del Excel: su neto baja (o sube) lo que cambien los descuentos.
+    const neto = f.liquidation_id && f.bruto != null ? r2(Number(f.bruto) - desc)
+      : esExcel(f) ? r2(f.neto - (desc - r2(CLAVES.reduce((t, k) => t + r2(iniRubros(f)[k]), 0)))) : f.neto;
     const difAb = r2(Array.from({ length: ABONOS }, (_, i) => abo(f, i) - Number(f.abonos[i]?.monto ?? 0)).reduce((t, x) => t + x, 0));
-    const abonado = r2(f.monto - f.saldo + difAb);
-    const netoBase = editable ? neto : f.monto;
+    // Lo abonado: aquí (caja, banco, cruces) y, en una deuda del Excel, lo que ya traía abonado allá.
+    const abonado = r2(f.monto - f.saldo + (f.abonado_excel ?? 0) + difAb);
+    const netoBase = conRubros(f) ? neto : f.monto;
     return { neto, saldo: r2(netoBase - abonado), abonadoCaja: r2(f.abonado_caja + difAb), difAb };
   };
   const sucia = (f: Fila) => {
@@ -186,12 +192,18 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
     const nuevos = cambiosAb.filter((x) => !x.a);
     if (nuevos.length && !cajaAbierta) { avisar("Abre la caja para registrar el abono nuevo.", "error"); return; }
     setGuardandoFila(f.id);
+    let noAplicado = 0;
     try {
       for (const x of cambiosAb.filter((y) => y.a && y.ahora < y.antes)) {
         await apiPost(`/cash/payables/${f.id}/corregir-abono`, { movimiento_id: x.a!.movimiento_id, monto: x.ahora });
       }
       if (cambioRubros && f.liquidation_id) {
-        await apiPut(`/liquidations/${f.liquidation_id}/rubros`, Object.fromEntries(CLAVES.map((k) => [k, rub(f, k)])));
+        const r = await apiPut<{ fomento_no_aplicado?: number }>(`/liquidations/${f.liquidation_id}/rubros`, Object.fromEntries(CLAVES.map((k) => [k, rub(f, k)])));
+        noAplicado = r2(r?.fomento_no_aplicado ?? 0);
+      } else if (cambioRubros && esExcel(f)) {
+        // Deuda del Excel: sin anticipos (esos van en las liquidaciones).
+        const r = await apiPut<{ fomento_no_aplicado?: number }>(`/cash/payables/${f.id}/rubros`, Object.fromEntries(CLAVES.filter((k) => k !== "anticipos").map((k) => [k, rub(f, k)])));
+        noAplicado = r2(r?.fomento_no_aplicado ?? 0);
       }
       for (const x of cambiosAb.filter((y) => y.a && y.ahora > y.antes)) {
         await apiPost(`/cash/payables/${f.id}/corregir-abono`, { movimiento_id: x.a!.movimiento_id, monto: x.ahora });
@@ -201,7 +213,8 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
         await apiPost("/cash/payables/pay-group", { payable_ids: [f.id], cash_register_id: cajaAbierta.id, amount: totalNuevo,
           medio_pago: medioNuevo[f.id] ?? medioInicial(cajaAbierta), comentario: "abono desde Por pagar · mes a mes" });
       }
-      avisar(`${f.agricultor}: guardado · neto ${money(c.neto)} · saldo ${money(Math.max(0, c.saldo))}`, "success");
+      if (noAplicado > 0.004) avisar(`${f.agricultor}: guardado, pero el fomento debía menos: ${money(noAplicado)} no se descontaron y quedaron en el neto.`, "warn");
+      else avisar(`${f.agricultor}: guardado · neto ${money(c.neto)} · saldo ${money(Math.max(0, c.saldo))}`, "success");
       descartar(f.id);
     } catch (e) {
       avisar(e instanceof Error ? e.message : "No se pudo guardar la fila", "error");
@@ -221,7 +234,9 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   }, [filas]);
   const detalleDe = (f: Fila) => f.liquidation_id
     ? [`Liq ${numeroLiq.get(f.id) ?? ""}`, f.lot_code ? `lote ${numLote(f.lot_code)}` : "", f.tipo_cascara ? (f.tipo_cascara === "CORRIENTE" ? "corriente" : f.tipo_cascara) : ""].filter(Boolean).join(" · ")
-    : (f.description ?? "").replace(/^Saldo inicial al \d{2}\/\d{2}\/\d{4} · /, "").replace(/^Deuda manual · /, "").slice(0, 70) || "Deuda";
+    // Del Excel: el QQ × precio ya sale en sus columnas; queda «Por pagar de octubre, lista del Excel».
+    : (f.description ?? "").replace(/^Saldo inicial al \d{2}\/\d{2}\/\d{4} · /, "").replace(/^Deuda manual · /, "")
+        .replace(/ · \d+(?:\.\d+)? QQ × \$.*$/, "").slice(0, 70) || "Deuda";
 
   const agricultores = useMemo(() => {
     const m = new Map<string, { id: string; nombre: string; n: number; saldo: number }>();
@@ -384,7 +399,7 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                 {vista.map((f) => {
                   const fl = rubroFlete(f), co = rubroCosecha(f), ba = rubroBascula(f, esMatriz);
                   const abierto = abierta === f.id;
-                  const editable = puedeCorregir && !!f.liquidation_id && f.bruto != null;
+                  const editable = puedeCorregir && conRubros(f);
                   const c = calc(f);
                   const cambiada = sucia(f);
                   const hayNuevo = Object.keys(borr[f.id]?.ab ?? {}).some((i) => !f.abonos[Number(i)] && abo(f, Number(i)) > 0.004);
@@ -419,7 +434,7 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                               ? <button type="button" className="primary mz__pagarFila" onClick={() => (hojaUnica ? setLiquidando({ farmerId: f.farmer_id, agricultor: f.agricultor }) : setPagando(f))}
                                   title={hojaUnica ? `Liquidación de ${f.agricultor}: todos sus lotes pendientes juntos, pagar o abonar e imprimir` : `Pagar o abonar esta fila de ${f.agricultor} e imprimir con el saldo que queda`}>💵 Pagar / abonar</button>
                               : <button type="button" className="btnGhost mz__pagarFila" onClick={() => setPagando(f)} title={`Abonos e impresión de ${f.agricultor}`}>📒 Historial</button>}
-                            {puedeCorregir && f.liquidation_id && (
+                            {puedeCorregir && (f.liquidation_id || esExcel(f)) && (
                               <button type="button" className="btnSecondary mz__pagarFila" onClick={() => setEditando({ fila: f })} title="Editar en ventana (para elegir a quién se le debe un flete o cosechadora nuevos)">✏️</button>
                             )}
                           </span>
@@ -428,7 +443,9 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                         <td className="num">{f.precio_qq ? money(f.precio_qq) : "—"}</td>
                         <td className="num">{n(f.bruto)}</td>
                         {editable ? <>{tdRubro(f, "flete", fl, "Flete")}{tdRubro(f, "cosecha", co, "Cosechadora")}{tdRubro(f, "bascula", ba, "Báscula")}
-                          {tdRubro(f, "fomento", null, "Fomento")}{tdRubro(f, "anticipos", null, "Anticipos")}{tdRubro(f, "otros", null, "Otros")}</> : <>
+                          {tdRubro(f, "fomento", null, "Fomento")}
+                          {esExcel(f) ? <td className="num" title="Las deudas del Excel no llevan anticipos (esos se descuentan en una liquidación)">—</td> : tdRubro(f, "anticipos", null, "Anticipos")}
+                          {tdRubro(f, "otros", null, "Otros")}</> : <>
                           {celdaRubro(fl, "Flete")}{celdaRubro(co, "Cosechadora")}{celdaRubro(ba, "Báscula")}
                           <td className="num">{Math.abs(f.fomento) > 0.004 ? neg(f.fomento) : "—"}</td>
                           <td className="num">{Math.abs(f.anticipos) > 0.004 ? neg(f.anticipos) : "—"}</td>
@@ -786,7 +803,7 @@ function PagarFilaModal({ fila: f, detalle, cajaAbierta, avisar, onCerrar, impri
 type Destino = "transporte" | "tercero" | "ninguno";
 type Clave = "flete" | "cosecha" | "bascula" | "fomento" | "anticipos" | "otros";
 
-/** ✏️ Editar los rubros de una liquidación: el servidor recalcula neto y saldo y ajusta cada cruce. */
+/** ✏️ Editar los rubros de una liquidación (o de una deuda del Excel): el servidor recalcula neto y saldo y ajusta cada cruce. */
 function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerrar, onGuardado }: {
   fila: Fila; inicial?: Partial<Record<Clave, number>>; detalle: string; esMatriz: boolean;
   avisar: (msg: string, tipo?: "success" | "error" | "warn") => void; onCerrar: () => void; onGuardado: () => Promise<void>;
@@ -804,10 +821,13 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
   const [ocupado, setOcupado] = useState(false);
   const num = (k: Clave) => r2(Number(v[k]) || 0);
   const cambio = (k: Clave) => Math.abs(num(k) - r2(ini[k])) > 0.004;
+  const excel = esExcel(f);
   const bruto = r2(f.bruto ?? 0);
   const desc = r2(num("flete") + num("cosecha") + num("bascula") + num("fomento") + num("anticipos") + num("otros"));
-  const neto = r2(bruto - desc);
-  const abonado = r2(Math.max(0, f.monto - f.saldo));
+  const desc0 = r2((Object.keys(ini) as Clave[]).reduce((t, k) => t + r2(ini[k]), 0));
+  const neto = excel ? r2(f.neto - (desc - desc0)) : r2(bruto - desc);
+  // Deuda del Excel: lo que ya traía abonado allá también cuenta como abonado.
+  const abonado = r2(Math.max(0, f.monto - f.saldo + (excel ? f.abonado_excel ?? 0 : 0)));
   const saldo = r2(Math.max(0, neto - abonado));
   const fl = rubroFlete(f), co = rubroCosecha(f), ba = rubroBascula(f, esMatriz);
   const pideDestFlete = !fl.conCuenta && ini.flete <= 0.004 && num("flete") > 0.004;
@@ -824,17 +844,17 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
     if (neto < abonado - 0.005) { avisar(`Ya se le abonaron ${money(abonado)}: el neto no puede quedar en ${money(neto)}. Reversa el abono primero.`, "error"); return; }
     setOcupado(true);
     try {
-      const r = await apiPut<{ neto: number; saldo: number; fomento_no_aplicado: number }>(`/liquidations/${f.liquidation_id}/rubros`, {
-        flete: num("flete"), cosecha: num("cosecha"), bascula: num("bascula"), fomento: num("fomento"), anticipos: num("anticipos"), otros: num("otros"),
+      const r = await apiPut<{ neto: number; saldo: number; fomento_no_aplicado: number }>(excel ? `/cash/payables/${f.id}/rubros` : `/liquidations/${f.liquidation_id}/rubros`, {
+        flete: num("flete"), cosecha: num("cosecha"), bascula: num("bascula"), fomento: num("fomento"), ...(excel ? {} : { anticipos: num("anticipos") }), otros: num("otros"),
         ...(pideDestFlete ? { flete_destino: fleteDest, flete_prestador: fletePrest.trim() || undefined } : {}),
         ...(pideDestCosecha ? { cosecha_destino: cosechaDest, cosecha_prestador: cosechaPrest.trim() || undefined } : {})
       });
-      avisar(`Liquidación corregida · neto ${money(r.neto)} · saldo ${money(r.saldo)}`, "success");
+      avisar(`${excel ? "Deuda del Excel" : "Liquidación"} corregida · neto ${money(r.neto)} · saldo ${money(r.saldo)}`, "success");
       if (r.fomento_no_aplicado > 0.005) avisar(`El fomento debía menos: ${money(r.fomento_no_aplicado)} no se descontaron y quedaron en el neto.`, "warn");
       await onGuardado();
       onCerrar();
     } catch (e) {
-      avisar(e instanceof Error ? e.message : "No se pudo corregir la liquidación", "error");
+      avisar(e instanceof Error ? e.message : excel ? "No se pudo corregir la deuda" : "No se pudo corregir la liquidación", "error");
     } finally { setOcupado(false); }
   }
 
@@ -859,20 +879,26 @@ function EditarRubrosModal({ fila: f, inicial, detalle, esMatriz, avisar, onCerr
   );
 
   return (
-    <div className="modalOverlay" role="dialog" aria-modal="true" aria-label={`Editar liquidación de ${f.agricultor}`} onClick={ocupado ? undefined : onCerrar}>
+    <div className="modalOverlay" role="dialog" aria-modal="true" aria-label={`${excel ? "Descuentos de la deuda del Excel" : "Editar liquidación"} de ${f.agricultor}`} onClick={ocupado ? undefined : onCerrar}>
       <div className="modalCard formPanel mzModal mzEdit" onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ margin: 0 }}>✏️ Editar liquidación · {f.agricultor}</h3>
+        <h3 style={{ margin: 0 }}>✏️ {excel ? "Descuentos de la deuda del Excel" : "Editar liquidación"} · {f.agricultor}</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           {dia(f.fecha)} · {detalle}{f.liquidation_number ? ` · ${f.liquidation_number}` : ""} · {f.qq ? `${f.qq.toFixed(2)} QQ × ${money(f.precio_qq ?? 0)} = ` : ""}bruto {money(bruto)}
         </p>
+        {excel && (
+          <p className="mzEdit__nota">
+            Ponga aquí lo que se le pasó descontar en el Excel: cada descuento se cruza (Transporte, la Matriz o sus fomentos).
+            {(f.abonado_excel ?? 0) > 0.004 && <> En el Excel esta fila ya traía <b>{money(f.abonado_excel ?? 0)}</b> abonado: si eso era la báscula, no la vuelva a poner.</>}
+          </p>
+        )}
         <div className="mzEdit__grid">
           {campo("flete", "Flete", pideDestFlete ? "Nuevo: elija abajo a quién se le debe" : nota(fl, "flete"))}
           {pideDestFlete && destino(fleteDest, setFleteDest, fletePrest, setFletePrest, "🚛 Chofer de afuera")}
           {campo("cosecha", "Cosechadora", pideDestCosecha ? "Nuevo: elija abajo a quién se le debe" : nota(co, "cosecha"))}
           {pideDestCosecha && destino(cosechaDest, setCosechaDest, cosechaPrest, setCosechaPrest, "🌾 Cosechadora de afuera")}
           {campo("bascula", "Báscula", ba.conCuenta ? nota(ba, "bascula") : esMatriz ? "Queda en la Matriz" : "Se cruza con la Matriz")}
-          {campo("fomento", "Fomento", "Se vuelve a abonar a sus fomentos con la fecha de la liquidación")}
-          {campo("anticipos", "Anticipos", "Se devuelve o se aplica la diferencia a sus anticipos")}
+          {campo("fomento", "Fomento", excel ? `Se abona a sus fomentos con la fecha del lote (${dia(f.fecha)})` : "Se vuelve a abonar a sus fomentos con la fecha de la liquidación")}
+          {!excel && campo("anticipos", "Anticipos", "Se devuelve o se aplica la diferencia a sus anticipos")}
           {campo("otros", "Otros descuentos")}
         </div>
         <div className="mzModal__resumen">

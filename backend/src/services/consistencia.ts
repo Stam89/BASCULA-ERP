@@ -125,8 +125,8 @@ export const REGLAS_CONSISTENCIA: ReglaConsistencia[] = [
       FROM accounts_receivable a JOIN campo_cxp c ON c.id = a.reference_id
      WHERE a.reference_type = 'campo_cxp' AND a.status <> 'CANCELLED'
        AND abs(a.balance - GREATEST(0, c.monto - COALESCE((SELECT SUM(m.monto) FROM campo_movimientos m WHERE m.cxp_id = c.id AND m.signo = 'salida'), 0))) > 0.01` },
-  { modulo: "Transporte", nombre: "Servicios de Campo huérfanos de su Por Pagar espejo (flete/cosecha de liquidación, envejecido o venta)", sql: `
-    SELECT s.id FROM campo_servicios s WHERE s.origen_tipo IN ('liquidacion_flete','liquidacion_cosechadora','envejecido_flete','envejecido_regreso','venta_flete')
+  { modulo: "Transporte", nombre: "Servicios de Campo huérfanos de su Por Pagar espejo (flete/cosecha de liquidación o de deuda del Excel, envejecido o venta)", sql: `
+    SELECT s.id FROM campo_servicios s WHERE s.origen_tipo IN ('liquidacion_flete','liquidacion_cosechadora','cuenta_flete','cuenta_cosechadora','envejecido_flete','envejecido_regreso','venta_flete')
        AND NOT EXISTS (SELECT 1 FROM accounts_payable p WHERE p.reference_type = 'campo_servicio' AND p.reference_id = s.id)` },
   // ── Agricultores: anticipos y liquidaciones ──
   { modulo: "Liquidaciones", nombre: "Anticipos: saldo = monto − aplicado en liquidaciones vigentes", sql: `
@@ -212,6 +212,18 @@ export const REGLAS_CONSISTENCIA: ReglaConsistencia[] = [
   { modulo: "Saldos", nombre: "Saldos iniciales vigentes: su cuenta/anticipo existe", sql: `
     SELECT si.id, si.tipo FROM saldos_iniciales si WHERE si.anulado_at IS NULL AND si.tipo IN ('CXC','CXP') AND si.ref_id IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM accounts_receivable a WHERE a.id = si.ref_id UNION ALL SELECT 1 FROM accounts_payable p WHERE p.id = si.ref_id)` },
+  { modulo: "Saldos", nombre: "Deudas del Excel con descuentos puestos a mano: la cuenta = lo del Excel − los descuentos, y el fomento = lo abonado a los fomentos", sql: `
+    SELECT r.payable_id, p.amount::float AS cuenta, (r.monto_base - r.flete - r.cosecha - r.bascula - r.fomento - r.otros)::float AS debe_ser,
+           r.fomento::float AS fomento, COALESCE(x.abonado, 0)::float AS abonado_a_fomentos
+      FROM cxp_rubros r JOIN accounts_payable p ON p.id = r.payable_id
+      LEFT JOIN LATERAL (SELECT SUM(fp.valor) AS abonado FROM fomento_pagos fp WHERE fp.payable_id = r.payable_id) x ON true
+     WHERE p.status::text = 'CANCELLED'
+        OR abs(p.amount - (r.monto_base - r.flete - r.cosecha - r.bascula - r.fomento - r.otros)) > 0.005
+        OR abs(r.fomento - COALESCE(x.abonado, 0)) > 0.005
+    UNION ALL
+    SELECT fp.payable_id, NULL, NULL, NULL, SUM(fp.valor)::float FROM fomento_pagos fp
+     WHERE fp.payable_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cxp_rubros r WHERE r.payable_id = fp.payable_id)
+     GROUP BY fp.payable_id` },
   { modulo: "Cuentas", nombre: "Deudas manuales vigentes: su cuenta existe y no tiene más de lo registrado", sql: `
     SELECT d.id FROM deudas_manuales d
       LEFT JOIN accounts_receivable a ON d.ref_tabla = 'accounts_receivable' AND a.id = d.ref_id

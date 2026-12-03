@@ -1337,10 +1337,11 @@ fomentosRouter.patch("/:id/pagos/:pagoId", requirePermiso("ANULAR", "FOMENTO_ELI
     )).rows[0];
     if (!fom) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
     if (fom.liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: sus abonos ya no se corrigen.");
-    const p = (await client.query<{ valor: string; liquidation_id: string | null; concepto: string | null }>(
-      "SELECT valor, liquidation_id, concepto FROM fomento_pagos WHERE id = $2 AND fomento_id = $1 FOR UPDATE", [fomentoId, pagoId]
+    const p = (await client.query<{ valor: string; liquidation_id: string | null; concepto: string | null; payable_id: string | null }>(
+      "SELECT valor, liquidation_id, concepto, payable_id FROM fomento_pagos WHERE id = $2 AND fomento_id = $1 FOR UPDATE", [fomentoId, pagoId]
     )).rows[0];
     if (!p) throw new ApiError(404, "Abono no encontrado en este fomento");
+    if (p.payable_id) throw new ApiError(409, "Este abono se descontó en Por Pagar (deuda del Excel): se corrige allá, en el fomento de esa fila.");
     if (p.liquidation_id || (p.concepto ?? "").startsWith("Traspaso a fomento nuevo")) {
       throw new ApiError(409, "Este pago salió de la cuenta (liquidación): se corrige desde la liquidación, no aquí.");
     }
@@ -1408,8 +1409,9 @@ fomentosRouter.delete("/:fomentoId/pagos/:id", requirePermiso("FOMENTO_ELIMINAR"
   const fomentoId = String(req.params.fomentoId);
   await inTransaction(async (client) => {
     await assertFomentoAccionista(client, fomentoId, accionistaId);
-    const pago = await client.query("SELECT 1 FROM fomento_pagos WHERE id=$1 AND fomento_id=$2 FOR UPDATE", [req.params.id, fomentoId]);
+    const pago = await client.query("SELECT payable_id FROM fomento_pagos WHERE id=$1 AND fomento_id=$2 FOR UPDATE", [req.params.id, fomentoId]);
     if (!pago.rowCount) throw new ApiError(404, "Pago no encontrado");
+    if (pago.rows[0].payable_id) throw new ApiError(409, "Este abono se descontó en Por Pagar (deuda del Excel): se quita allá, poniendo el fomento de esa fila en 0.");
     await exigirSinMovimientoDeCajaVigente(client, "fomento_pagos", String(req.params.id));
     await client.query("DELETE FROM fomento_pagos WHERE id=$1 AND fomento_id=$2",
       [req.params.id, fomentoId]);

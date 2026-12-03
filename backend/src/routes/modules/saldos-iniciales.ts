@@ -382,6 +382,15 @@ saldosInicialesRouter.post("/:id/anular", requirePermiso("ANULAR"), asyncRoute(a
 
     if (si.tipo === "CXC" || si.tipo === "CXP") {
       const tabla = si.ref_tabla === "accounts_payable" ? "accounts_payable" : "accounts_receivable";
+      // Una deuda del Excel con flete, cosechadora, báscula o fomento puestos a mano en Por Pagar: esos descuentos tienen sus
+      // cruces (Transporte, Matriz, fomentos); primero se quitan (en 0) y luego se anula.
+      if (tabla === "accounts_payable" && si.ref_id) {
+        const rb = (await client.query(
+          "SELECT (flete + cosecha + bascula + fomento + otros)::float AS t FROM cxp_rubros WHERE payable_id = $1", [si.ref_id])).rows[0];
+        if (rb && Number(rb.t) > 0.005) {
+          throw new ApiError(409, `Esa cuenta tiene descuentos puestos en Por Pagar por $${Number(rb.t).toFixed(2)} (flete, cosechadora, báscula o fomento): ponlos en 0 allá y luego anula.`);
+        }
+      }
       const espejo = tabla === "accounts_payable" ? "accounts_receivable" : "accounts_payable";
       const caras: Array<[string, string | null]> = [[tabla, si.ref_id], [espejo, si.ref2_id]];
       for (const [t, id] of caras) {

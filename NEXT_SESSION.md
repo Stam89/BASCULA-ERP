@@ -14,8 +14,19 @@ Actualizado: 2026-12-03
   lotes pendientes; se puede quitar el ✓ a un lote); el pago es un pay-group (del lote más viejo al más nuevo) y se
   imprime la hoja estilo Excel (components/hojaAgricultor.ts): lote, sus descuentos, los pagos (un renglón por
   movimiento aunque toque varios lotes) y el saldo corrido hasta TOTAL A PAGAR. Filtro por agricultor: «🧾 Liquidación de X».
-- FALTA (tanda 2): flete/cosechadora/báscula/fomento en las filas del Excel (hoy solo las liquidaciones se editan, con
-  la clave). Tanda 3: Caja.
+- TANDA 2 HECHA (03/12): flete/cosechadora/báscula/fomento/otros A MANO en las filas del Excel, con la clave para
+  corregir (PUT /cash/payables/:id/rubros · services/editar-rubros-cuenta.ts · migración 20261162). Tabla cxp_rubros
+  (monto_base = lo que se debía en el Excel; cuenta = monto_base − descuentos; descontada entera = PAID, no anulada).
+  Cruces: flete/cosecha → Transporte (campo_servicios origen 'cuenta_flete'/'cuenta_cosechadora', origen_id = la
+  cuenta, fecha del lote) o de afuera ('flete_tercero'/'cosechadora_tercero' con reference_id = la cuenta y
+  liquidation_id NULL); báscula → pareja 'retencion_matriz' con reference_id = la cuenta (en la Matriz no hay pareja);
+  fomento → fomento_pagos.payable_id con la FECHA DEL LOTE (baja el gasto adm. desde ahí), LIFO entre los ACTIVOS del
+  agricultor, tope = saldo a esa fecha; fomento de otro socio → 'fomento_cruce' con reference_id = el fomento_pago.
+  Sin anticipos (esos van en liquidaciones). Candados: anular el saldo inicial pide quitar antes los descuentos; en
+  Fomentos ese abono no se edita ni borra. Regla nueva de integridad (63): cuenta = base − descuentos y fomento =
+  lo abonado. Probado en la copia (cruces, tope de fomento, deshacer a 0, hoja impresa).
+- FALTA: Tanda 3: Caja (anulados fuera del saldo con «Ver anulados (N)», resumen arriba, etiquetas cortas,
+  «🏦→💵 Retiro del banco» como Op de la hoja, rubros claros).
 
 ## ▶ 02/12 23:45 · 🏷️ Marca del saco en PRODUCCIÓN (un solo registro de los sacos)
 - Dueño: 10 y 25 LB van SIEMPRE en saco de marca (obligatoria); 100 LB y otros pesos, opcional.
