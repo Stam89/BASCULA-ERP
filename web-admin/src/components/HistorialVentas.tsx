@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { apiGet } from "../api";
+import { apiGet, apiPost } from "../api";
 import { money } from "../format";
+import { confirmar } from "./Dialogo";
 
 // 📊 HISTORIAL DE VENTAS de todos los socios a los que el usuario tiene acceso: qué se vendió, en qué saco,
 // qué sacos se descontaron, el cobro de la Matriz por sacos (con su cuenta) y el flete. Solo lectura.
-type Linea = { producto: string; presentacion: string | null; qq: number; precio: number; total: number; saco_propio: string | null };
+type Linea = { producto: string; product_id?: string; presentacion: string | null; qq: number; precio: number; total: number; saco_propio: string | null };
 type Venta = {
   id: string; sale_number: string; created_at: string; total_amount: number; sale_status: string;
   accionista_id: string; accionista_name: string; accionista_tipo: string; customer_name: string | null;
@@ -22,7 +23,11 @@ const lbDe = (pres: string | null) => { const m = String(pres ?? "").match(/(\d+
 const hoy = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
 // Cada socio ve su historial (pedido del dueño 2026-11-10): sigue al socio con el que se está trabajando, sin «Todos».
-export function HistorialVentas({ socios, activo }: { socios: Array<{ id: string; name: string }>; activo: string | null }) {
+export function HistorialVentas({ socios, activo, puedeCorregir = false, avisar }: {
+  socios: Array<{ id: string; name: string }>; activo: string | null;
+  /** ✏️ Con la clave para corregir: cambiar el precio de una venta mal ingresada. */
+  puedeCorregir?: boolean; avisar?: (msg: string, tipo?: "success" | "error" | "warn") => void;
+}) {
   const [ventas, setVentas] = useState<Venta[]>([]);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
@@ -31,6 +36,9 @@ export function HistorialVentas({ socios, activo }: { socios: Array<{ id: string
   const [desde, setDesde] = useState(() => `${hoy().slice(0, 8)}01`);
   const [hasta, setHasta] = useState(hoy);
   const [abierta, setAbierta] = useState<string | null>(null);
+  // ✏️ Corrección de precio en curso: venta y precio por QQ escrito para cada producto.
+  const [corrigiendo, setCorrigiendo] = useState<{ id: string; precios: Record<string, string> } | null>(null);
+  const [guardando, setGuardando] = useState(false);
 
   const cargar = useCallback(async () => {
     setCargando(true); setError("");
@@ -39,6 +47,27 @@ export function HistorialVentas({ socios, activo }: { socios: Array<{ id: string
     finally { setCargando(false); }
   }, [desde, hasta]);
   useEffect(() => { void cargar(); }, [cargar]);
+
+  async function guardarPrecio(v: Venta) {
+    if (!corrigiendo) return;
+    const precios = Object.entries(corrigiendo.precios).map(([product_id, t]) => ({ product_id, unit_price: Math.round(Number(t) * 10000) / 10000 }));
+    if (precios.some((p) => !(p.unit_price > 0))) { avisar?.("Escribe un precio mayor a $0", "error"); return; }
+    const nuevo = Math.round(v.items.reduce((s, l) => s + Number(l.qq) * Number(corrigiendo.precios[l.product_id ?? ""] ?? l.precio), 0) * 100) / 100;
+    if (!(await confirmar(`¿Corregir el precio de ${v.sale_number.replace(/^VEN-\d{8}/, "VEN-")} (${v.customer_name ?? "sin cliente"})?
+
+` +
+      `Total: ${money(Number(v.total_amount))} → ${money(nuevo)}
+Lo que debe el cliente cambia en la misma diferencia. No mueve caja ni inventario.`))) return;
+    setGuardando(true);
+    try {
+      const r = await apiPost<{ antes: number; ahora: number; diferencia: number }>(`/sales/${v.id}/corregir-precio`, { precios });
+      avisar?.(`✏️ Precio corregido: ${money(r.antes)} → ${money(r.ahora)}${r.diferencia ? ` (${r.diferencia > 0 ? "+" : ""}${money(r.diferencia)} en lo que debe el cliente)` : ""}`, "success");
+      setCorrigiendo(null);
+      await cargar();
+    } catch (e) {
+      avisar?.(e instanceof Error ? e.message : "No se pudo corregir el precio", "error");
+    } finally { setGuardando(false); }
+  }
 
   // Filtro por cliente (pedido del dueño 2026-11-19): escribir parte del nombre o elegirlo de la lista.
   const [cliente, setCliente] = useState("");
@@ -138,6 +167,31 @@ export function HistorialVentas({ socios, activo }: { socios: Array<{ id: string
                                   );
                                 })}
                               </ul>
+                              {puedeCorregir && !anulada && v.items.every((l) => l.product_id) && (corrigiendo?.id !== v.id ? (
+                                <button type="button" className="btnSecondary" style={{ marginTop: 6 }} onClick={(e) => {
+                                  e.stopPropagation();
+                                  const precios: Record<string, string> = {};
+                                  for (const l of v.items) precios[l.product_id!] = String(Number(l.precio));
+                                  setCorrigiendo({ id: v.id, precios });
+                                }}>✏️ Corregir precio</button>
+                              ) : (
+                                <div className="histVentas__corregir" onClick={(e) => e.stopPropagation()} style={{ marginTop: 6, display: "grid", gap: 6 }}>
+                                  {[...new Map(v.items.map((l) => [l.product_id!, l])).values()].map((l) => (
+                                    <label key={l.product_id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                                      <span>{l.producto} · $/QQ</span>
+                                      <input type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 100 }} autoFocus
+                                        value={corrigiendo.precios[l.product_id!] ?? ""}
+                                        onChange={(e) => setCorrigiendo({ id: v.id, precios: { ...corrigiendo.precios, [l.product_id!]: e.target.value } })}
+                                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void guardarPrecio(v); } if (e.key === "Escape") setCorrigiendo(null); }} />
+                                    </label>
+                                  ))}
+                                  <small className="muted">Nuevo total: <b>{money(Math.round(v.items.reduce((s, l) => s + Number(l.qq) * (Number(corrigiendo.precios[l.product_id!]) || 0), 0) * 100) / 100)}</b> (antes {money(Number(v.total_amount))})</small>
+                                  <div style={{ display: "flex", gap: 6 }}>
+                                    <button type="button" className="primary" disabled={guardando} onClick={() => void guardarPrecio(v)}>{guardando ? "Guardando…" : "✓ Guardar precio"}</button>
+                                    <button type="button" className="btnGhost" disabled={guardando} onClick={() => setCorrigiendo(null)}>Cancelar</button>
+                                  </div>
+                                </div>
+                              ))}
                             </section>
                             <section>
                               <h4>🛍️ Sacos que se descontaron</h4>
@@ -179,7 +233,7 @@ export function HistorialVentas({ socios, activo }: { socios: Array<{ id: string
         </div>
       )}
       <p className="muted" style={{ fontSize: 11.5, marginTop: 8 }}>
-        Toca una venta para ver el detalle. Para imprimir el recibo, la guía o anular, usa «Ventas realizadas» al final de la Cola de Despachos con ese socio activo.
+        Toca una venta para ver el detalle{puedeCorregir ? " (con «✏️ Corregir precio» si se ingresó mal)" : ""}. Para imprimir el recibo, la guía o anular, usa «Ventas realizadas» al final de la Cola de Despachos con ese socio activo.
       </p>
     </div>
   );

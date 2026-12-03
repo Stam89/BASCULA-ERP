@@ -15,6 +15,7 @@ import { consumeInventoryFIFO } from "../../services/inventory-consume.js";
 import { resolverClienteVentaDetalle } from "../../services/venta-detalle-personas.js";
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { cobrarCuentasEnGrupo } from "./receivable.js";
+import { buscarCuentaHermana } from "../../services/cuentas-vinculadas.js";
 import { registrarAnticipo } from "../../services/anticipo.js";
 
 export const salesRouter = Router();
@@ -861,14 +862,14 @@ salesRouter.get("/historial", asyncRoute(async (req, res) => {
             (SELECT cm.medio FROM cash_movements cm WHERE cm.reference_type = 'sales' AND cm.reference_id = s.id ORDER BY cm.created_at LIMIT 1) AS medio_cobro,
             COALESCE((
               SELECT json_agg(json_build_object(
-                       'producto', p.name, 'presentacion', i.presentation_name, 'qq', i.quantity::float,
+                       'producto', p.name, 'product_id', i.product_id, 'presentacion', i.presentation_name, 'qq', i.quantity::float,
                        'precio', i.unit_price::float, 'total', i.total::float,
                        'saco_propio', sk.tipo) ORDER BY i.id)
                 FROM sales_order_items i JOIN products p ON p.id = i.product_id
                 LEFT JOIN sack_inventory sk ON sk.id = i.sack_id
                WHERE i.order_id = o.id
             ), (
-              SELECT json_agg(json_build_object('producto', p.name, 'presentacion', NULL, 'qq', si.quantity::float,
+              SELECT json_agg(json_build_object('producto', p.name, 'product_id', si.product_id, 'presentacion', NULL, 'qq', si.quantity::float,
                        'precio', si.unit_price::float, 'total', si.total::float, 'saco_propio', NULL))
                 FROM sale_items si JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id
             ), '[]'::json) AS items,
@@ -902,6 +903,80 @@ salesRouter.get("/historial", asyncRoute(async (req, res) => {
     [esAdmin, user?.id ?? null, desde, hasta]
   );
   res.json(result.rows);
+}));
+
+// ✏️ CORREGIR EL PRECIO DE UNA VENTA (pedido del dueño 2026-12-03: «esta venta fue mal ingresado el precio»). Con la clave
+// para corregir: cambia el precio por QQ de un producto en la venta y en su pedido, y lo que debe el cliente sube o baja
+// en la misma diferencia. No mueve caja ni inventario. Si ya se cobró más que el nuevo total, no se deja (se anula el cobro).
+salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const auth = req as AuthenticatedRequest;
+  const saleId = z.string().uuid().parse(req.params.id);
+  const body = z.object({
+    precios: z.array(z.object({ product_id: z.string().uuid(), unit_price: z.number().positive().max(100000) })).min(1).max(20)
+  }).parse(req.body);
+  const out = await inTransaction(async (client) => {
+    const v = (await client.query(
+      `SELECT s.id, s.sale_number, s.total_amount::float AS total, s.sale_status, s.accionista_id, s.customer_id, c.full_name AS cliente
+         FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = $1 FOR UPDATE OF s`, [saleId]
+    )).rows[0];
+    if (!v) throw new ApiError(404, "Esa venta no existe.");
+    if (v.sale_status === "CANCELLED") throw new ApiError(409, "Esa venta está anulada.");
+    if (auth.user?.role_name !== "ADMINISTRADOR") {
+      const acceso = await client.query("SELECT 1 FROM user_accionistas WHERE user_id = $1 AND accionista_id = $2", [auth.user?.id ?? null, v.accionista_id]);
+      if (!acceso.rowCount) throw new ApiError(403, "No tienes acceso a las ventas de ese socio.");
+    }
+    const orden = (await client.query("SELECT id FROM sales_orders WHERE sale_id = $1 LIMIT 1", [saleId])).rows[0];
+    for (const p of body.precios) {
+      const u = await client.query(
+        "UPDATE sale_items SET unit_price = $3, total = round(quantity * $3::numeric, 2) WHERE sale_id = $1 AND product_id = $2", [saleId, p.product_id, p.unit_price]);
+      if (!u.rowCount) throw new ApiError(400, "Ese producto no está en la venta. Refresca la pantalla.");
+      if (orden) {
+        await client.query("UPDATE sales_order_items SET unit_price = $3, total = round(quantity * $3::numeric, 2) WHERE order_id = $1 AND product_id = $2",
+          [orden.id, p.product_id, p.unit_price]);
+      }
+    }
+    const nuevo = round2(Number((await client.query("SELECT COALESCE(SUM(total), 0)::float AS t FROM sale_items WHERE sale_id = $1", [saleId])).rows[0].t));
+    const delta = round2(nuevo - v.total);
+    if (Math.abs(delta) < 0.005) return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: 0 };
+    await client.query("UPDATE sales SET total_amount = $2 WHERE id = $1", [saleId, nuevo]);
+    if (orden) await client.query("UPDATE sales_orders SET total_amount = (SELECT COALESCE(SUM(total), 0) FROM sales_order_items WHERE order_id = $1) WHERE id = $1", [orden.id]);
+    const nota = ` · ✏️ precio corregido el ${new Date().toLocaleDateString("es-EC", { timeZone: "America/Guayaquil" })}: ${dinero(v.total)} → ${dinero(nuevo)}`;
+    const ar = (await client.query(
+      `SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable
+        WHERE sale_id = $1 AND status <> 'CANCELLED' ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, [saleId]
+    )).rows[0];
+    let cuenta: string | null = null;
+    if (ar) {
+      if (await buscarCuentaHermana(client, "receivable", ar.id)) {
+        throw new ApiError(409, "Lo que debe esta venta está cruzado con otro socio: corrígela anulándola y haciéndola de nuevo.");
+      }
+      const saldo = round2(ar.balance + delta);
+      if (saldo < -0.005) {
+        throw new ApiError(409, `Ya se cobraron ${dinero(round2(ar.amount - ar.balance))}: el nuevo total (${dinero(nuevo)}) no puede ser menos. Anula primero el cobro.`);
+      }
+      const monto = round2(ar.amount + delta);
+      await client.query(
+        `UPDATE accounts_receivable SET amount = $2, balance = $3, description = COALESCE(description, '') || $5,
+                status = (CASE WHEN $3 < 0.01 THEN 'PAID' WHEN $3 >= $4 - 0.005 THEN 'CONFIRMED' ELSE 'PARTIAL' END)::document_status
+          WHERE id = $1`, [ar.id, monto, Math.max(0, saldo), monto, nota]);
+      await client.query(`UPDATE sales SET payment_status = $2::document_status WHERE id = $1`, [saleId, saldo < 0.01 ? "PAID" : "CONFIRMED"]);
+      cuenta = ar.id;
+    } else if (delta > 0) {
+      // De contado: la diferencia queda Por Cobrar al cliente (no hay a quién cobrarle si es consumidor final).
+      if (!v.customer_id || /consumidor\s*final/i.test(String(v.cliente ?? ""))) {
+        throw new ApiError(409, "Esta venta fue de contado a consumidor final: la diferencia no tiene a quién cobrarse. Anúlala y hazla de nuevo.");
+      }
+      cuenta = (await client.query(
+        `INSERT INTO accounts_receivable (customer_id, sale_id, reference_type, reference_id, description, amount, balance, status, accionista_id)
+         VALUES ($1, $2, 'correccion_precio', $2, $3, $4, $4, 'CONFIRMED', $5) RETURNING id`,
+        [v.customer_id, saleId, `Venta ${v.sale_number} — ${v.cliente}: falta cobrar por precio corregido${nota}`, delta, v.accionista_id]
+      )).rows[0].id;
+    } else {
+      throw new ApiError(409, "Esta venta ya se cobró completa: para bajarle el precio hay que devolver plata. Anula el cobro (o la venta) y hazla de nuevo.");
+    }
+    return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: delta, cuenta };
+  });
+  res.json(out);
 }));
 
 // GET todas las ventas con detalles de cliente
