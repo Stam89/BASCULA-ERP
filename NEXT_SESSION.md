@@ -1,6 +1,12 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-12-03
+Actualizado: 2026-12-04
+
+## ▶ 04/12 · 🧵 Sacos por acabarse — PUBLICADO (060353c; si no le gusta: `git revert 060353c` y CIERRA)
+- Al BAJAR sacos (marca-produccion.moverSacosMarca, sacos.registrarSalida, /sacks/empacar sin «ya estaban llenos», salida manual)
+  `services/sacos-alerta.ts revisarMinimoSaco`: si stock <= stock_minimo (>0) → cabecera `X-Avisos-Sacos` (http/avisos-sacos.ts,
+  AsyncLocalStorage) que api.ts convierte en evento `avisos-sacos` → toast amarillo; campanita (tipo SACOS) solo al CRUZAR.
+- El admin toca una presentación del tablero de Sacos para poner su mínimo (PATCH /sacks/:id stock_minimo). Hoy casi todas en 0 = sin aviso.
 
 ## ▶ 03/12 noche · 🏦 Cuota de préstamo del banco pagada por OTRO socio — PUBLICADO
 - Por Pagar › Préstamos del banco › Pagar cuota: «¿Quién pagó?» (`pagado_por` en `/prestamos/:id/cuotas/:cuotaId/pagar`).
@@ -8,7 +14,6 @@ Actualizado: 2026-12-03
   sigue en el resultado del dueño (se cuenta por la cuota). Baja lo que el socio le debía al dueño y el resto es deuda
   `pago_por_socio`. Anular el egreso en Caja: cuota PENDIENTE (revertirMovimientoDePrestamo) + anularPagoPorSocio.
 - Inventarios de STALYN y CEYRO cuadrados con el Excel STOCK del 03/12 (JACOBO/MORA eran arroz de STALYN; GOYA = 1.58 QQ 3/4 + 0.27 fino).
-- PROPUESTA pendiente de respuesta: aviso al cruzar el mínimo de sacos (toast + campanita + columna «Mínimo» en Sacos).
 
 ## ▶ 03/12 noche · 👷 Anticipos al personal + caja CEYRO cuadrada con el Excel DICIEMBRE — PUBLICADO
 - Por Cobrar tiene la carpeta «👷 Anticipos al personal» (botón ahí y en el menú de Caja). Es el mismo camino que «Préstamo a una
