@@ -26,6 +26,7 @@ import { PedidoCompartirModal, type PedidoCompartirData } from "./components/Ped
 import { RepuestosAlertaDashboard, RepuestosModule, etiquetaCompat, type Repuesto } from "./components/RepuestosModule";
 import { BuscadorCombo, ElegirBuscando, type OpcionCombo } from "./components/BuscadorCombo";
 import { PrestamoPersona } from "./components/PrestamoPersona";
+import { AbonoPilada } from "./components/AbonoPilada";
 import { ImportarActivosExcel } from "./components/ImportarActivosExcel";
 import { MatrizPorPagar } from "./components/MatrizPorPagar";
 import { CuentasSaldadas, EstadoCuenta, EstadoCuentaModal } from "./components/EstadoCuenta";
@@ -3156,6 +3157,7 @@ export function App() {
   // 💸 Préstamo a una persona (Caja › Otros registros).
   // false = cerrado · "prestamo" = préstamo a una persona · "anticipo" = 👷 anticipo al personal.
   const [prestamoPersonaAbierto, setPrestamoPersonaAbierto] = useState<false | "prestamo" | "anticipo">(false);
+  const [abonoPiladaAbierto, setAbonoPiladaAbierto] = useState(false);
   const [movDeudaSocio, setMovDeudaSocio] = useState<{ socio: string; le_debe: number } | null>(null);
   useEffect(() => {
     if (!movPorCuentaDe) { setMovDeudaSocio(null); return; }
@@ -15953,6 +15955,15 @@ Motivo (obligatorio):`, ""));
             onListo={() => Promise.all([refreshCaja().catch(() => undefined), refresh().catch(() => undefined), refreshReceivables().catch(() => undefined), refreshPayables().catch(() => undefined)])}
             onCerrar={() => setPrestamoPersonaAbierto(false)} />
         )}
+        {abonoPiladaAbierto && (
+          <AbonoPilada
+            socios={accionistas.filter((a) => a.id !== matrizAccionista?.id).map((a) => ({ id: a.id, name: a.name }))}
+            cajaId={dashboard.current_cash_register?.id ?? null}
+            cajaTipo={(dashboard.current_cash_register as { tipo?: string } | null | undefined)?.tipo ?? null}
+            avisar={addToast}
+            onListo={() => Promise.all([refreshCaja().catch(() => undefined), refresh().catch(() => undefined), refreshReceivables().catch(() => undefined), refreshPayables().catch(() => undefined)])}
+            onCerrar={() => setAbonoPiladaAbierto(false)} />
+        )}
         {entreSocios && authUser && (
           <CuentasEntreSocios
             puedeAnular={canAnular}
@@ -21813,6 +21824,12 @@ Motivo (obligatorio):`, ""));
                                 onClick={() => { setCajaMenu(null); setPrestamoPersonaAbierto("anticipo"); }}>
                                 <span className="cj-menu-ico">👷</span><span className="cj-menu-label">Anticipo al personal</span>
                               </button>
+                              {esMatrizActiva && accionistas.length > 1 && (
+                                <button type="button" role="menuitem" className="cj-menu-item" title="Un socio entrega plata por la pilada: si da más de lo que debe, queda a su favor y se descuenta de sus próximas piladas"
+                                  onClick={() => { setCajaMenu(null); setAbonoPiladaAbierto(true); }}>
+                                  <span className="cj-menu-ico">💈</span><span className="cj-menu-label">Abono por pilada (socio)</span>
+                                </button>
+                              )}
                               {esMatrizActiva && (
                                 <button type="button" role="menuitem" className="cj-menu-item" onClick={() => { setCajaMenu(null); setCajaSubTab("nomina"); loadSemana().catch(() => undefined); }}>
                                   <span className="cj-menu-ico">🗓️</span><span className="cj-menu-label">Pagar nómina del viernes</span>

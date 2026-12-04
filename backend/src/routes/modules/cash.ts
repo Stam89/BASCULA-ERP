@@ -1,3 +1,4 @@
+import { anularAbonoPilada } from "../../services/abono-pilada.js";
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
@@ -904,6 +905,20 @@ export async function anularMovimientoDeCaja(
     }
     await deshacerCrucesYDeuda(client, m.movement === "EXPENSE" ? m.id : String(m.reference_id));
   }
+  // 💈 Abono adelantado por pilada: se anula el saldo a favor (si no se usó) y la otra línea (la caja del otro).
+  if (m.reference_type === "anticipo_pilado") {
+    const otraId = await anularAbonoPilada(client, { id: m.id, movement: m.movement, reference_id: m.reference_id ? String(m.reference_id) : null });
+    const otra = otraId ? (await client.query("SELECT * FROM cash_movements WHERE id = $1 AND reversed_at IS NULL AND reversal_of IS NULL FOR UPDATE", [otraId])).rows[0] : null;
+    if (otra) {
+      await client.query(
+        `INSERT INTO cash_movements (cash_register_id, movement, category, amount, description, reference_type, reference_id, reversal_of, created_by, medio)
+         VALUES ($1, $2, $3, $4, $5, 'reversal', $6, $6, $7, $8)`,
+        [otra.cash_register_id, otra.movement === "INCOME" ? "EXPENSE" : "INCOME", otra.category, otra.amount,
+         `Anulación: ${body.reason} (abono por pilada)`, otra.id, user?.id ?? null, otra.medio]
+      );
+      await client.query("UPDATE cash_movements SET reversed_at = now(), reversed_by = $2, reversed_reason = $3 WHERE id = $1", [otra.id, user?.id ?? null, body.reason]);
+    }
+  }
   // Cobro que recibió este accionista POR OTRO socio: se anula también la deuda entre los dos.
   if (m.category === "COBRO_POR_SOCIO") await anularDeudaDeCobroPorSocio(client, m.id, body.reason);
   // Venta detalle de arroz de OTRO socio cobrada en esta caja: la venta se anula y el arroz vuelve a su dueño.
@@ -1694,7 +1709,7 @@ export function categoriaDePagoCxP(ap: { reference_type: string | null; categori
   if (t === "pilado_service") return "PAGO_SERVICIO_PILADO";
   // Deudas entre socios / Matriz / Transporte (incluye el saldo inicial entre socios).
   if (t && ["lot_transfer", "campo_servicio", "fomento_cruce", "retencion_matriz", "packaging_charge", "service_charge",
-    "saldo_inicial_socio", "compra_producto_socio", "cobro_por_socio", "pago_por_socio"].includes(t)) return "PAGO_ENTRE_SOCIOS";
+    "saldo_inicial_socio", "compra_producto_socio", "cobro_por_socio", "pago_por_socio", "anticipo_pilado"].includes(t)) return "PAGO_ENTRE_SOCIOS";
   // Selección/envejecido y sus fletes con carro externo (ida o regreso): ya son costo al nacer la deuda.
   if (t === "selection_batch" || t === "selectora_servicio" || t === "flete_envejecido_tercero") return "PAGO_SELECCION";
   if (t === "purchase") return "PAGO_PROVEEDOR";
@@ -1745,7 +1760,7 @@ export async function listarPorPagar(db: { query: typeof pool.query }, accionist
               'Cuenta por pagar'
             ) AS farmer_name,
             -- Deuda entre socios / Matriz / Transporte (se espeja con la otra cara).
-            (ap.reference_type IN ('campo_servicio', 'fomento_cruce', 'retencion_matriz', 'packaging_charge', 'pilado_service', 'lot_transfer', 'service_charge', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio')
+            (ap.reference_type IN ('campo_servicio', 'fomento_cruce', 'retencion_matriz', 'packaging_charge', 'pilado_service', 'lot_transfer', 'service_charge', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio', 'anticipo_pilado')
               OR ps.id IS NOT NULL OR msc.id IS NOT NULL OR mpc.id IS NOT NULL OR lt.id IS NOT NULL) AS entre_socios,
             -- Texto operativo para el estado de cuenta. Se deriva también para
             -- registros históricos, sin reescribir ni migrar movimientos reales.
@@ -1798,7 +1813,7 @@ export async function listarPorPagar(db: { query: typeof pool.query }, accionist
      LEFT JOIN accionistas lt_from ON lt_from.id = lt.from_accionista_id
      LEFT JOIN LATERAL (
        SELECT a.name FROM accounts_receivable h JOIN accionistas a ON a.id = h.accionista_id
-        WHERE ap.reference_type IN ('fomento_cruce', 'retencion_matriz', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio')
+        WHERE ap.reference_type IN ('fomento_cruce', 'retencion_matriz', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio', 'anticipo_pilado')
           AND h.reference_type = ap.reference_type AND h.reference_id = ap.reference_id
           AND h.accionista_id IS DISTINCT FROM ap.accionista_id
         LIMIT 1

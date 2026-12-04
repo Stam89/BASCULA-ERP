@@ -14,6 +14,7 @@ import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../a
 import { anularCruce, aplicarCruce, listarCruces, resumenCruce } from "../../services/cruce-socios.js";
 import { pagarCuentasEnGrupo } from "./cash.js";
 import { registrarPrestamoPersona } from "../../services/prestamo-persona.js";
+import { abonarPilada, saldoAFavorPilada } from "../../services/abono-pilada.js";
 import { registrarCobroEnBanco } from "../../services/pagado-con-banco.js";
 
 export const receivableRouter = Router();
@@ -38,7 +39,7 @@ export async function listarPorCobrar(db: { query: typeof pool.query }, accionis
                      par.name, c.full_name, dest.name, ps_acc.name, ps.client_name,
                      msc_acc.name, mpc_acc.name, soc_ret.name, fr.full_name) AS customer_name,
             -- Deuda entre socios / Matriz (se espeja con la Por Pagar del otro).
-            (ar.reference_type IN ('fomento_cruce', 'retencion_matriz', 'packaging_charge', 'pilado_service', 'lot_transfer', 'service_charge', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio')
+            (ar.reference_type IN ('fomento_cruce', 'retencion_matriz', 'packaging_charge', 'pilado_service', 'lot_transfer', 'service_charge', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio', 'anticipo_pilado')
               OR lt.id IS NOT NULL OR ps.client_accionista_id IS NOT NULL OR msc.id IS NOT NULL OR mpc.id IS NOT NULL) AS entre_socios,
             c.phone     AS customer_phone,
             s.sale_number,
@@ -64,7 +65,7 @@ export async function listarPorCobrar(db: { query: typeof pool.query }, accionis
      LEFT JOIN accionistas soc_ret ON soc_ret.id = liq_ret.accionista_id
      LEFT JOIN LATERAL (
        SELECT a.name FROM accounts_payable h JOIN accionistas a ON a.id = h.accionista_id
-        WHERE ar.reference_type IN ('fomento_cruce', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio')
+        WHERE ar.reference_type IN ('fomento_cruce', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio', 'anticipo_pilado')
           AND h.reference_type = ar.reference_type AND h.reference_id = ar.reference_id
           AND h.accionista_id IS DISTINCT FROM ar.accionista_id
         LIMIT 1
@@ -558,6 +559,32 @@ export async function cobrarCuentasEnGrupo(client: PoolClient, auth: Authenticat
     }
     return { paid: body.amount, cuentas: desglose.length, remaining: round2(pendiente - body.amount), espejos, deuda_entre_socios: deudaEntreSocios };
 }
+
+// 💈 Abono por pilada de un socio (services/abono-pilada.ts): paga lo que debe de pilada y lo que pase queda a su favor.
+receivableRouter.get("/abono-pilada/:socioId", asyncRoute(async (req, res) => {
+  const matrizId = await getMatrizId();
+  const socioId = z.string().uuid().parse(req.params.socioId);
+  const debe = (await pool.query(
+    `SELECT COALESCE(SUM(ar.balance), 0)::float AS s FROM accounts_receivable ar JOIN pilado_services ps ON ps.receivable_id = ar.id
+      WHERE ar.accionista_id = $1 AND ps.client_accionista_id = $2 AND ar.reference_type = 'pilado_service' AND ar.status <> 'CANCELLED'`,
+    [matrizId, socioId]
+  )).rows[0].s;
+  res.json({ debe: round2(Number(debe)), a_favor: await saldoAFavorPilada(pool, socioId) });
+}));
+receivableRouter.post("/abono-pilada", asyncRoute(async (req, res) => {
+  const auth = req as AuthenticatedRequest;
+  const body = z.object({
+    socio_id: z.string().uuid(),
+    monto: z.number().positive().max(10_000_000),
+    cash_register_id: z.string().uuid(),
+    medio: z.enum(["EFECTIVO", "BANCO"]).optional(),
+    nota: z.string().trim().max(200).optional()
+  }).parse(req.body);
+  res.status(201).json(await inTransaction((client) => abonarPilada(client, auth,
+    { socioId: body.socio_id, monto: body.monto, cashRegisterId: body.cash_register_id, medio: body.medio, nota: body.nota ?? null },
+    (ids, monto) => cobrarCuentasEnGrupo(client, auth, { receivable_ids: ids, amount: round2(monto), cash_register_id: body.cash_register_id, concepto: `Abono por pilada${body.nota ? ` · ${body.nota}` : ""}`, medio_pago: body.medio })
+  )));
+}));
 
 receivableRouter.post("/pay-group", asyncRoute(async (req, res) => {
   const body = cobroGrupoSchema.parse(req.body);

@@ -210,7 +210,8 @@ const CONCEPTOS: Record<string, string> = {
   fomento_cruce: "Fomentos cruzados",
   compra_producto_socio: "Producto que se quedó",
   cobro_por_socio: "Cobros que recibió por el otro",
-  pago_por_socio: "Pagos por su cuenta y préstamos"
+  pago_por_socio: "Pagos por su cuenta y préstamos",
+  anticipo_pilado: "Pilada pagada por adelantado"
 };
 export const conceptoDeuda = (referenceType: string | null) => CONCEPTOS[String(referenceType ?? "")] ?? "Otros";
 

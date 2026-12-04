@@ -1,3 +1,4 @@
+import { aplicarSaldoAFavorPilada } from "../../services/abono-pilada.js";
 import { Router } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -1002,6 +1003,8 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
       );
       await client.query("UPDATE accounts_receivable SET reference_id = $2 WHERE id = $1", [receivableId, svc.rows[0].id]);
       if (payableId) await client.query("UPDATE accounts_payable SET reference_id = $2 WHERE id = $1", [payableId, svc.rows[0].id]);
+      // 💈 Si el socio abonó por adelantado, esta pilada se descuenta sola de su saldo a favor.
+      if (esDeOtroAccionista && payableId && receivableId) await aplicarSaldoAFavorPilada(client, String(accionistaId), receivableId, payableId);
     }
 
     // 🧹 Cuenta por pagar al dueño de la selectora: del socio dueño del arroz o, si no, de la Matriz.

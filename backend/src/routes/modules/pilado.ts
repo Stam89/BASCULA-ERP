@@ -1,3 +1,4 @@
+import { aplicarSaldoAFavorPilada } from "../../services/abono-pilada.js";
 import { Router } from "express";
 import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../auth/require-auth.js";
 import { z } from "zod";
@@ -164,6 +165,8 @@ piladoRouter.post("/services", asyncRoute(async (req, res) => {
     );
     await tx.query("UPDATE accounts_receivable SET reference_id = $2 WHERE id = $1", [ar.rows[0].id, service.rows[0].id]);
     if (payableId) await tx.query("UPDATE accounts_payable SET reference_id = $2 WHERE id = $1", [payableId, service.rows[0].id]);
+    // 💈 Si el socio abonó por adelantado, esta pilada se descuenta sola de su saldo a favor.
+    if (payableId) await aplicarSaldoAFavorPilada(tx, body.client_accionista_id, ar.rows[0].id, payableId);
     return service.rows[0];
   });
 

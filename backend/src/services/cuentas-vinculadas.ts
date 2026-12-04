@@ -25,7 +25,7 @@ const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 // compra_producto_socio: el agricultor pagó con producto que se quedó OTRO socio (Por Cobrar › Comprar producto).
 // cobro_por_socio: el cliente de un socio le depositó a OTRO (p. ej. a la Matriz); ese otro le debe el dinero.
 // pago_por_socio: OTRO socio (p. ej. la Matriz) pagó una deuda de este (p. ej. a sus cosechadores); este se lo debe.
-const PARES_POR_REFERENCIA = ["fomento_cruce", "retencion_matriz", "saldo_inicial_socio", "compra_producto_socio", "cobro_por_socio", "pago_por_socio"];
+const PARES_POR_REFERENCIA = ["fomento_cruce", "retencion_matriz", "saldo_inicial_socio", "compra_producto_socio", "cobro_por_socio", "pago_por_socio", "anticipo_pilado"];
 
 /** Id de la cuenta contraparte (la otra cara de la misma deuda), o null. */
 export async function buscarCuentaHermana(
