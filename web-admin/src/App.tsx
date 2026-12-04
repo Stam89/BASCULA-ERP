@@ -12333,6 +12333,12 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         conIngresos.forEach((s) => { delete next[s]; });
         return next;
       });
+      // 🔥 Guardado: el «Tipo de arroz» vuelve a lo normal (no se queda en Recalentado para el próximo llenado).
+      setDryingRecalentar((cur) => {
+        const next = { ...cur };
+        conIngresos.forEach((s) => { delete next[s]; });
+        return next;
+      });
       setDryingSelections((cur) => {
         const next = { ...cur };
         conIngresos.forEach((s) => { next[s] = []; });
@@ -12418,6 +12424,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   // la cuadrilla y libera el arroz a Producción. Crea uno nuevo o ACTUALIZA el que
   // se está editando (editingTendal).
   function limpiarTendal() {
+    setTendalRecalentar(false);
     setTendalForm({ lot_code: "", rice_type: "0.11", moisture_before: "", moisture_after: "", hora_inicio: "", hora_fin: "", dia: "", recepcion_empaque: "TULAS", modo: "GRANEL", sacos: "" });
     setDryingSelections((cur) => { const n = { ...cur }; delete n["TENDAL"]; return n; });
     setDryingEntryPick((cur) => ({ ...cur, TENDAL: "" }));

@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-04
 
+## ▶ 04/12 · 🩺 Control de integridad lleva a la pantalla del problema — PUBLICADO (9026db4)
+- `web-admin/src/components/integridadDestino.ts`: módulo/regla → pestaña (sub `cfg:<tarjeta>` abre esa tarjeta de Config). Regla nueva en `consistencia.ts` ⇒ revisar que su `modulo` tenga destino.
+- Tarea «Hoy» (sub `integridad`) → `irAProblemaIntegridad()`: abre el PRIMER control que falla y avisa cuántos más. En Estado del sistema cada falla tiene «Ir a corregir →» y el detalle en tabla.
+- Revisión completa 04/12: tsc ok, 284 pruebas ok, base real solo con ROVINSON polvillo −12.35. Arreglado: el «Tipo de arroz» ya no queda en Recalentado después de guardar.
+
 ## ▶ 04/12 · 🔥 Recalentar arroz ya seco (tendal o túnel) — PUBLICADO
 - SIN formulario aparte (el dueño: «llenarlo 2 veces como que no da»): los lotes secos sin pilar (secado terminado, saldo
   inicial o «solo pilada»; GET /process-flow/drying/recalentables) se eligen en «Tipo de arroz → 🔥 Recalentado» de cada túnel
