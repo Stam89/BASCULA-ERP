@@ -911,8 +911,12 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
       const aj = aplicarMinimoServicio(servicio.detalle, { base: ps.tarifa ?? servicio.precio_base_qq, kgEntrada: inputPaddyKg, minimoPct: ps.minimoPct });
       servicio = { ...servicio, ...aj };
       if (aj.aplico_minimo) notaMinimo = ` · mínimo por rendimiento: salieron ${aj.qq_reales} QQ, se cobran ${aj.qq_minimo} QQ`;
-    } else if (esDeOtroAccionista && tarifaSocio !== null) {
-      servicio = { ...servicio, ...aplicarMinimoServicio(servicio.detalle, { base: tarifaSocio, kgEntrada: 0, minimoPct: 0 }) };
+    } else if (esDeOtroAccionista) {
+      // ⚖️ Socio (dueño 2026-12-04): si el rendimiento sale por debajo de la cáscara, se cobra por la cáscara que se
+      // piló: mínimo kg de cáscara ÷ 100 (sin el % de los clientes).
+      const aj = aplicarMinimoServicio(servicio.detalle, { base: tarifaSocio ?? servicio.precio_base_qq, kgEntrada: inputPaddyKg, minimoPct: 0 });
+      servicio = { ...servicio, ...aj };
+      if (aj.aplico_minimo) notaMinimo = ` · mínimo por rendimiento: salieron ${aj.qq_reales} QQ, se cobran ${aj.qq_minimo} QQ (cáscara ${inputPaddyKg.toLocaleString("en-US")} kg ÷ 100)`;
     }
     // 🧹 SELECTORA (pedido del dueño 2026-11-06): su dueño cobra por QQ de arroz pilado. Al socio se le resta de lo que le
     // cobra la Matriz y queda debiéndole a esa persona. Con arroz de un cliente o propio, la cuenta queda a la Matriz.
