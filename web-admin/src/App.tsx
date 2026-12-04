@@ -586,7 +586,7 @@ const ETIQUETAS_TARIFAS: Partial<Record<keyof LaborRates, string>> = {
   pilador_per_qq: "Pilador · $ por QQ",
   pilador_per_saca: "Pilador · $ por saca (@)",
   estibador_per_qq: "Estibador · $ por QQ",
-  estibador_per_saca: "Estibador · $ por saca (@)",
+  estibador_per_saca: "Estibador · $ por QQ en arroba (sacos de 25 y 10 LB)",
   estibador_per_arrocillo: "Estibador · $ por arrocillo",
   estibador_por_3tulas: "Estibador · $ por cada 3 tulas",
   polvillo_per_qq: "Polvillo · $ por QQ llenado",
@@ -29584,7 +29584,7 @@ Motivo (obligatorio):`, ""));
                   <h2 style={{ marginTop: 6, marginBottom: 0, fontSize: 13 }}>Estibador</h2>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                     <label><span>$ por QQ</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.estibador_per_qq} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, estibador_per_qq: Number(e.target.value) })} /></label>
-                    <label><span>$ por saca (@)</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.estibador_per_saca} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, estibador_per_saca: Number(e.target.value) })} /></label>
+                    <label><span>$ por QQ en arroba (@: sacos de 25 y 10 LB)</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.estibador_per_saca} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, estibador_per_saca: Number(e.target.value) })} /></label>
                     <label><span>$ por arrocillo</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.estibador_per_arrocillo} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, estibador_per_arrocillo: Number(e.target.value) })} /></label>
                     <label><span>$ por cada 3 tulas ⭐</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.estibador_por_3tulas} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, estibador_por_3tulas: Number(e.target.value) })} /></label>
                   </div>

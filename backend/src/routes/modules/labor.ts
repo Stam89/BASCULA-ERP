@@ -243,6 +243,9 @@ type DatosPilada = {
   // la parte que salió en sacos; la parte en tulas se paga por `tulas`. Si no
   // se indica, se asume el modelo antiguo (todo el QQ si no hay tulas).
   qqSaco?: number;
+  // 🧺 Parte de qqSaco que salió en ARROBAS (sacos de 25 y 10 LB): el estibador la cobra con la tarifa «$ por saca (@)»
+  // (dueño 2026-12-04, igual que su Excel: QQ×0.10 + @×0.25 + arrocillo×0.10).
+  qqArroba?: number;
   sacas: number;
   arrocillo: number;
   polvillo?: number;
@@ -287,8 +290,10 @@ function filasPagoPilada(rates: Awaited<ReturnType<typeof getRates>>, nombres: N
     // (arrocillo × tarifa_arrocillo). NO se suma la cantidad física de sacas/bultos
     // (eso duplicaba magnitudes heterogéneas e inflaba el pago). Las tulas se pagan
     // aparte por volumen (tulasBonus). Subtotal = Blanco + Arrocillo (+ Tulas).
+    const qqArroba = Math.min(qqSaco, Math.max(0, Number(opts.qqArroba) || 0));
     const destajoSaco = round2(
-      qqSaco * rates.estibador_per_qq +
+      (qqSaco - qqArroba) * rates.estibador_per_qq +
+      qqArroba * rates.estibador_per_saca +
       arrocillo * rates.estibador_per_arrocillo
     );
     rows.push({
@@ -311,6 +316,7 @@ function filasPagoPilada(rates: Awaited<ReturnType<typeof getRates>>, nombres: N
     });
   }
 
+  const arrobaEst = Math.min(qqSaco, Math.max(0, Number(opts.qqArroba) || 0));
   return rows.map((r) => {
     const qqRate = r.role === "PILADOR" ? rates.pilador_per_qq : rates.estibador_per_qq;
     const sacaRate = r.role === "PILADOR" ? rates.pilador_per_saca : rates.estibador_per_saca;
@@ -319,7 +325,9 @@ function filasPagoPilada(rates: Awaited<ReturnType<typeof getRates>>, nombres: N
       detail: JSON.stringify({
         // Para POLVILLO los QQ se pagan con su propia tarifa (polvillo_*), no
         // con la de pilada/estibaje: se dejan los campos qq del desglose en 0.
-        qq: r.role === "POLVILLO" ? 0 : r.qq, qq_rate: r.role === "POLVILLO" ? 0 : qqRate, qq_amount: r.role === "POLVILLO" ? 0 : round2(r.qq * qqRate),
+        qq: r.role === "POLVILLO" ? 0 : r.qq, qq_rate: r.role === "POLVILLO" ? 0 : qqRate,
+        qq_amount: r.role === "POLVILLO" ? 0 : r.role === "ESTIBADOR" ? round2((r.qq - arrobaEst) * qqRate) : round2(r.qq * qqRate),
+        ...(r.role === "ESTIBADOR" && arrobaEst > 0 ? { qq_arroba: arrobaEst, arroba_rate: rates.estibador_per_saca, arroba_amount: round2(arrobaEst * rates.estibador_per_saca) } : {}),
         // La estibada NO cobra por saca física (solo el pilador): saca_amount=0 para ESTIBADOR.
         sacas: r.sacasCobradas, saca_rate: r.role === "ESTIBADOR" ? 0 : sacaRate, saca_amount: r.role === "ESTIBADOR" ? 0 : round2(r.sacasCobradas * sacaRate),
         arrocillo: r.arrocilloPaga, arrocillo_rate: r.arrocilloPaga > 0 ? rates.estibador_per_arrocillo : 0, arrocillo_amount: round2(r.arrocilloPaga * rates.estibador_per_arrocillo),
@@ -335,9 +343,11 @@ function filaPorPagar(rates: Awaited<ReturnType<typeof getRates>>, nombres: Nomb
   const resta = (a: number | undefined, b: number | undefined) => Math.max(0, Math.round(((Number(a) || 0) - (Number(b) || 0)) * 1000) / 1000);
   const tulas = Number(datos.tulas) || 0;
   const qqSaco = datos.qqSaco != null ? Number(datos.qqSaco) || 0 : (tulas > 0 ? 0 : Number(datos.qq) || 0);
+  const arroba = Math.min(qqSaco, Math.max(0, Number(datos.qqArroba) || 0));
   const falta: DatosPilada = {
     qq: resta(datos.qq, pagado?.qq),
     qqSaco: resta(qqSaco, pagado?.qq),
+    qqArroba: resta(arroba, Math.max(0, (Number(pagado?.qq) || 0) - (qqSaco - arroba))),
     sacas: resta(datos.sacas, pagado?.sacas),
     arrocillo: resta(datos.arrocillo, pagado?.arrocillo),
     tulas: resta(tulas, pagado?.tulas),
@@ -373,7 +383,7 @@ async function insertarFilaPago(client: PoolClient, f: FilaPago, tipo: string, r
 export function datosNominaBorrador(
   entradas: Array<{ presentation?: string; quantityQq: number; destino?: string; tulas?: number }>,
   reporte: Record<string, unknown>
-): DatosPilada & { qqSaco: number } {
+): DatosPilada & { qqSaco: number; qqArroba: number } {
   const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   const antiguo = entradas.length === 0; // borrador viejo: el arroz venía en report.qqTulas
@@ -381,14 +391,15 @@ export function datosNominaBorrador(
   const enTula = entradas.filter((e) => e.destino === "TULA");
   const tulaQq = antiguo ? qq : r3(enTula.reduce((s, e) => s + num(e.quantityQq), 0));
   const tulas = antiguo ? num(reporte.tulas) : enTula.reduce((s, e) => s + num(e.tulas), 0);
-  let sacas = 0;
+  let sacas = 0, qqArroba = 0;
   for (const e of entradas) {
     if (e.destino === "TULA") continue;
     const lb = Number(String(e.presentation ?? "").replace(/[^\d.]/g, ""));
     if (lb > 0) sacas += Math.round((num(e.quantityQq) * 100) / lb);
+    if (lb > 0 && lb <= 25) qqArroba += num(e.quantityQq);
   }
   return {
-    qq, qqSaco: r3(Math.max(0, qq - tulaQq)), sacas, tulas,
+    qq, qqSaco: r3(Math.max(0, qq - tulaQq)), qqArroba: r3(qqArroba), sacas, tulas,
     arrocillo: r3(num(reporte.broken34) + num(reporte.fineBroken)),
     polvillo: num(reporte.polvillo)
   };

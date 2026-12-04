@@ -838,6 +838,9 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
       if (nSacos > 0) sacosPorPeso.set(p.sack_weight_lb, (sacosPorPeso.get(p.sack_weight_lb) ?? 0) + nSacos);
     }
     const sacasArrozBlanco = [...sacosPorPeso.values()].reduce((a, b) => a + b, 0);
+    // 🧺 QQ en ARROBAS (sacos de 25 y 10 LB): el estibador los cobra a la tarifa «$ por saca (@)».
+    const qqArroba = round3(presLines.filter((p) => p.destino !== "TULA" && Number(p.sack_weight_lb) > 0 && Number(p.sack_weight_lb) <= 25)
+      .reduce((s, p) => s + (Number(p.quantity) || 0), 0));
 
     if (body.packaging_supply_id && sacksUsed > 0) {
       const supply = await client.query(
@@ -1244,6 +1247,7 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
       // Estibador (MIX): la porción en TULAS se paga por N.º de tulas y la porción
       // en SACOS por QQ + sacas + arrocillo. En un lote mixto cobra ambas partes.
       qqSaco: sacoQq,
+      qqArroba,
       qqDeTulas: tulaQq,
       // Pago por saca (pilador y estibador): sacos físicos de arroz blanco
       // realmente consumidos (solo líneas en saco). En tulas es 0.
