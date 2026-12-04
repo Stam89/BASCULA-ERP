@@ -97,6 +97,8 @@ export const RUBRO_VARIOS = { EGRESO: "GASTOS_VARIOS", INGRESO: "INGRESOS_VARIOS
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const sinTilde = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+/** Categorías que nombran una máquina o vehículo: si el primer recuadro las dice, mandan sobre «Gasolina» sola. */
+const CATEGORIAS_DE_MAQUINA = new Set(["GASOLINA_MONTACARGA", "GASTOS_FIAT", "VEHICULO_GERENCIA"]);
 const unir = (s: string, c: string) => [s.trim(), c.trim()].filter(Boolean).join(" · ");
 const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
 const fechaCorta = (iso: string) => new Date(iso).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -462,7 +464,11 @@ export function CajaHoja({
   const categoriaDe = (s: string, c: string): string | null => {
     const txt = unir(s, c);
     const valida = (x?: string | null) => (x && codigosCat.has(x) ? x : null);
-    return valida(buscarRegla(txt, reglas, "ambas")) ?? catPorConcepto.get(sinTilde(txt)) ?? catPorConcepto.get(sinTilde(c))
+    // 🏷️ Si el primer recuadro nombra una máquina o vehículo («MONTACARGA»), manda sobre lo que antes se puso solo con
+    // «Gasolina» (dueño 2026-12-04: gasolina del montacarga salía como vehículos de gerencia).
+    const deSujeto = s.trim() && !tieneSuFlujo(txt) ? categoriaPorPalabras(s, codigosCat) : null;
+    const porSujeto = deSujeto && CATEGORIAS_DE_MAQUINA.has(deSujeto) ? deSujeto : null;
+    return valida(buscarRegla(txt, reglas, "ambas")) ?? catPorConcepto.get(sinTilde(txt)) ?? porSujeto ?? catPorConcepto.get(sinTilde(c))
       ?? (tieneSuFlujo(txt) ? null : valida(buscarRegla(txt, reglas, "quien")) ?? valida(buscarRegla(txt, reglas, "palabra"))
         ?? categoriaPorPalabras(c, codigosCat) ?? catPorSujeto.get(sinTilde(s)) ?? categoriaPorPalabras(s, codigosCat));
   };
