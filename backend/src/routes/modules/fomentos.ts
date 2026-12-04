@@ -39,7 +39,7 @@ async function assertFomentoAccionista(client: PoolClient, fomentoId: string, ac
   }
 }
 
-async function resolveGlobalFarmer(client: PoolClient, farmerId: string | undefined, farmerName: string) {
+export async function resolveGlobalFarmer(client: PoolClient, farmerId: string | undefined, farmerName: string) {
   if (farmerId) {
     const selected = await client.query<{ id: string; full_name: string }>(
       "SELECT id, full_name FROM farmers WHERE id = $1",

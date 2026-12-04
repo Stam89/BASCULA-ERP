@@ -130,6 +130,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const unidad = enQQ ? "QQ" : enDolares ? "$" : "lb";
   const persona = personas.find((p) => normalizarNombre(p.full_name) === normalizarNombre(compradorTexto)) ?? null;
   const descCliente = persona?.descuento_qq;
+  const tieneFomento = Boolean(persona?.roles.some((r) => /fomento/i.test(r)));
+  const puedeAbrirFomento = compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto);
   const descSugerido = descCliente != null && Number.isFinite(Number(descCliente)) ? Number(descCliente) : descuentoQqDefecto;
   const descuentoQq = descuentoTxt.trim() !== "" && Number(descuentoTxt) >= 0 ? Number(descuentoTxt) : descSugerido;
   const origenDesc = descuentoTxt.trim() !== "" ? "cambiado en esta venta" : descCliente != null ? "de este cliente" : "por defecto";
@@ -459,7 +461,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         <div className="vdPago__ops" role="radiogroup" aria-label="Cómo paga">
           {([["todo", "💵 Pagó todo"], ["fiado", "📝 Fiado (paga después)"], ["parte", "💵📝 Pagó una parte"],
             ...(persona?.farmer_id ? [["cuenta", "🌾 A su cuenta de agricultor"]] : []),
-            ...(persona?.roles.some((r) => /fomento/i.test(r)) ? [["fomento", "🌱 Cargar a su fomento"]] : [])] as Array<[FormaPago, string]>).map(([k, t]) => (
+            // 🌱 Sin fomento todavía: se le abre uno solo al guardar (dueño 2026-12-04, FELIPE SALTO).
+            ...(tieneFomento ? [["fomento", "🌱 Cargar a su fomento"]] : puedeAbrirFomento ? [["fomento", "🌱 Abrir fomento y cargar"]] : [])] as Array<[FormaPago, string]>).map(([k, t]) => (
             <button key={k} type="button" role="radio" aria-checked={formaPago === k} className={formaPago === k ? "is-on" : ""}
               disabled={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR"} title={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR" ? "Para cargar a su cuenta elige de quién es el arroz" : undefined}
               onClick={() => setFormaPago(k)}>{t}</button>
@@ -508,6 +511,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
                 const socios = (persona?.roles.find((r) => /fomento con /i.test(r)) ?? "").replace(/^.*fomento con /i, "").split(" y ").map((x) => x.trim()).filter(Boolean);
                 const con = socios.find((x) => x.toUpperCase() === nomDueno.toUpperCase()) ?? socios[0];
                 const quien = compradorTexto.trim() || "esta persona";
+                if (!tieneFomento) return <>{quien} <b>todavía no tiene fomento</b>: al guardar se le <b>abre uno con {nomDueno || "el dueño del arroz"}</b> y este arroz queda como su primera entrega. No entra plata a la caja. Después completa las cuadras en Fomentos.</>;
                 if (!con) return <>No entra plata a la caja: se <b>suma a su fomento</b>.</>;
                 return con.toUpperCase() === nomDueno.toUpperCase()
                   ? <>No entra plata a la caja: se <b>suma al fomento de {quien} con {con}</b>.</>

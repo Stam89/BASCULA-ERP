@@ -17,6 +17,7 @@ import { dinero, notificar } from "../../services/notificaciones.js";
 import { cobrarCuentasEnGrupo } from "./receivable.js";
 import { buscarCuentaHermana } from "../../services/cuentas-vinculadas.js";
 import { registrarAnticipo } from "../../services/anticipo.js";
+import { resolveGlobalFarmer } from "./fomentos.js";
 
 export const salesRouter = Router();
 
@@ -167,6 +168,7 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
   // Primero se valida a quién se carga (antes de mover inventario).
   let farmerId: string | null = null;
   let fomento: { id: string; farmer_name: string; accionista_id: string; socio: string } | null = null;
+  let fomentoNuevo = false;
   if (body.a_cuenta === "AGRICULTOR") {
     farmerId = body.buyer.farmer_id ?? (await client.query(
       "SELECT id FROM farmers WHERE upper(trim(full_name)) = upper(trim($1)) ORDER BY created_at LIMIT 1", [cliente.full_name]
@@ -183,7 +185,20 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
         ORDER BY (f.accionista_id = $1) DESC, f.created_at DESC LIMIT 1 FOR UPDATE OF f`,
       [duenoId, body.buyer.farmer_id ?? null, cliente.full_name]
     )).rows[0] ?? null;
-    if (!fomento) throw new ApiError(400, `${cliente.full_name} no tiene un fomento activo con ningún socio: elige «Pagó todo» o «Fiado».`);
+    if (!fomento) {
+      // 🌱 Sin fomento todavía (dueño 2026-12-04: «FELIPE SALTO aún no tiene fomento pero va a llevar un arroz de fomento,
+      // que se agregue automáticamente»): se le ABRE un fomento con el dueño del arroz y la venta es su primera entrega.
+      // Cuadras y demás datos se completan después en Fomentos.
+      const persona = await resolveGlobalFarmer(client, body.buyer.farmer_id ?? undefined, cliente.full_name);
+      const nuevo = (await client.query(
+        `INSERT INTO fomentos (accionista_id, farmer_name, farmer_id, cuadras, inicio, cosecha, renta, status, notes)
+         VALUES ($1, $2, $3, 0, COALESCE($4::date, CURRENT_DATE), COALESCE($4::date, CURRENT_DATE) + interval '4 months', 0.07, 'ACTIVOS', $5)
+         RETURNING id, farmer_name`,
+        [duenoId, persona.full_name, persona.id, body.fecha ?? null, "Abierto solo desde Venta detalle (arroz de fomento): completar cuadras y datos"]
+      )).rows[0];
+      fomento = { id: nuevo.id, farmer_name: nuevo.farmer_name, accionista_id: duenoId!, socio: duenoNombre };
+      fomentoNuevo = true;
+    }
   }
   const venta = await crearVenta(client, duenoId, {
     customer_id: cliente.id,
@@ -239,7 +254,7 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
     });
   }
   const otroSocio = fomento && fomento.accionista_id !== duenoId ? fomento.socio : null;
-  return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, a_cuenta: { ...destino, total, de: duenoNombre, ...(otroSocio ? { fomento_de: otroSocio } : {}) }, ...(dueno ? { dueno: duenoNombre, se_lo_debes: 0 } : {}) };
+  return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, a_cuenta: { ...destino, total, de: duenoNombre, ...(fomentoNuevo ? { fomento_nuevo: true } : {}), ...(otroSocio ? { fomento_de: otroSocio } : {}) }, ...(dueno ? { dueno: duenoNombre, se_lo_debes: 0 } : {}) };
 }
 
 // 📝 Venta detalle FIADA (toda o en parte): la venta es del dueño del arroz (esta caja o el socio elegido) y queda
