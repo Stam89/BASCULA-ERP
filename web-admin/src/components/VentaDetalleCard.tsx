@@ -266,6 +266,22 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     <form className="formPanel vdCard" noValidate onSubmit={(e) => { e.preventDefault(); void registrar(); }}>
       <h2 className="vdCard__titulo">🛒 Venta Detalle</h2>
 
+      {/* 👤 El cliente va primero (pedido del dueño 2026-12-04). */}
+      <label>
+        <span>Cliente <small className="muted" style={{ fontWeight: 400 }}>(vacío = Consumidor final)</small></span>
+        <input name="cliente" list="venta-detalle-personas" value={compradorTexto} autoComplete="off"
+          placeholder="Consumidor final · o busque agricultor, fomentado o trabajador"
+          onChange={(e) => { setCompradorTexto(e.target.value); setDescuentoTxt(""); }} />
+        <datalist id="venta-detalle-personas">
+          {personas.map((p) => <option key={p.key} value={p.full_name} label={p.roles.join(" · ")} />)}
+        </datalist>
+      </label>
+      {persona && <p className="vdPersona">{persona.roles.join(" · ")}{persona.phone ? ` · ${persona.phone}` : ""}</p>}
+      {!persona && compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto) && (
+        <p className="vdCard__precio">Nombre nuevo: se guardará en el directorio al registrar la venta.</p>
+      )}
+
+
       <div className="vdModo" role="radiogroup" aria-label="Unidad de venta" onKeyDown={onKeyDownModo}>
         {MODOS.map((m) => (
           <button key={m.modo} type="button" role="radio" aria-checked={modo === m.modo}
@@ -354,19 +370,6 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       )}
       <button type="button" className="vdAgregar" onClick={agregarLinea}>➕ Agregar otro producto a esta venta</button>
 
-      <label>
-        <span>Cliente <small className="muted" style={{ fontWeight: 400 }}>(vacío = Consumidor final)</small></span>
-        <input name="cliente" list="venta-detalle-personas" value={compradorTexto} autoComplete="off"
-          placeholder="Consumidor final · o busque agricultor, fomentado o trabajador"
-          onChange={(e) => { setCompradorTexto(e.target.value); setDescuentoTxt(""); }} />
-        <datalist id="venta-detalle-personas">
-          {personas.map((p) => <option key={p.key} value={p.full_name} label={p.roles.join(" · ")} />)}
-        </datalist>
-      </label>
-      {persona && <p className="vdPersona">{persona.roles.join(" · ")}{persona.phone ? ` · ${persona.phone}` : ""}</p>}
-      {!persona && compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto) && (
-        <p className="vdCard__precio">Nombre nuevo: se guardará en el directorio al registrar la venta.</p>
-      )}
       {enQQ && (
         <label>
           <span>Descuento por QQ $ <small className="muted" style={{ fontWeight: 400 }}>({origenDesc})</small></span>
