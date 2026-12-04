@@ -38,6 +38,8 @@ export type Lot = {
   es_maquila?: boolean;
   /** Tiene un proceso guardado a medias (se retoma desde Procesos guardados). */
   has_draft?: boolean;
+  /** 🔥 Se está recalentando en un túnel o tendal: no sale para pilar hasta que termine. */
+  en_recalentado?: boolean;
   farmer_id: string;
   lot_code: string;
   farmer_name: string | null;

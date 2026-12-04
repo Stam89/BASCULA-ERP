@@ -26,6 +26,7 @@ import { PedidoCompartirModal, type PedidoCompartirData } from "./components/Ped
 import { RepuestosAlertaDashboard, RepuestosModule, etiquetaCompat, type Repuesto } from "./components/RepuestosModule";
 import { BuscadorCombo, ElegirBuscando, type OpcionCombo } from "./components/BuscadorCombo";
 import { PrestamoPersona } from "./components/PrestamoPersona";
+import { RecalentarSecado } from "./components/RecalentarSecado";
 import { ImportarActivosExcel } from "./components/ImportarActivosExcel";
 import { MatrizPorPagar } from "./components/MatrizPorPagar";
 import { CuentasSaldadas, EstadoCuenta, EstadoCuentaModal } from "./components/EstadoCuenta";
@@ -487,6 +488,8 @@ type LaborRates = {
   secado_servicio_per_qq: number;
   /** Secado como servicio EN SACO ($ x QQ). El de arriba es A granel / Directo a Producción. */
   secado_servicio_saco_per_qq: number;
+  /** 🔥 Recalentar arroz ya seco de un cliente de servicio ($ x QQ). En 0 no se cobra. */
+  recalentado_servicio_per_qq: number;
 };
 
 const defaultLaborRates: LaborRates = {
@@ -505,7 +508,8 @@ const defaultLaborRates: LaborRates = {
   precio_diesel: 0,
   tendal_per_qq: 0,
   secado_servicio_per_qq: 0,
-  secado_servicio_saco_per_qq: 0
+  secado_servicio_saco_per_qq: 0,
+  recalentado_servicio_per_qq: 0
 };
 
 // Coacciona TODO campo de tarifas a número (por si el backend/driver devolviera
@@ -588,7 +592,8 @@ const ETIQUETAS_TARIFAS: Partial<Record<keyof LaborRates, string>> = {
   precio_gas_cilindro: "Combustible · $ por cilindro",
   precio_diesel: "Combustible · $ diésel por unidad de medidor",
   secado_servicio_per_qq: "Secado como servicio · a granel ($ por QQ)",
-  secado_servicio_saco_per_qq: "Secado como servicio · en saco ($ por QQ)"
+  secado_servicio_saco_per_qq: "Secado como servicio · en saco ($ por QQ)",
+  recalentado_servicio_per_qq: "Recalentado de arroz seco · cliente de servicio ($ por QQ)"
 };
 
 /** Código de categoría a partir del nombre: «Venta al por mayor» → VENTA_AL_POR_MAYOR. */
@@ -1084,6 +1089,12 @@ type DryingTunnelReport = {
   has_draft?: boolean;
   /** Método de secado: 'TUNEL' (mecánico) o 'TENDAL' (patio al sol). */
   dry_method?: "TUNEL" | "TENDAL" | null;
+  /** 🔥 Recalentado de arroz ya seco (no se pila: el lote se pila por su secado original). */
+  recalentado?: boolean;
+  recalentado_de?: string | null;
+  /** 🔥 Su lote se está recalentando ahora: no sale para pilar hasta que termine. */
+  en_recalentado?: boolean;
+  motor_fuel_id?: string | null;
   lots: DryingTunnelLot[];
 };
 
@@ -2693,7 +2704,7 @@ export function App() {
   // Acordeón de Secadoras: qué bloque está desplegado. null = todos colapsados
   // (estado por defecto). El cuerpo se OCULTA (no se desmonta) al colapsar, para
   // no perder los valores ya escritos en los formularios.
-  const [secadoraAbierta, setSecadoraAbierta] = useState<"TENDAL" | 1 | 2 | null>(null);
+  const [secadoraAbierta, setSecadoraAbierta] = useState<"TENDAL" | "RECALENTAR" | 1 | 2 | null>(null);
   // Los inputs de combustible viven en un modal que abre "Finalizar secado".
   const [fuelModalOpen, setFuelModalOpen] = useState(false);
   const [fomArchivosAbierto, setFomArchivosAbierto] = useState(false);
@@ -4819,6 +4830,8 @@ export function App() {
         report.status === "COMPLETED" &&
         !report.is_processed &&
         !report.apartado_arianos &&
+        // 🔥 Un recalentado no se pila (el lote se pila por su secado) y un lote recalentándose espera a que termine.
+        !report.recalentado && !report.en_recalentado &&
         // Ya iniciado y guardado en "Procesos guardados (en curso)": se excluye
         // para no duplicar la producción. Excepción: el lote actualmente cargado
         // se conserva para que el formulario pueda mostrarlo al continuar un
@@ -4861,7 +4874,7 @@ export function App() {
   const juntosElegidos = useMemo(() => {
     if (!selectedProductionDrying) return [] as DryingTunnelReport[];
     return dryingReports.filter((r) => r.id !== selectedProductionDrying.id && productionDryingExtras.includes(r.id)
-      && r.status === "COMPLETED" && !r.is_processed
+      && r.status === "COMPLETED" && !r.is_processed && !r.recalentado
       && tipoArrozSecado(r) === tipoArrozSecado(selectedProductionDrying)
       && esServicioDeSecado(r) === esServicioDeSecado(selectedProductionDrying));
   }, [dryingReports, selectedProductionDrying, productionDryingExtras]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -4874,7 +4887,7 @@ export function App() {
   // terminado + en bodega + sin procesar); NO se listan lotes en secadora ni sin
   // secar. El guard de quintales es defensa extra por si llega alguno en 0.
   const stockLotsDisponibles = useMemo(
-    () => dryStorageLots.filter((lot) => Number(lot.quintals ?? 0) > 0 && (!lot.has_draft || productionStockPick.includes(lot.id))
+    () => dryStorageLots.filter((lot) => Number(lot.quintals ?? 0) > 0 && !lot.en_recalentado && (!lot.has_draft || productionStockPick.includes(lot.id))
       && !secadosElegidos.some((r) => r.id === lot.drying_report_id)),
     [dryStorageLots, productionStockPick, secadosElegidos]
   );
@@ -12028,6 +12041,16 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     await refresh();
   }
 
+  // 🔥 Deshacer un recalentado mandado por error (con la clave): solo si no se le cargó combustible ni se pagó nada.
+  async function anularRecalentado(report: DryingTunnelReport) {
+    const lote = report.lots?.[0]?.lot_code ?? "";
+    if (!(await confirmar({ titulo: "Deshacer el recalentado", mensaje: `Se borra este recalentado${lote ? ` del lote ${lote}` : ""} y lo que se le iba a pagar a la cuadrilla y al secador por él. El lote vuelve a quedar seco como estaba.`, confirmar: "Deshacer", tono: "peligro" }))) return;
+    await apiPost(`/process-flow/drying/${report.id}/anular-recalentado`, {});
+    addToast("Recalentado deshecho.", "success");
+    setEditingDryingReport(null);
+    await refresh();
+  }
+
   async function reabrirTunel(report: DryingTunnelReport) {
     const motivo = (await pedirTexto(`↩ Reabrir el Túnel ${report.tunnel_number} (vuelve a «en proceso»).\n\n` +
       "Se quitan su hora final, la botada de la cuadrilla y el cobro del servicio de secado; " +
@@ -16795,10 +16818,11 @@ Motivo (obligatorio):`, ""));
                   if (motorActivo !== motor) { setEditingDryingReport(null); setMotorActivo(motor); }
                   setSecadoraAbierta(motor);
                 };
-                const cards: Array<{ key: "TENDAL" | 1 | 2; icon: string; title: string; sub: string; onClick: () => void }> = [
+                const cards: Array<{ key: "TENDAL" | "RECALENTAR" | 1 | 2; icon: string; title: string; sub: string; onClick: () => void }> = [
                   { key: "TENDAL", icon: "☀️", title: "Secado en Tendal", sub: "Patio · sin motor · cuadrilla", onClick: () => setSecadoraAbierta((v) => (v === "TENDAL" ? null : "TENDAL")) },
                   { key: 1, icon: "⚙️", title: "Motor 1", sub: MOTOR_SECADORAS[1].join(" y "), onClick: () => abrirMotor(1) },
-                  { key: 2, icon: "⚙️", title: "Motor 2", sub: MOTOR_SECADORAS[2].join(" y "), onClick: () => abrirMotor(2) }
+                  { key: 2, icon: "⚙️", title: "Motor 2", sub: MOTOR_SECADORAS[2].join(" y "), onClick: () => abrirMotor(2) },
+                  { key: "RECALENTAR", icon: "🔥", title: "Recalentar arroz seco", sub: "Lote ya seco · tendal o túnel", onClick: () => setSecadoraAbierta((v) => (v === "RECALENTAR" ? null : "RECALENTAR")) }
                 ];
                 // En edición se muestra únicamente el origen elegido. Así un túnel
                 // nunca abre visualmente el Tendal ni otro motor por estado residual.
@@ -16823,6 +16847,17 @@ Motivo (obligatorio):`, ""));
               })()}
             </div>
             <p className="muted" style={{ gridColumn: "1 / -1", margin: "-6px 0 0", fontSize: 12.5 }}>El combustible se registra por motor y se reparte entre sus secadoras según los quintales. Abre una tarjeta para registrar su secado.</p>
+
+            {/* ── 🔥 Recalentar arroz ya seco (dueño 2026-12-04) ── */}
+            {secadoraAbierta === "RECALENTAR" && !editingDryingReport && !editingTendal && (
+              <div className="secBodyPanel tablePanel" style={{ gridColumn: "1 / -1" }}>
+                <h2 style={{ margin: "0 0 6px", fontSize: 15 }}>🔥 Recalentar arroz seco</h2>
+                <RecalentarSecado
+                  secadores={[...new Set(dryingReports.map((r) => String(r.operator_name ?? "").trim()).filter(Boolean))]}
+                  avisar={addToast}
+                  onListo={() => refresh()} />
+              </div>
+            )}
 
             {/* ── ☀️ Secado en Tendal (patio): cuerpo del acordeón ── */}
             <div className="secBodyPanel tablePanel" hidden={secadoraAbierta !== "TENDAL"} style={{ gridColumn: "1 / -1" }}>
@@ -17509,6 +17544,7 @@ Motivo (obligatorio):`, ""));
 
             <DryingReportsPanel reports={dryingReports} onEdit={editDryingReport} onShare={compartirTunelWhatsApp} sharingId={tunelCompartiendoId}
               puedeCorregirTerminado={canAnular}
+              onAnularRecalentado={canAnular ? (r) => { anularRecalentado(r).catch((error) => addToast(error.message, "error")); } : undefined}
               onReabrir={canAnular ? (r) => { reabrirTunel(r).catch((error) => addToast(error.message, "error")); } : undefined}
               onCuadrillaFuera={canAnular ? (r, fuera) => { cuadrillaPagadaFuera(r, fuera).catch((error) => addToast(error.message, "error")); } : undefined} />
 
@@ -18991,7 +19027,7 @@ Motivo (obligatorio):`, ""));
               {(() => {
                 // 🌾 Lo que falta por pilar: túneles secos sin pilar (también los que tienen un proceso guardado) y
                 // lotes secos en bodega. Sin los de «Solo servicio de secado».
-                const secos = dryingReports.filter((r) => r.status === "COMPLETED" && !r.is_processed && !r.apartado_arianos && !esSoloSecado(r));
+                const secos = dryingReports.filter((r) => r.status === "COMPLETED" && !r.is_processed && !r.apartado_arianos && !r.recalentado && !esSoloSecado(r));
                 const idsSecos = new Set(secos.flatMap((r) => [r.lot_id, ...(r.lots ?? []).map((l) => l.lot_id)]));
                 const filas: Array<{ key: string; lote: string; origen: string; tipo: string; qq: number }> = [
                   ...secos.map((r) => ({
@@ -29491,6 +29527,7 @@ Motivo (obligatorio):`, ""));
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                     <label><span>Secado A Granel / Directo a Producción ($ x QQ)</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.secado_servicio_per_qq} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, secado_servicio_per_qq: Number(e.target.value) })} /></label>
                     <label><span>Secado En Saco ($ x QQ)</span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.secado_servicio_saco_per_qq} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, secado_servicio_saco_per_qq: Number(e.target.value) })} /></label>
+                    <label><span>🔥 Recalentado de arroz seco ($ x QQ) <small className="muted">(0 = no se cobra)</small></span><input type="number" step="0.001" min="0" disabled={!isAdmin} value={laborRatesForm.recalentado_servicio_per_qq} onChange={(e) => setLaborRatesForm({ ...laborRatesForm, recalentado_servicio_per_qq: Number(e.target.value) })} /></label>
                   </div>
                   <small className="muted">Se cobra al cliente de servicio (maquila) al finalizar el secado, según el «Empaque de botada (vaciado)» del túnel o el modo del Tendal: A granel → primera tarifa; En saco → segunda. La tarifa A granel también es la sugerida en el cobro manual de «Solo Servicio de Secado».</small>
                   <button className="primary" disabled={!isAdmin}>Guardar tarifas</button>
@@ -31361,9 +31398,12 @@ function DryingReportsPanel({
   sharingId,
   onReabrir,
   onCuadrillaFuera,
+  onAnularRecalentado,
   puedeCorregirTerminado
 }: {
   puedeCorregirTerminado: boolean;
+  /** Solo con la clave: deshacer un recalentado mandado por error. */
+  onAnularRecalentado?: (report: DryingTunnelReport) => void;
   reports: DryingTunnelReport[];
   /** Solo administrador: reabre un túnel finalizado por error. */
   onReabrir?: (report: DryingTunnelReport) => void;
@@ -31449,6 +31489,8 @@ function DryingReportsPanel({
             <div className="dryingReportIdentity">
               <div className="dryingReportBadges">
                 <strong>{esTendal ? "☀️ Tendal" : `🌀 Túnel ${report.tunnel_number}`}</strong>
+                {report.recalentado && <span title="Arroz que ya estaba seco: se recalienta con el mismo peso" style={{ background: "#fff7ed", color: "#9a3412", border: "1px solid #fdba74", borderRadius: 999, padding: "1px 8px", fontSize: 12, fontWeight: 700 }}>🔥 Recalentado</span>}
+                {report.en_recalentado && !report.recalentado && <span title="Este lote se está recalentando: no se pila hasta que termine" style={{ color: "#9a3412", fontSize: 12, fontWeight: 700 }}>🔥 recalentándose</span>}
                 <EstadoSecadoPill done={done} />
                 <OpTypeBadge operationType={op.operation_type} isMaquila={op.is_maquila} />
               </div>
@@ -31462,6 +31504,10 @@ function DryingReportsPanel({
                 </button>
               )}
               {(!done || puedeCorregirTerminado) && <button type="button" onClick={() => onEdit(report)}>{done ? "Corregir" : "Editar"}</button>}
+              {report.recalentado && !report.motor_fuel_id && onAnularRecalentado && (
+                <button type="button" title="Se mandó a recalentar por error: deshacerlo" style={{ color: "#b91c1c", borderColor: "#fca5a5" }}
+                  onClick={() => onAnularRecalentado(report)}>✕ Deshacer recalentado</button>
+              )}
               {done && !esTendal && onReabrir && (
                 <button type="button" title="Vuelve el túnel a «en proceso» para corregir una finalización equivocada"
                   style={{ color: "#b45309", borderColor: "#f59e0b" }} onClick={() => onReabrir(report)}>↩ Reabrir</button>

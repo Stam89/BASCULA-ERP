@@ -40,7 +40,7 @@ async function main() {
     await client.query("SET LOCAL lock_timeout = '10s'");
 
     const tendales = await client.query(
-      `SELECT d.id, d.recepcion_empaque, d.recepcion_sacos, d.total_quintals::float AS total_quintals,
+      `SELECT d.id, d.recepcion_empaque, d.recepcion_sacos, d.total_quintals::float AS total_quintals, d.recalentado,
               l.lot_code, l.accionista_id
        FROM drying_tunnel_reports d
        JOIN lots l ON l.id = d.lot_id
@@ -54,7 +54,8 @@ async function main() {
         recepcionEmpaque: t.recepcion_empaque,
         recepcionSacos: t.recepcion_sacos != null ? Number(t.recepcion_sacos) : null,
         totalQuintals: Number(t.total_quintals) || 0,
-        accionistaId: t.accionista_id
+        accionistaId: t.accionista_id,
+        recalentado: Boolean(t.recalentado)
       });
       const entradas = await client.query(
         `SELECT id, activity_id, activity_name, quantity::float AS q, unit_rate::float AS r, subtotal::float AS s, paid_at

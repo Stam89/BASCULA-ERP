@@ -312,6 +312,7 @@ processingRouter.put("/drafts/:dryingId", asyncRoute(async (req, res) => {
   // La clave es el túnel o, en un lote sin secado (saldo inicial, solo pilada), el lote.
   const drying = await pool.query("SELECT 1 FROM drying_tunnel_reports WHERE id = $1", [req.params.dryingId]);
   const esLote = !drying.rowCount;
+  await assertSinRecalentar(pool, esLote ? [] : [String(req.params.dryingId)], esLote ? [String(req.params.dryingId)] : []);
   if (esLote) {
     const lote = await pool.query(
       "SELECT 1 FROM lots WHERE id = $1 AND accionista_id = $2 AND status = 'WEIGHED' AND (saldo_inicial OR operation_type = 'PILADO')",
@@ -1355,6 +1356,7 @@ processingRouter.post("/", asyncRoute(async (req, res) => {
   }).parse(req.body);
 
   const result = await inTransaction(async (client) => {
+    await assertSinRecalentar(client, [body.drying_report_id, ...body.drying_report_ids_extra], [body.lot_id, ...body.lot_ids_extra]);
     let lotId = body.lot_id;
     let inputQuantity = body.input_quantity;
     let dryingLots: Array<{
@@ -1674,7 +1676,7 @@ processingRouter.post("/", asyncRoute(async (req, res) => {
         const ex = (await client.query("SELECT * FROM lots WHERE id = $1 FOR UPDATE", [exId])).rows[0];
         if (!ex) throw new ApiError(404, "Uno de los lotes para pilar juntos no existe.");
         const nombre = `el lote ${ex.lot_code}`;
-        if ((await client.query("SELECT 1 FROM drying_tunnel_reports WHERE lot_id = $1", [exId])).rowCount) {
+        if ((await client.query("SELECT 1 FROM drying_tunnel_reports WHERE lot_id = $1 AND NOT recalentado", [exId])).rowCount) {
           throw new ApiError(400, `${nombre} tiene secado: agrégalo como secadora.`);
         }
         if (ex.status !== "WEIGHED") throw new ApiError(409, `${nombre} ya entró a otra pilada.`);
@@ -1897,3 +1899,23 @@ processingRouter.patch("/:id/precio-cascara", requirePermiso("EDITAR_PRECIOS"), 
   });
   res.json({ partidas: guardadas, precio: body.precio });
 }));
+
+/**
+ * 🔥 Recalentado (2026-12-04): un registro de recalentado no se pila (el lote se pila por su secado original o por el
+ * lote) y un lote que se está recalentando no entra a la piladora hasta que termine.
+ */
+async function assertSinRecalentar(db: { query: PoolClient["query"] }, dryingIds: Array<string | undefined>, lotIds: Array<string | undefined>) {
+  const ds = dryingIds.filter(Boolean) as string[];
+  const ls = lotIds.filter(Boolean) as string[];
+  if (!ds.length && !ls.length) return;
+  const r = (await db.query(
+    `SELECT d.recalentado AS es_rec, l.lot_code
+       FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id
+      WHERE (d.id = ANY($1::uuid[]) AND d.recalentado)
+         OR (d.recalentado AND d.status = 'IN_PROGRESS'
+             AND (d.lot_id = ANY($2::uuid[]) OR d.lot_id IN (SELECT x.lot_id FROM drying_tunnel_reports x WHERE x.id = ANY($1::uuid[]))))
+      LIMIT 1`,
+    [ds, ls]
+  )).rows[0];
+  if (r) throw new ApiError(409, `El lote ${r.lot_code} se está recalentando (o eligió el registro del recalentado): termine el recalentado y pile el lote desde su secado.`);
+}

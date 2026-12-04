@@ -199,7 +199,7 @@ lotsRouter.get("/dry-in-storage", asyncRoute(async (req, res) => {
               d.ubicacion_arianos AS ubicacion, d.tunnel_number,
               (SELECT string_agg(DISTINCT dl.farmer_name, ', ') FROM drying_tunnel_report_lots dl WHERE dl.drying_report_id = d.id) AS agricultores
          FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id
-        WHERE l.accionista_id = $1 AND d.status = 'COMPLETED' AND d.apartado_arianos
+        WHERE l.accionista_id = $1 AND d.status = 'COMPLETED' AND d.apartado_arianos AND NOT d.recalentado
           AND NOT EXISTS (SELECT 1 FROM processing_batches b WHERE b.status <> 'CANCELLED'
                             AND (b.drying_report_id = d.id OR b.id IN (SELECT x.processing_batch_id FROM processing_batch_drying_lots x WHERE x.drying_report_id = d.id))
                             AND b.finished_at IS NOT NULL)
@@ -215,11 +215,13 @@ lotsRouter.get("/dry-in-storage", asyncRoute(async (req, res) => {
         -- IN_PROCESS sin cerrar: un cierre que quedó a medias (se puede retomar; sale marcado con has_draft).
         WHERE l.accionista_id = $1 AND l.status IN ('WEIGHED', 'IN_PROCESS')
           AND ((l.saldo_inicial AND l.apartado_arianos) OR l.operation_type = 'PILADO')
-          AND NOT EXISTS (SELECT 1 FROM drying_tunnel_reports d WHERE d.lot_id = l.id)
+          AND NOT EXISTS (SELECT 1 FROM drying_tunnel_reports d WHERE d.lot_id = l.id AND NOT d.recalentado)
           AND NOT EXISTS (SELECT 1 FROM processing_batches b WHERE b.status <> 'CANCELLED' AND b.finished_at IS NOT NULL
                             AND (b.lot_id = l.id OR b.id IN (SELECT x.processing_batch_id FROM processing_batch_drying_lots x WHERE x.lot_id = l.id)))
      )
      SELECT base.*, COALESCE(f.full_name, CASE WHEN base.saldo_inicial THEN 'Saldo inicial' END) AS farmer_name,
+            -- 🔥 Se está recalentando (en un túnel o tendal): no sale para pilar hasta que termine.
+            EXISTS (SELECT 1 FROM drying_tunnel_reports rr WHERE rr.recalentado AND rr.lot_id = base.id AND rr.status = 'IN_PROGRESS') AS en_recalentado,
             ((base.stock_kind = 'lote' AND base.status = 'IN_PROCESS')
              OR EXISTS (SELECT 1 FROM milling_drafts md
                          WHERE md.lot_id = base.id OR md.drying_report_id = base.drying_report_id
@@ -257,6 +259,7 @@ lotsRouter.get("/service-dried-lots", asyncRoute(async (req, res) => {
        FROM drying_tunnel_reports d
        WHERE d.lot_id = l.id
          AND d.status = 'COMPLETED'
+         AND NOT d.recalentado
          AND d.apartado_arianos = false
          AND EXISTS (
            SELECT 1 FROM drying_tunnel_cuadrilla c

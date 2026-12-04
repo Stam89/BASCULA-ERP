@@ -2,6 +2,20 @@
 
 Actualizado: 2026-12-04
 
+## ▶ 04/12 · 🔥 Recalentar arroz ya seco (tendal o túnel) — PUBLICADO
+- Secadoras › tarjeta «🔥 Recalentar arroz seco» (components/RecalentarSecado.tsx): elige un lote seco sin pilar (secado
+  terminado, saldo inicial o «solo pilada»; GET /process-flow/drying/recalentables) y Tendal o Túnel N → POST /drying/recalentar.
+- Es OTRO drying_tunnel_reports del MISMO lote (`recalentado = true`, `recalentado_de` = secado original o NULL; migración
+  20261164). No crea lote ni toca inventario; conserva el peso (respuesta del dueño: no se vuelve a pesar). Lotes a mostrar = los
+  del original (`COALESCE(recalentado_de, id)`), o el lote mismo si no hay.
+- Túnel: entra al reparto de combustible del motor, hereda la corrida, secador por su día y cuadrilla llenado+botada (sí cobran
+  otra vez). Tendal: la cuadrilla cobra «RECALENTADO TENDAL» ($1/QQ) con el día que se tendió. Se finaliza en «Secados guardados».
+- Servicio: CxC `recalentado_service` (reference_id = id del recalentado) con la tarifa de planta `recalentado_servicio_per_qq`
+  (Config › Tarifas, «🔥 Recalentado»). EN 0: el dueño todavía no la sabe → no se cobra hasta que la ponga.
+- Mientras se recalienta, el lote no sale para pilar (`en_recalentado`; processing `assertSinRecalentar`); el registro del
+  recalentado nunca se pila. «✕ Deshacer recalentado» (clave) si no se repartió combustible ni se pagó nada. Reabrir túnel ya
+  no anula el cobro de secado del lote por un recalentado.
+
 ## ▶ 04/12 · 🧵 Sacos por acabarse — PUBLICADO (060353c; si no le gusta: `git revert 060353c` y CIERRA)
 - Al BAJAR sacos (marca-produccion.moverSacosMarca, sacos.registrarSalida, /sacks/empacar sin «ya estaban llenos», salida manual)
   `services/sacos-alerta.ts revisarMinimoSaco`: si stock <= stock_minimo (>0) → cabecera `X-Avisos-Sacos` (http/avisos-sacos.ts,

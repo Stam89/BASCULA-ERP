@@ -87,6 +87,8 @@ export function ensureLaborTables(): Promise<void> {
       await pool.query(`ALTER TABLE labor_rates ADD COLUMN IF NOT EXISTS secado_servicio_per_qq NUMERIC(10,4) NOT NULL DEFAULT 0`);
       // Secado como servicio EN SACO ($ por QQ). Migración 20261032 la rellena con la de granel.
       await pool.query(`ALTER TABLE labor_rates ADD COLUMN IF NOT EXISTS secado_servicio_saco_per_qq NUMERIC(10,4) NOT NULL DEFAULT 0`);
+      // 🔥 Recalentar arroz ya seco de un cliente de servicio ($ por QQ). Migración 20261164.
+      await pool.query(`ALTER TABLE labor_rates ADD COLUMN IF NOT EXISTS recalentado_servicio_per_qq NUMERIC(10,4) NOT NULL DEFAULT 0`);
       await pool.query(`ALTER TABLE labor_rates ADD COLUMN IF NOT EXISTS socio_id UUID REFERENCES accionistas(id)`);
       await pool.query(`ALTER TABLE labor_rates DROP CONSTRAINT IF EXISTS labor_rates_pkey`);
       await pool.query(`ALTER TABLE labor_rates DROP CONSTRAINT IF EXISTS labor_rates_id_check`);
@@ -138,6 +140,8 @@ export type LaborRates = {
   secado_servicio_per_qq: number;
   /** Tarifa de SECADO como servicio al cliente, EN SACO: $ por QQ. */
   secado_servicio_saco_per_qq: number;
+  /** 🔥 RECALENTAR arroz ya seco de un cliente de servicio: $ por QQ (0 = no se cobra). */
+  recalentado_servicio_per_qq: number;
 };
 
 async function ensureMasterRates(db: Queryable = pool): Promise<void> {
@@ -186,7 +190,7 @@ async function ensureRatesForSocio(db: Queryable, socioId: string | null): Promi
  */
 export const TARIFAS_DE_PLANTA = [
   "precio_gas_bombona", "gas_bombona_kg_por_punto", "precio_gas_cilindro", "precio_diesel",
-  "secado_servicio_per_qq", "secado_servicio_saco_per_qq"
+  "secado_servicio_per_qq", "secado_servicio_saco_per_qq", "recalentado_servicio_per_qq"
 ] as const;
 
 export async function getRates(db: Queryable = pool, accionistaId?: string | null): Promise<LaborRates> {
@@ -224,7 +228,8 @@ export async function getRates(db: Queryable = pool, accionistaId?: string | nul
     gas_bombona_kg_por_punto: Number(row.gas_bombona_kg_por_punto ?? 10),
     tendal_per_qq: Number(row.tendal_per_qq ?? 0),
     secado_servicio_per_qq: Number(row.secado_servicio_per_qq ?? 0),
-    secado_servicio_saco_per_qq: Number(row.secado_servicio_saco_per_qq ?? 0)
+    secado_servicio_saco_per_qq: Number(row.secado_servicio_saco_per_qq ?? 0),
+    recalentado_servicio_per_qq: Number(row.recalentado_servicio_per_qq ?? 0)
   };
 }
 
@@ -539,6 +544,7 @@ laborRouter.put("/rates", requireAdmin, asyncRoute(async (req, res) => {
     secado_servicio_per_qq: z.number().nonnegative().default(0),
     // Opcional a propósito: si no llega se CONSERVA el valor guardado (COALESCE).
     secado_servicio_saco_per_qq: z.number().nonnegative().optional(),
+    recalentado_servicio_per_qq: z.number().nonnegative().optional(),
     gas_bombona_kg_por_punto: z.number().positive().max(10000).optional()
   }).parse(req.body);
 
@@ -559,12 +565,14 @@ laborRouter.put("/rates", requireAdmin, asyncRoute(async (req, res) => {
          estibador_por_3tulas = $12, polvillo_per_qq = $13, tendal_per_qq = $14,
          secado_servicio_per_qq = $15,
          secado_servicio_saco_per_qq = COALESCE($16, secado_servicio_saco_per_qq),
-         gas_bombona_kg_por_punto = COALESCE($17, gas_bombona_kg_por_punto), updated_at = now()
+         gas_bombona_kg_por_punto = COALESCE($17, gas_bombona_kg_por_punto),
+         recalentado_servicio_per_qq = COALESCE($18, recalentado_servicio_per_qq), updated_at = now()
        WHERE socio_id IS NOT DISTINCT FROM $1::uuid`,
       [socioId, body.pilador_per_qq, body.pilador_per_saca, body.estibador_per_qq, body.estibador_per_saca,
        body.estibador_per_arrocillo, body.secador_guardiania, body.secador_per_tunel,
        body.precio_gas_bombona, body.precio_gas_cilindro, body.precio_diesel, body.estibador_por_3tulas, body.polvillo_per_qq, body.tendal_per_qq,
-       body.secado_servicio_per_qq, body.secado_servicio_saco_per_qq ?? null, body.gas_bombona_kg_por_punto ?? null]
+       body.secado_servicio_per_qq, body.secado_servicio_saco_per_qq ?? null, body.gas_bombona_kg_por_punto ?? null,
+       body.recalentado_servicio_per_qq ?? null]
     );
   });
   res.json(await getRates(pool, (req as AuthenticatedRequest).accionistaId));

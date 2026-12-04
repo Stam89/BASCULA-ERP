@@ -122,7 +122,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 // COMPLETED; se auto-protege leyendo el estado real del reporte.
 async function autoCobrarSecadoServicio(client: PoolClient, dryingReportId: string): Promise<void> {
   const r = await client.query(
-    `SELECT d.status, d.lot_id, d.dry_method, d.botada_empaque, d.recepcion_empaque,
+    `SELECT d.status, d.lot_id, d.dry_method, d.botada_empaque, d.recepcion_empaque, d.recalentado,
             l.lot_code, l.operation_type, l.farmer_id, l.accionista_id,
             COALESCE((SELECT SUM(t.quintals) FROM weighing_tickets t WHERE t.lot_id = l.id), 0)::float AS qq
      FROM drying_tunnel_reports d
@@ -132,6 +132,8 @@ async function autoCobrarSecadoServicio(client: PoolClient, dryingReportId: stri
   );
   if (!r.rowCount) return;
   const row = r.rows[0];
+  // 🔥 Un recalentado no es el secado del lote: se cobra aparte con su tarifa (cobrarRecalentadoServicio).
+  if (row.recalentado) { await cobrarRecalentadoServicio(client, dryingReportId); return; }
   if (String(row.status) !== "COMPLETED") return;
   if (String(row.operation_type ?? "").toUpperCase() !== "SECADO") return;
 
@@ -472,6 +474,9 @@ processFlowRouter.get("/drying/reports", asyncRoute(async (req, res) => {
             -- Tipo del LOTE PRINCIPAL del secado (el que se pila): fuente de la
             -- herencia "¿es Servicio de Pilada (maquila)?" en Producción.
             (SELECT lp.operation_type FROM lots lp WHERE lp.id = d.lot_id) AS lot_operation_type,
+            l.lot_code AS lote_codigo, l.saldo_inicial AS lote_saldo_inicial,
+            -- 🔥 El secado original tiene un recalentado sin terminar: su arroz está en el túnel/tendal, no se pila todavía.
+            EXISTS (SELECT 1 FROM drying_tunnel_reports rr WHERE rr.recalentado AND rr.lot_id = d.lot_id AND rr.status = 'IN_PROGRESS') AS en_recalentado,
             (SELECT lp.is_maquila FROM lots lp WHERE lp.id = d.lot_id) AS lot_is_maquila,
             COALESCE(
               jsonb_agg(
@@ -490,10 +495,11 @@ processFlowRouter.get("/drying/reports", asyncRoute(async (req, res) => {
             ) AS lots
      FROM drying_tunnel_reports d
      JOIN lots l ON l.id = d.lot_id
-     LEFT JOIN drying_tunnel_report_lots dl ON dl.drying_report_id = d.id
+     -- 🔥 Un recalentado muestra los pesos de su secado original (no tiene pesos propios).
+     LEFT JOIN drying_tunnel_report_lots dl ON dl.drying_report_id = COALESCE(d.recalentado_de, d.id)
      LEFT JOIN lots ml ON ml.id = dl.lot_id
      WHERE l.accionista_id = $1
-     GROUP BY d.id
+     GROUP BY d.id, l.id
      ORDER BY d.created_at DESC
      LIMIT 100`,
     [accionistaId]
@@ -501,6 +507,11 @@ processFlowRouter.get("/drying/reports", asyncRoute(async (req, res) => {
   // Herencia desde Báscula: Producción ya NO pregunta si es maquila; lo recibe.
   // es_maquila_mixto avisa si la secadora mezcla lotes propios y de servicio.
   res.json(result.rows.map((row) => {
+    if (row.recalentado && Array.isArray(row.lots) && !row.lots.length) {
+      // Recalentado de un lote sin secado (saldo inicial, solo pilada): se muestra el lote mismo.
+      row.lots = [{ lot_id: row.lot_id, weighing_ticket_id: null, lot_code: row.lote_codigo, farmer_name: row.lote_saldo_inicial ? "Saldo inicial" : null,
+        net_weight_kg: row.input_weight_kg, quintals: row.total_quintals, is_maquila: Boolean(row.lot_is_maquila), operation_type: row.lot_operation_type ?? "COMPRA" }];
+    }
     const lots = Array.isArray(row.lots) ? (row.lots as Array<{ operation_type?: string; is_maquila?: boolean }>) : [];
     const tipos = new Set(lots.map((lot) => loteEsMaquila(lot)));
     return {
@@ -1108,7 +1119,7 @@ processFlowRouter.post("/drying/:dryingId/reabrir", requirePermiso("ANULAR"), as
 
     // Partidas del MISMO túnel físico y la misma corrida (cerraron juntas).
     const partidas = (await client.query(
-      `SELECT d.id, d.lot_id, d.operator_name, l.lot_code,
+      `SELECT d.id, d.lot_id, d.operator_name, l.lot_code, d.recalentado,
               ${diaSecadorSql("d.")} AS work_date
          FROM drying_tunnel_reports d
          LEFT JOIN lots l ON l.id = d.lot_id
@@ -1120,7 +1131,9 @@ processFlowRouter.post("/drying/:dryingId/reabrir", requirePermiso("ANULAR"), as
       [motor, rep.tunnel_number, rep.dry_end_at, rep.motor_fuel_id]
     )).rows;
     const ids: string[] = partidas.map((p) => String(p.id));
-    const lotIds: string[] = partidas.map((p) => p.lot_id).filter(Boolean).map(String);
+    // 🔥 Un recalentado no reabre el cobro del secado del lote: su cobro propio va por el id del recalentado.
+    const lotIds: string[] = partidas.filter((p) => !p.recalentado).map((p) => p.lot_id).filter(Boolean).map(String);
+    const recIds: string[] = partidas.filter((p) => p.recalentado).map((p) => String(p.id));
     const lotes = [...new Set(partidas.map((p) => p.lot_code).filter(Boolean))].join(", ") || "—";
 
     // 1) Frenos
@@ -1151,6 +1164,13 @@ processFlowRouter.post("/drying/:dryingId/reabrir", requirePermiso("ANULAR"), as
         WHERE reference_type = 'secado_service' AND reference_id = ANY($1::uuid[])`,
       [lotIds]
     )).rows : [];
+    if (recIds.length) {
+      cobros.push(...(await client.query(
+        `SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable
+          WHERE reference_type = 'recalentado_service' AND reference_id = ANY($1::uuid[]) AND status <> 'CANCELLED'`,
+        [recIds]
+      )).rows);
+    }
     if (cobros.some((c) => c.balance < c.amount - 0.005)) {
       throw new ApiError(409, "El cobro del servicio de secado de este lote ya tiene abonos: anúlalos primero en Por Cobrar.");
     }
@@ -1404,6 +1424,206 @@ processFlowRouter.post("/drying/motor-finalize", asyncRoute(async (req, res) => 
 // Guarda una carga física de secadora. Si contiene arroz propio y servicios,
 // crea sublotes independientes en una sola transacción para que cada QQ conserve
 // su destino contable, aunque compartan túnel, tiempos y combustible.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// 🔥 RECALENTAR ARROZ YA SECO (dueño 2026-12-04). Un lote seco (secado terminado, cáscara seca del saldo inicial o
+// «solo pilada») vuelve a un TENDAL o a un TÚNEL. Es OTRO registro de secado del MISMO lote (recalentado = true):
+//   · no crea lote ni toca inventario; conserva el peso que tenía (no se vuelve a pesar);
+//   · túnel: entra al reparto del gas/diésel de su motor, el secador cobra su jornada y la cuadrilla cobra llenado y
+//     botada (como cualquier túnel); tendal: la cuadrilla cobra «RECALENTADO TENDAL» con el día que se tendió;
+//   · cliente de servicio: se le cobra con la tarifa «Recalentado ($ x QQ)» al terminar (en 0 no se cobra);
+//   · mientras se recalienta, el lote no sale para pilar; al terminar vuelve a estar donde estaba.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+type Recalentable = {
+  lot_id: string; lot_code: string; drying_report_id: string | null; qq: number; rice_type: string | null;
+  dry_method: string | null; tunnel_number: number | null; guardado: boolean; operation_type: string | null;
+  is_maquila: boolean; saldo_inicial: boolean; agricultores: string | null; secado_el: string | null;
+};
+async function listarRecalentables(db: Pick<PoolClient, "query">, accionistaId: string, lotId: string | null = null): Promise<Recalentable[]> {
+  return (await db.query(
+    `WITH base AS (
+       SELECT l.id AS lot_id, l.lot_code, d.id AS drying_report_id, d.total_quintals::float AS qq, d.rice_type, d.dry_method,
+              d.tunnel_number, d.apartado_arianos AS guardado, l.operation_type, l.is_maquila, l.saldo_inicial,
+              (SELECT string_agg(DISTINCT dl.farmer_name, ', ') FROM drying_tunnel_report_lots dl WHERE dl.drying_report_id = d.id) AS agricultores,
+              COALESCE(d.dry_end_at, d.created_at) AS secado_el
+         FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id
+        WHERE l.accionista_id = $1 AND l.status = 'WEIGHED' AND d.status = 'COMPLETED' AND NOT d.recalentado
+       UNION ALL
+       SELECT l.id, l.lot_code, NULL::uuid,
+              (CASE WHEN l.saldo_inicial
+                    THEN COALESCE((SELECT SUM(m.quantity) FROM inventory_movements m WHERE m.lot_id = l.id AND m.reference_type = 'saldo_inicial'), 0)
+                    ELSE COALESCE((SELECT SUM(t.quintals) FROM weighing_tickets t WHERE t.lot_id = l.id), 0) END)::float,
+              l.rice_type, NULL, NULL, l.apartado_arianos, l.operation_type, l.is_maquila, l.saldo_inicial,
+              CASE WHEN l.saldo_inicial THEN 'Saldo inicial'
+                   ELSE (SELECT string_agg(DISTINCT f2.full_name, ', ') FROM weighing_tickets t JOIN farmers f2 ON f2.id = t.farmer_id WHERE t.lot_id = l.id) END,
+              l.created_at
+         FROM lots l
+        WHERE l.accionista_id = $1 AND l.status = 'WEIGHED' AND (l.saldo_inicial OR l.operation_type = 'PILADO')
+          AND NOT EXISTS (SELECT 1 FROM drying_tunnel_reports d WHERE d.lot_id = l.id AND NOT d.recalentado)
+     )
+     SELECT base.* FROM base
+      WHERE base.qq > 0 AND ($2::uuid IS NULL OR base.lot_id = $2::uuid)
+        -- ni pilado ni en una pilada abierta
+        AND NOT EXISTS (SELECT 1 FROM processing_batches b WHERE b.status <> 'CANCELLED'
+                          AND (b.lot_id = base.lot_id OR b.drying_report_id = base.drying_report_id
+                               OR b.id IN (SELECT x.processing_batch_id FROM processing_batch_drying_lots x
+                                            WHERE x.lot_id = base.lot_id OR x.drying_report_id = base.drying_report_id)))
+        -- ni en un «Proceso guardado» (ese arroz ya entró a la piladora)
+        AND NOT EXISTS (SELECT 1 FROM milling_drafts md
+                         WHERE md.lot_id = base.lot_id OR md.drying_report_id = base.drying_report_id
+                            OR (jsonb_typeof(md.report->'juntos') = 'array' AND base.drying_report_id IS NOT NULL AND md.report->'juntos' ? base.drying_report_id::text)
+                            OR (jsonb_typeof(md.report->'juntos_lotes') = 'array' AND md.report->'juntos_lotes' ? base.lot_id::text))
+        -- ni secándose / recalentándose ahora
+        AND NOT EXISTS (SELECT 1 FROM drying_tunnel_reports d2 WHERE d2.lot_id = base.lot_id AND d2.status = 'IN_PROGRESS')
+      ORDER BY base.secado_el DESC
+      LIMIT 300`,
+    [accionistaId, lotId]
+  )).rows as Recalentable[];
+}
+
+processFlowRouter.get("/drying/recalentables", asyncRoute(async (req, res) => {
+  res.json(await listarRecalentables(pool, String((req as AuthenticatedRequest).accionistaId ?? "")));
+}));
+
+processFlowRouter.post("/drying/recalentar", asyncRoute(async (req, res) => {
+  const r = req as AuthenticatedRequest;
+  const body = z.object({
+    lot_id: z.string().uuid(),
+    drying_report_id: z.string().uuid().nullable().optional(),
+    dry_method: z.enum(["TUNEL", "TENDAL"]),
+    tunnel_number: z.number().int().min(1).max(3).optional(),
+    // 📅 Día que se llenó / se tendió (paga a la cuadrilla con este día).
+    filled_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dry_start_at: optionalDateTime,
+    operator_name: z.string().trim().max(140).optional(),
+    tendal_mode: z.enum(["GRANEL", "ENSACADO"]).default("GRANEL"),
+    recepcion_sacos: z.number().nonnegative().nullable().optional(),
+    moisture_before: z.number().nonnegative().optional(),
+    notes: z.string().trim().max(300).optional()
+  }).parse(req.body);
+  const esTendal = body.dry_method === "TENDAL";
+  if (!esTendal && !body.tunnel_number) throw new ApiError(400, "Elija en qué túnel se va a recalentar.");
+  const result = await inTransaction(async (client) => {
+    const lote = (await client.query("SELECT * FROM lots WHERE id = $1 FOR UPDATE", [body.lot_id])).rows[0];
+    if (!lote) throw new ApiError(404, "Lote no encontrado.");
+    if (lote.accionista_id !== r.accionistaId) throw new ApiError(403, "Ese lote es de otro socio: cámbiese a ese socio para recalentarlo.");
+    const opciones = await listarRecalentables(client, String(r.accionistaId ?? ""), body.lot_id);
+    const origen = opciones.find((o) => (body.drying_report_id ? o.drying_report_id === body.drying_report_id : true));
+    if (!origen) throw new ApiError(409, `El lote ${lote.lot_code} no se puede recalentar: o ya se piló, o está en un proceso guardado, o ya se está secando/recalentando.`);
+    const orig = origen.drying_report_id
+      ? (await client.query("SELECT * FROM drying_tunnel_reports WHERE id = $1", [origen.drying_report_id])).rows[0]
+      : null;
+    const qq = round2(Number(origen.qq) || 0);
+    const kg = orig ? Number(orig.input_weight_kg) || round2(qq * 45.36) : round2(qq * 45.36);
+    const riceType = (orig?.rice_type ?? lote.rice_type) === "CORRIENTE" ? "CORRIENTE" : "0.11";
+
+    let filledAt = body.filled_at ?? hoyEc();
+    let dryStartAt = body.dry_start_at ?? null;
+    const dryerName = esTendal ? "TENDAL" : `Secadora ${body.tunnel_number}`;
+    if (!esTendal) {
+      await assertTunnelAvailable(client, body.tunnel_number!);
+      // Misma corrida del motor: hereda la fecha de llenado y la hora de encendido (igual que un llenado normal).
+      const corrida = (await client.query(
+        `SELECT filled_at, dry_start_at FROM drying_tunnel_reports
+          WHERE motor_number = $1 AND motor_fuel_id IS NULL AND (filled_at IS NOT NULL OR dry_start_at IS NOT NULL)
+          ORDER BY created_at ASC LIMIT 1`, [motorDeSecadora(dryerName)]
+      )).rows[0];
+      if (corrida) {
+        filledAt = toDateOnly(corrida.filled_at) ?? filledAt;
+        if (corrida.dry_start_at) dryStartAt = corrida.dry_start_at instanceof Date ? corrida.dry_start_at.toISOString() : String(corrida.dry_start_at);
+      }
+    }
+    const donde = esTendal ? "tendal" : `túnel ${body.tunnel_number}`;
+    const nota = [`🔥 Recalentado en ${donde} (arroz que ya estaba seco; conserva su peso)`, body.notes].filter(Boolean).join(" · ");
+    const informe = await createLotProcessReport(client, {
+      lotId: body.lot_id,
+      stage: (esTendal ? "SECADO" : `TUNEL_${body.tunnel_number}`) as ProcessStage,
+      title: `🔥 Recalentado en ${donde}`,
+      referenceType: "drying_tunnel_reports",
+      data: { recalentado: true, recalentado_de: origen.drying_report_id, total_quintals: qq, total_weight_kg: kg, filled_at: filledAt, dryer_name: dryerName, status: "IN_PROGRESS" },
+      notes: nota,
+      createdBy: r.user?.id ?? undefined
+    });
+    const enSacos = esTendal && body.tendal_mode === "ENSACADO";
+    const nuevo = (await client.query(
+      `INSERT INTO drying_tunnel_reports
+         (lot_id, process_report_id, tunnel_number, rice_type, input_weight_kg, total_quintals, output_weight_kg, moisture_before,
+          filled_at, dry_start_at, dryer_name, operator_name, status, notes, created_by, motor_number,
+          recepcion_empaque, recepcion_sacos, botada_empaque, dry_method, recalentado, recalentado_de)
+       VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10, $11, 'IN_PROGRESS', $12, $13, $14, $15, $16, 'TULAS', $17, true, $18)
+       RETURNING id`,
+      [body.lot_id, informe.id, esTendal ? null : body.tunnel_number, riceType, kg, qq, body.moisture_before ?? null,
+       filledAt, dryStartAt, dryerName, esTendal ? null : (body.operator_name?.trim() || null), nota, r.user?.id ?? null,
+       esTendal ? null : motorDeSecadora(dryerName), enSacos ? "SACOS" : "TULAS", enSacos ? (body.recepcion_sacos ?? null) : null,
+       body.dry_method, origen.drying_report_id]
+    )).rows[0].id as string;
+    await client.query(
+      "UPDATE lot_process_reports SET reference_id = $1, report_data = report_data || $2::jsonb WHERE id = $3",
+      [nuevo, JSON.stringify({ drying_report_id: nuevo }), informe.id]
+    );
+    // Túnel: el LLENADO de la cuadrilla se genera ya (la botada al finalizar); el secador, cuando arranca el motor.
+    await autoGenerarPagosCuadrillaDeSecado(client, nuevo, r.user?.id ?? null);
+    await autoGenerarPagoSecador(client, nuevo);
+    return getDryingReportById(client, nuevo);
+  });
+  res.status(201).json(result);
+}));
+
+// 🔥 Se equivocaron: deshacer un recalentado (con la clave). Solo si no se le cargó el combustible y no se pagó nada.
+processFlowRouter.post("/drying/:dryingId/anular-recalentado", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const dryingId = String(req.params.dryingId);
+  const result = await inTransaction(async (client) => {
+    const rep = (await client.query(
+      `SELECT d.*, l.lot_code, l.accionista_id, ${diaSecadorSql("d.")} AS dia_secador
+         FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id WHERE d.id = $1 FOR UPDATE OF d`, [dryingId]
+    )).rows[0];
+    if (!rep) throw new ApiError(404, "Secado no encontrado.");
+    if (!rep.recalentado) throw new ApiError(400, "Ese secado no es un recalentado.");
+    if (rep.motor_fuel_id) throw new ApiError(409, "A este recalentado ya se le repartió el combustible del motor: reabra primero esa corrida.");
+    if ((await client.query("SELECT 1 FROM cuadrilla_entries WHERE referencia_id = $1 AND paid_at IS NOT NULL LIMIT 1", [dryingId])).rowCount) {
+      throw new ApiError(409, "La cuadrilla de este recalentado ya se pagó: anule primero ese pago en Caja.");
+    }
+    const cobro = (await client.query(
+      "SELECT id, amount::float AS amount, balance::float AS balance, status FROM accounts_receivable WHERE reference_type = 'recalentado_service' AND reference_id = $1 AND status <> 'CANCELLED'",
+      [dryingId]
+    )).rows[0];
+    if (cobro && Math.abs(cobro.amount - cobro.balance) > 0.005) throw new ApiError(409, "El cliente ya abonó el cobro de este recalentado: anule primero ese cobro.");
+    const worker = String(rep.operator_name ?? "").trim();
+    if (worker && (await client.query(
+      "SELECT 1 FROM worker_payments WHERE worker_role = 'SECADOR' AND btrim(worker_name) = $1 AND work_date = $2::date AND status = 'PAID' LIMIT 1",
+      [worker, toDateOnly(rep.dia_secador)]
+    )).rowCount && rep.dry_start_at) {
+      throw new ApiError(409, `La jornada del secador ${worker} de ese día ya se pagó: no se puede deshacer el recalentado.`);
+    }
+    if (cobro) await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0 WHERE id = $1", [cobro.id]);
+    await client.query("DELETE FROM cuadrilla_entries WHERE referencia_id = $1 AND paid_at IS NULL", [dryingId]);
+    await client.query(
+      "UPDATE worker_payments SET reference_id = NULL WHERE reference_type = 'drying_report' AND reference_id = $1 AND status = 'PENDING'", [dryingId]
+    );
+    await client.query("DELETE FROM drying_tunnel_reports WHERE id = $1", [dryingId]);
+    if (rep.process_report_id) await client.query("DELETE FROM lot_process_reports WHERE id = $1", [rep.process_report_id]);
+    // La jornada del secador de ese día se vuelve a contar sin este túnel.
+    if (worker) {
+      await recontarJornadasSecador(client, [{ worker, dia: rep.dia_secador }]);
+      const sigue = (await client.query(
+        `SELECT 1 FROM drying_tunnel_reports WHERE btrim(COALESCE(operator_name, '')) = $1 AND ${diaSecadorSql()} = $2::date
+            AND (status = 'COMPLETED' OR dry_start_at IS NOT NULL) AND COALESCE(dry_method, 'TUNEL') = 'TUNEL' LIMIT 1`,
+        [worker, toDateOnly(rep.dia_secador)]
+      )).rowCount;
+      if (!sigue) {
+        const rates = await getRates(client, rep.accionista_id ?? null);
+        const base = round2(Number(rates.secador_guardiania ?? 0));
+        await client.query(
+          `UPDATE worker_payments SET tunnels = 0, base_amount = $3, net_amount = $3 - COALESCE(discount, 0), notes = 'Guardianía'
+            WHERE worker_role = 'SECADOR' AND btrim(worker_name) = $1 AND work_date = $2::date AND status = 'PENDING'`,
+          [worker, toDateOnly(rep.dia_secador), base]
+        );
+      }
+    }
+    return { ok: true, lote: rep.lot_code };
+  });
+  res.json(result);
+}));
+
 processFlowRouter.post("/drying/batch", asyncRoute(async (req, res) => {
   const body = dryingBodySchema.parse(req.body);
   const result = await inTransaction((client) => createDryingBatch(client, body));
@@ -1810,10 +2030,12 @@ export async function resolveTendalActivity(
 //     Configuración → Tarifas de Servicios. Las dos reglas son independientes.
 export async function calcularPagoCuadrillaTendal(
   client: PoolClient,
-  opts: { recepcionEmpaque: string | null; recepcionSacos: number | null; totalQuintals: number; accionistaId?: string | null }
+  opts: { recepcionEmpaque: string | null; recepcionSacos: number | null; totalQuintals: number; accionistaId?: string | null; recalentado?: boolean }
 ) {
   const esEnsacado = String(opts.recepcionEmpaque ?? "").toUpperCase() === "SACOS";
-  const activity = await resolveTendalActivity(client, esEnsacado ? "ENSACADO" : "GRANEL", opts.accionistaId ?? null);
+  const activity = opts.recalentado
+    ? await resolveRecalentadoTendalActivity(client, opts.accionistaId ?? null)
+    : await resolveTendalActivity(client, esEnsacado ? "ENSACADO" : "GRANEL", opts.accionistaId ?? null);
   const sacos = Number(opts.recepcionSacos) || 0;
   // Regla de negocio: el pago es por PESO. Antes, ensacado multiplicaba por el
   // número de sacos entregados (ej. 15 sacos × $2) → bug corregido.
@@ -1826,8 +2048,42 @@ export async function calcularPagoCuadrillaTendal(
     unitRate,
     subtotal: round2(cantidad * unitRate),
     unidad: esEnsacado && sacos > 0 ? `Quintales (${sacos} sacos)` : "Quintales",
-    modoLabel: esEnsacado ? "Ensacado" : "A granel"
+    modoLabel: opts.recalentado ? "Recalentado" : esEnsacado ? "Ensacado" : "A granel"
   };
+}
+
+// 🔥 Recalentar en tendal: la cuadrilla cobra con la actividad «RECALENTADO TENDAL» (por QQ, del peso que ya tenía).
+async function resolveRecalentadoTendalActivity(client: PoolClient, accionistaId: string | null) {
+  const a = await getEffectiveCuadrillaActivityByName(client, "RECALENTADO TENDAL", accionistaId);
+  if (!a) throw new ApiError(400, "Falta la actividad «RECALENTADO TENDAL» en Cuadrilla → Actividades (o está inactiva).");
+  return { id: a.id, name: a.name, unit_rate: Number(a.unit_rate) };
+}
+
+// 🔥 Cobro al CLIENTE DE SERVICIO por recalentar su arroz ya seco (dueño 2026-12-04: «sí se cobra»). Tarifa de planta
+// «Recalentado ($ x QQ)»; en 0 no se cobra (el dueño todavía no la sabe). Una vez por recalentado, a la Matriz.
+async function cobrarRecalentadoServicio(client: PoolClient, dryingReportId: string): Promise<void> {
+  const row = (await client.query(
+    `SELECT d.status, d.dry_method, d.total_quintals::float AS qq, l.lot_code, l.operation_type, l.is_maquila, l.farmer_id, l.accionista_id
+       FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id WHERE d.id = $1 AND d.recalentado`, [dryingReportId]
+  )).rows[0];
+  if (!row || String(row.status) !== "COMPLETED") return;
+  if (normalizeDryingOperationType(row.operation_type, Boolean(row.is_maquila)) === "COMPRA") return; // arroz propio: no hay a quién cobrar
+  const dup = await client.query("SELECT 1 FROM accounts_receivable WHERE reference_type = 'recalentado_service' AND reference_id = $1 LIMIT 1", [dryingReportId]);
+  if (dup.rowCount) return;
+  const rate = Number((await getRates(client, row.accionista_id ?? null)).recalentado_servicio_per_qq ?? 0);
+  const qq = round2(Number(row.qq) || 0);
+  if (rate <= 0 || qq <= 0) return;
+  const monto = round2(qq * rate);
+  const farmerName = row.farmer_id
+    ? ((await client.query("SELECT full_name FROM farmers WHERE id = $1", [row.farmer_id])).rows[0]?.full_name ?? "cliente de servicio")
+    : "cliente de servicio";
+  const donde = String(row.dry_method ?? "").toUpperCase() === "TENDAL" ? "en tendal" : "en túnel";
+  await client.query(
+    `INSERT INTO accounts_receivable (accionista_id, farmer_id, reference_type, reference_id, description, amount, balance, status)
+     VALUES ($1, $2, 'recalentado_service', $3, $4, $5, $5, 'CONFIRMED')`,
+    [await getMatrizId(client), row.farmer_id ?? null, dryingReportId,
+     `Recalentado ${donde} - Lote ${row.lot_code} (${qq} QQ × $${rate}) - ${farmerName}`, monto]
+  );
 }
 
 // Espejo EXACTO de la rama Tendal de autoCobrarSecadoServicio, para AUDITAR
@@ -1839,7 +2095,7 @@ export async function calcularCobroTendal(client: PoolClient, dryingReportId: st
             COALESCE((SELECT SUM(t.quintals) FROM weighing_tickets t WHERE t.lot_id = l.id), 0)::float AS qq
      FROM drying_tunnel_reports d
      JOIN lots l ON l.id = d.lot_id
-     WHERE d.id = $1 AND upper(COALESCE(d.dry_method, '')) = 'TENDAL'`,
+     WHERE d.id = $1 AND upper(COALESCE(d.dry_method, '')) = 'TENDAL' AND NOT d.recalentado`,
     [dryingReportId]
   );
   if (!r.rowCount) return null;
@@ -1874,7 +2130,7 @@ export async function calcularCobroTendal(client: PoolClient, dryingReportId: st
 // (GRANEL/ENSACADO) se deriva del empaque de recepción del reporte.
 async function registrarPagoCuadrillaTendal(
   client: PoolClient,
-  opts: { dryingReportId: string; lotCode: string; totalQuintals: number; recepcionEmpaque: string | null; recepcionSacos: number | null; workDate: string | null; createdBy?: string | null; accionistaId?: string | null }
+  opts: { dryingReportId: string; lotCode: string; totalQuintals: number; recepcionEmpaque: string | null; recepcionSacos: number | null; workDate: string | null; createdBy?: string | null; accionistaId?: string | null; recalentado?: boolean }
 ): Promise<void> {
   const yaCobrado = await client.query(
     "SELECT 1 FROM cuadrilla_entries WHERE origen = 'TENDAL' AND referencia_id = $1 LIMIT 1",
@@ -1893,14 +2149,17 @@ async function registrarPagoCuadrillaTendal(
       `INSERT INTO cuadrilla_entries
          (work_date, activity_id, activity_name, worker_name, quantity, unit_rate, subtotal, notes, origen, referencia_id, momento, created_by)
        VALUES (COALESCE($1::date, CURRENT_DATE), $2, $3, 'CUADRILLA', $4, $5, $6, $7, 'TENDAL', $8, 'VACIADO', $9)`,
-      [opts.workDate, tendalAct.id, tendalAct.name, cantidad, unitRate, subtotal, `Secado en tendal (${modoLabel}) - Lote ${opts.lotCode} - ${cantidad} ${unidad}`, opts.dryingReportId, opts.createdBy ?? null]
+      [opts.workDate, tendalAct.id, tendalAct.name, cantidad, unitRate, subtotal,
+       opts.recalentado ? `🔥 Recalentado en tendal - Lote ${opts.lotCode} - ${cantidad} ${unidad}` : `Secado en tendal (${modoLabel}) - Lote ${opts.lotCode} - ${cantidad} ${unidad}`,
+       opts.dryingReportId, opts.createdBy ?? null]
     );
   } catch (err) {
     const detalle = err instanceof Error ? err.message : String(err);
     console.error("[tendal] No se pudo registrar el pago de la cuadrilla del secado en tendal", {
       drying_report_id: opts.dryingReportId, lot_code: opts.lotCode, error: detalle
     });
-    const tarifaEsperada = esEnsacado ? "TENDAL POR SACO" : "SECADO EN TENDAL";
+    if (err instanceof ApiError && err.statusCode === 400) throw err;
+    const tarifaEsperada = opts.recalentado ? "RECALENTADO TENDAL" : esEnsacado ? "TENDAL POR SACO" : "SECADO EN TENDAL";
     throw new ApiError(500, `No se pudo registrar el pago de la cuadrilla del secado en tendal. Verifica que la tarifa "${tarifaEsperada}" exista y esté activa en Cuadrilla → Actividades. Detalle: ${detalle}`);
   }
 }
@@ -1967,7 +2226,7 @@ async function secadoMismoDuenoEnTunel(
   const r = await client.query(
     `SELECT d.id, l.accionista_id, l.operation_type, l.is_maquila
        FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id
-      WHERE d.tunnel_number = $1 AND d.status = 'IN_PROGRESS'`,
+      WHERE d.tunnel_number = $1 AND d.status = 'IN_PROGRESS' AND NOT d.recalentado`,
     [tunnelNumber]
   );
   const clave = (acc: string | null, op: unknown, maq: boolean) => `${acc ?? "SIN_SOCIO"}|${normalizeDryingOperationType(op, Boolean(maq))}`;
@@ -2112,6 +2371,7 @@ export async function quitarTicketDeSecado(client: PoolClient, dryingId: string,
   if (!rep) throw new ApiError(404, "Secado no encontrado");
   const t = rep.tunnel_number;
   if (String(rep.dry_method ?? "TUNEL").toUpperCase() === "TENDAL") throw new ApiError(400, "De un secado en tendal no se quitan tickets así.");
+  if (rep.recalentado) throw new ApiError(400, "Es un recalentado: no tiene pesos propios. Si se equivocaron, anule el recalentado.");
   if (rep.status !== "IN_PROGRESS" || rep.motor_fuel_id) throw new ApiError(409, `El secado del túnel ${t} ya se finalizó: reábrelo primero para quitar un peso.`);
   const miembros = (await client.query(
     "SELECT id, weighing_ticket_id, lot_code FROM drying_tunnel_report_lots WHERE drying_report_id = $1 FOR UPDATE", [dryingId]
@@ -2167,6 +2427,7 @@ export async function sumarTicketsASecado(client: PoolClient, dryingId: string, 
     throw new ApiError(409, `El secado del túnel ${t} ya terminó: no se le puede sumar arroz.`);
   }
   if (String(rep.dry_method ?? "TUNEL").toUpperCase() === "TENDAL") throw new ApiError(400, "A un secado en tendal no se le suman tickets así.");
+  if (rep.recalentado) throw new ApiError(400, "Es un recalentado (arroz que ya estaba seco): no se le suman pesos nuevos.");
   const pagado = await client.query(
     "SELECT 1 FROM cuadrilla_entries WHERE origen = 'SECADORA' AND referencia_id = $1 AND paid_at IS NOT NULL LIMIT 1",
     [dryingId]
@@ -2750,7 +3011,8 @@ export async function updateDryingReport(
       recepcionSacos: updated.rows[0].recepcion_sacos != null ? Number(updated.rows[0].recepcion_sacos) : null,
       workDate: wd,
       createdBy: null,
-      accionistaId: lc.rows[0]?.accionista_id ?? null
+      accionistaId: lc.rows[0]?.accionista_id ?? null,
+      recalentado: Boolean(updated.rows[0].recalentado)
     });
   }
 
@@ -2778,7 +3040,7 @@ async function getDryingReportById(client: PoolClient, dryingId: string) {
               '[]'::jsonb
             ) AS lots
      FROM drying_tunnel_reports d
-     LEFT JOIN drying_tunnel_report_lots dl ON dl.drying_report_id = d.id
+     LEFT JOIN drying_tunnel_report_lots dl ON dl.drying_report_id = COALESCE(d.recalentado_de, d.id)
      WHERE d.id = $1
      GROUP BY d.id`,
     [dryingId]
