@@ -3,6 +3,10 @@
 Actualizado: 2026-12-04
 
 ## ▶ 04/12 · Órdenes del dueño
+- **Transporte ↔ Matriz:** `services/campo-compensar.ts` cruza solo (al nacer cada deuda Matriz↔Transporte) por CRUCE PILADORA; aplicado 04/12: $106 → CEYRO debe $1,687.37. Por Cobrar agrupa `campo_cxp` como «Transporte y Cosechadora». Deudas de socios NO se cruzan solas.
+- **💈 Abono por pilada (socio)** (Caja › Más operaciones, solo Matriz): `services/abono-pilada.ts`; paga la pilada y el excedente queda en par `anticipo_pilado` (CxP Matriz / CxC socio, ref = movimiento de la Matriz); cada pilada nueva lo consume (processing.ts y pilado.ts). Anular solo si no se usó.
+- **Pilada socio:** mínimo por rendimiento kg cáscara ÷ 100 (sin %). **Corriente** no paga selectora; corregidas 3 piladas de STALYN (+$138.47, selectora anulada).
+- **Ventas a cuenta** (fomento/agricultor) se ven en la hoja de la sesión: `sales.caja_origen_id`, GET `/cash/registers/:id/sin-caja`.
 - **✏️ Gasto real** (fila de egreso en Caja): corrige ESE gasto a lo realmente gastado (liquidar con `corregir: true`; vale sin referencia o con `equipment_maintenance`). La diferencia vuelve/sale de caja, sin otra fila. El 🔁 sigue creando uno NUEVO. Pendiente del dueño: «DANIELA · INYECCION» $10 + duplicado $3.60 (CEYRO, 04/12).
 - **Venta detalle:** el comprador dice «Agricultor · Fomento con ROVINSON» y el aviso nombra a qué fomento va.
 - Nómina › «Pagar la semana» descuenta los ANTICIPOS AL PERSONAL (Por Cobrar, de la Matriz) por NOMBRE igual al de la nómina: hasta lo que cobra, lo más viejo primero; casilla para no descontar; en el recibo. La gaveta mueve solo la diferencia (egreso de mano de obra completo + ingreso COBRO_CREDITO del anticipo). El «Pagar» suelto por persona NO descuenta.
