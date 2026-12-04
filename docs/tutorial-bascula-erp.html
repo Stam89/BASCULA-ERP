@@ -33,6 +33,9 @@
   .flujo { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 6px 0 10px; font-size: 9.6pt; }
   .flujo span { border: 1px solid #39c41a; background: #f0fbec; border-radius: 12px; padding: 2px 9px; font-weight: 600; }
   .flujo i { color: #128000; font-style: normal; font-weight: 700; }
+  .fig { margin: 8px 0 12px; break-inside: avoid; text-align: center; }
+  .fig img { width: 100%; max-height: 112mm; object-fit: contain; border: 1px solid #c9d2cb; border-radius: 6px; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
+  .fig figcaption { font-size: 9pt; color: #5a665f; margin-top: 4px; font-style: italic; }
   .formula { font-family: Consolas, monospace; background: #f4f4f1; padding: 5px 9px; border-radius: 5px; display: inline-block; margin: 2px 0 8px; }
 </style>
 </head>
@@ -43,7 +46,7 @@
   <div class="barra"></div>
   <h1>Tutorial de uso<br>BASCULA-ERP</h1>
   <div class="sub">Cómo usar toda la aplicación correctamente, módulo por módulo</div>
-  <p class="pie">Versión de noviembre de 2026 · Para el administrador, los socios y los operadores.<br>
+  <p class="pie">Versión del 19 de noviembre de 2026, con capturas de pantalla · Para el administrador, los socios y los operadores.<br>
   Los nombres de botones y pestañas están escritos tal como aparecen en la pantalla.</p>
 </section>
 
@@ -126,6 +129,7 @@
     <li><span class="btn">↻ Actualizar</span> vuelve a traer los datos.</li>
     <li><span class="btn">🎨</span>, al pie del menú, cambia los colores. El cambio se guarda en cada equipo.</li>
   </ul>
+  <figure class="fig"><img src="tutorial-img/01-inicio.jpg" alt="Pantalla de Inicio: arriba «Hoy» con las tareas por nivel (Urgente / Atención). A la izquierda el menú; arriba, el socio con el que trabajas."><figcaption>Pantalla de Inicio: arriba «Hoy» con las tareas por nivel (Urgente / Atención). A la izquierda el menú; arriba, el socio con el que trabajas.</figcaption></figure>
   <h3>El menú</h3>
   <table>
     <tr><th>Grupo</th><th>Pantallas</th></tr>
@@ -157,6 +161,7 @@
 <!-- 4 -->
 <section class="cap">
   <h2>4. Báscula: ingresar materia prima</h2>
+  <figure class="fig"><img src="tutorial-img/04-bascula.jpg" alt="Báscula › Tickets de báscula: cada ticket Pendiente tiene su botón «Ingresar materia prima». Arriba a la derecha, el Ingreso Manual (Emergencia)."><figcaption>Báscula › Tickets de báscula: cada ticket Pendiente tiene su botón «Ingresar materia prima». Arriba a la derecha, el Ingreso Manual (Emergencia).</figcaption></figure>
   <p>La báscula pesa en la tablet y los tickets llegan solos al ERP cada 3 minutos.</p>
   <h3>Pasos</h3>
   <ol>
@@ -192,6 +197,7 @@
 <!-- 5 -->
 <section class="cap">
   <h2>5. Secadoras</h2>
+  <figure class="fig"><img src="tutorial-img/05-secadoras.jpg" alt="Secadoras: una tarjeta por motor y abajo los secados guardados, con su túnel, secador, inicio, fin y horas."><figcaption>Secadoras: una tarjeta por motor y abajo los secados guardados, con su túnel, secador, inicio, fin y horas.</figcaption></figure>
   <h3>Llenar un túnel</h3>
   <ol>
     <li>Abre la secadora y agrega los ingresos (tickets) que entran a ese túnel.</li>
@@ -227,6 +233,7 @@
 <!-- 6 -->
 <section class="cap">
   <h2>6. Producción (pilado)</h2>
+  <figure class="fig"><img src="tutorial-img/06-produccion.jpg" alt="Producción: (1) origen de la materia prima, (2) personal de turno, (3) rendimiento y subproductos."><figcaption>Producción: (1) origen de la materia prima, (2) personal de turno, (3) rendimiento y subproductos.</figcaption></figure>
   <ol>
     <li>Elige el lote que ya salió de la secadora.</li>
     <li>Escribe lo que salió del pilado, en QQ: <b>arroz pilado</b>, <b>arrocillo</b> y <b>polvillo</b>. La merma se calcula sola.</li>
@@ -251,6 +258,7 @@
 <!-- 7 -->
 <section class="cap">
   <h2>7. Selección / envejecido</h2>
+  <figure class="fig"><img src="tutorial-img/07-seleccion.jpg" alt="Selección › Nuevo Envío: fecha, tipo de servicio, persona externa y productos que salen."><figcaption>Selección › Nuevo Envío: fecha, tipo de servicio, persona externa y productos que salen.</figcaption></figure>
   <p>Es el arroz que se manda a seleccionar o a envejecer afuera. Tiene tres pestañas: <b>Nuevo Envío</b>, <b>En Proceso</b> y <b>Historial / Completados</b>.</p>
   <ol>
     <li><b>Nuevo Envío:</b> elige el producto y los QQ que salen. Se descuentan del inventario.</li>
@@ -268,6 +276,7 @@
 <!-- 8 -->
 <section class="cap">
   <h2>8. Inventario y sacos</h2>
+  <figure class="fig"><img src="tutorial-img/08-inventario.jpg" alt="Inventario › Existencias: cáscara, producto terminado, marcas y subproductos, con su Kardex."><figcaption>Inventario › Existencias: cáscara, producto terminado, marcas y subproductos, con su Kardex.</figcaption></figure>
   <ul>
     <li><b>Existencias:</b> lo que hay de cada producto por accionista, en bodega y «allá».
       <ul>
@@ -284,6 +293,7 @@
 <!-- 9 -->
 <section class="cap">
   <h2>9. Ventas, pedidos y despachos</h2>
+  <figure class="fig"><img src="tutorial-img/09-nuevo-pedido.jpg" alt="Ventas › Nuevo Pedido: (1) cliente, (2) productos en QQ, (3) forma de pago y fechas."><figcaption>Ventas › Nuevo Pedido: (1) cliente, (2) productos en QQ, (3) forma de pago y fechas.</figcaption></figure>
   <h3>Nuevo Pedido</h3>
   <ol>
     <li>Elige el cliente, el producto, la <b>cantidad en QQ</b> y el precio.</li>
@@ -306,8 +316,11 @@
       </ul></li>
     <li><b>Despacho parcial:</b> si el camión no lleva todo, se cobra el pedido <b>completo</b>. El resto queda como entrega pendiente ya cobrada (PED-…-S1). Cuando se entrega, no se vuelve a cobrar.</li>
   </ul>
+  <figure class="fig"><img src="tutorial-img/09-cola-despachos.jpg" alt="Cola de Despachos: un pedido por fila, con la fecha de retiro (Hoy, atrasado…). Tócalo para preparar o despachar."><figcaption>Cola de Despachos: un pedido por fila, con la fecha de retiro (Hoy, atrasado…). Tócalo para preparar o despachar.</figcaption></figure>
   <h3>Guías de Remisión e Historial</h3>
   <p>La guía muestra los bultos según la presentación del saco. El historial muestra las ventas hechas, que se pueden reimprimir o anular (solo el administrador).</p>
+  <p><b>Buscar las ventas de un cliente:</b> en «Historial de ventas», en la casilla <b>🔎 Cliente</b>, escribe parte del nombre o elígelo de la lista. La tabla y los totales de arriba (ventas, total vendido, QQ, fletes) quedan solo con ese cliente; con la <b>✕</b> vuelves a ver todos.</p>
+  <figure class="fig"><img src="tutorial-img/09-historial-ventas.jpg" alt="Historial de ventas filtrado por el cliente «carmen»: el resumen muestra solo sus ventas."><figcaption>Historial de ventas filtrado por el cliente «carmen»: el resumen muestra solo sus ventas.</figcaption></figure>
   <h3>Venta al detalle (desde Caja o el Mostrador)</h3>
   <ul>
     <li>Son las ventas pequeñas de mostrador.</li>
@@ -321,6 +334,7 @@
 <!-- 10 -->
 <section class="cap">
   <h2>10. Compras</h2>
+  <figure class="fig"><img src="tutorial-img/10-compras.jpg" alt="Compras: proveedor o agricultor, tipo de pago (contado o crédito, sin nada elegido) e ítems."><figcaption>Compras: proveedor o agricultor, tipo de pago (contado o crédito, sin nada elegido) e ítems.</figcaption></figure>
   <ol>
     <li>Elige el proveedor o agricultor y el producto.</li>
     <li>Escribe los QQ y el precio.</li>
@@ -338,6 +352,7 @@
 <!-- 11 -->
 <section class="cap">
   <h2>11. Caja (el corazón del día)</h2>
+  <figure class="fig"><img src="tutorial-img/11-caja.jpg" alt="Caja: saldo en gaveta y banco, entradas y salidas de hoy, «Cuadrar», «Otros registros» y la Hoja de movimientos."><figcaption>Caja: saldo en gaveta y banco, entradas y salidas de hoy, «Cuadrar», «Otros registros» y la Hoja de movimientos.</figcaption></figure>
   <h3>Abrir</h3>
   <p>Al empezar el día, abre la caja con el dinero que <b>realmente</b> hay en la gaveta. Si la caja es mixta, pon también el saldo del banco. Solo puede haber una caja abierta por accionista.</p>
   <h3>Registrar en el momento</h3>
@@ -373,6 +388,7 @@
 <!-- 12 -->
 <section class="cap">
   <h2>12. Por Cobrar y Por Pagar</h2>
+  <figure class="fig"><img src="tutorial-img/12-por-cobrar.jpg" alt="Por Cobrar: agrupado por cliente, con filtros (ventas, socios, agricultores) y «Ver detalle y cobrar»."><figcaption>Por Cobrar: agrupado por cliente, con filtros (ventas, socios, agricultores) y «Ver detalle y cobrar».</figcaption></figure>
   <h3>Por Cobrar</h3>
   <p>Aquí está lo que te deben: ventas a crédito, servicios de secado y pilado, fletes y deudas de socios.</p>
   <ol>
@@ -382,6 +398,7 @@
     <li>Guarda. El dinero entra a la caja abierta.</li>
   </ol>
   <p>Si el pago llegó a otro socio, elige <b>quién recibió</b>. Queda la cuenta entre socios.</p>
+  <figure class="fig"><img src="tutorial-img/12-por-pagar.jpg" alt="Por Pagar: a quién le debes, cuánto se pagó y el saldo, con «Ver detalle y pagar»."><figcaption>Por Pagar: a quién le debes, cuánto se pagó y el saldo, con «Ver detalle y pagar».</figcaption></figure>
   <h3>Por Pagar</h3>
   <ul>
     <li>Es lo que tú debes: compras a crédito, liquidaciones sin pagar, selección, servicios y préstamos.</li>
@@ -414,6 +431,7 @@
 <!-- 14 -->
 <section class="cap">
   <h2>14. Liquidaciones a agricultores</h2>
+  <figure class="fig"><img src="tutorial-img/14-liquidaciones.jpg" alt="Nueva liquidación: agricultor, tickets de materia prima, precio por QQ y descuentos; a la derecha, lo que falta liquidar."><figcaption>Nueva liquidación: agricultor, tickets de materia prima, precio por QQ y descuentos; a la derecha, lo que falta liquidar.</figcaption></figure>
   <ol>
     <li>Ve a <b>Nueva liquidación</b> y elige el agricultor. Aparecen sus lotes (tickets) sin liquidar del accionista activo.</li>
     <li>Marca los lotes y escribe el <b>precio por QQ</b>.</li>
@@ -441,6 +459,7 @@
 <!-- 15 -->
 <section class="cap">
   <h2>15. Fomentos y anticipos</h2>
+  <figure class="fig"><img src="tutorial-img/15-fomentos.jpg" alt="Fomentos: lista con filtros (activos, aprobados, archivados) y «+ Nuevo fomento»."><figcaption>Fomentos: lista con filtros (activos, aprobados, archivados) y «+ Nuevo fomento».</figcaption></figure>
   <h3>Fomentos (financiar la siembra)</h3>
   <ul>
     <li>Crea el fomento del agricultor y registra cada <b>entrega</b>: dinero, insumos o pagos a terceros.</li>
@@ -461,6 +480,7 @@
 <!-- 16 -->
 <section class="cap">
   <h2>16. Agricultores</h2>
+  <figure class="fig"><img src="tutorial-img/16-agricultores.jpg" alt="Agricultores: formulario de nuevo agricultor (con consulta al SRI) y la lista con buscador."><figcaption>Agricultores: formulario de nuevo agricultor (con consulta al SRI) y la lista con buscador.</figcaption></figure>
   <ul>
     <li>Es un catálogo único para todos los accionistas.</li>
     <li><b>Busca antes de crear.</b> El sistema avisa si el nombre se parece a uno que ya existe y guarda los <b>alias</b>.</li>
@@ -471,6 +491,7 @@
 <!-- 17 -->
 <section class="cap">
   <h2>17. Nómina, cuadrilla y bajada de carro</h2>
+  <figure class="fig"><img src="tutorial-img/17-nomina.jpg" alt="Nómina › Pagos: costo total a pagar por área y «Pagar la semana» con la fecha de corte."><figcaption>Nómina › Pagos: costo total a pagar por área y «Pagar la semana» con la fecha de corte.</figcaption></figure>
   <table>
     <tr><th>Pestaña</th><th>Para qué</th></tr>
     <tr><td>Pagos</td><td>El pago semanal (viernes): planta, secador, cuadrilla y descuentos de anticipos.</td></tr>
@@ -491,6 +512,7 @@
 <!-- 18 -->
 <section class="cap">
   <h2>18. Transporte y Cosechadora</h2>
+  <figure class="fig"><img src="tutorial-img/18-transporte.jpg" alt="Transporte y Cosechadora › Caja: saldo, «Salió dinero» / «Entró dinero» y avisos (partes sin pagar, por cobrar)."><figcaption>Transporte y Cosechadora › Caja: saldo, «Salió dinero» / «Entró dinero» y avisos (partes sin pagar, por cobrar).</figcaption></figure>
   <p>Es un <b>negocio aparte</b> de CEYRO, con su propia caja (efectivo y banco), clientes, cuentas y estado de resultados.</p>
   <table>
     <tr><th>Pestaña</th><th>Para qué</th></tr>
@@ -509,6 +531,7 @@
 <!-- 19 -->
 <section class="cap">
   <h2>19. Costos, Estados Financieros y Reportes</h2>
+  <figure class="fig"><img src="tutorial-img/19-estados.jpg" alt="Estados Financieros: fechas, PDF / Excel, «📸 Cerrar mes» y el dashboard financiero."><figcaption>Estados Financieros: fechas, PDF / Excel, «📸 Cerrar mes» y el dashboard financiero.</figcaption></figure>
   <ul>
     <li><b>Costos Operativos</b>:
       <ul>
@@ -526,6 +549,8 @@
         <li>Elige las fechas y exporta o imprime.</li>
       </ul></li>
   </ul>
+  <figure class="fig"><img src="tutorial-img/19-reportes.jpg" alt="Reportes: elige el tipo (Resumen, Ventas, Gastos, Combustible…), el alcance y las fechas, y pulsa «Generar»."><figcaption>Reportes: elige el tipo (Resumen, Ventas, Gastos, Combustible…), el alcance y las fechas, y pulsa «Generar».</figcaption></figure>
+  <figure class="fig"><img src="tutorial-img/19-costos.jpg" alt="Costos Operativos › Registro por corrida: luz, mantenimiento, mano de obra, combustible y desgaste."><figcaption>Costos Operativos › Registro por corrida: luz, mantenimiento, mano de obra, combustible y desgaste.</figcaption></figure>
   <div class="caja"><b class="t">Lo que sale «a la fecha» y lo que sale «a hoy»</b>
   Caja, bancos e inventario salen <b>a la fecha</b> que elijas. Por Cobrar, Por Pagar y anticipos salen con el saldo <b>de hoy</b>. Por eso el balance del mes se saca el mismo último día.</div>
 </section>
@@ -533,6 +558,7 @@
 <!-- 20 -->
 <section class="cap">
   <h2>20. Configuración, usuarios y permisos</h2>
+  <figure class="fig"><img src="tutorial-img/20-configuracion.jpg" alt="Configuración: buscador de ajustes, Estado del sistema y las secciones (Mi negocio, Tarifas, Contabilidad, Usuarios y acceso…)."><figcaption>Configuración: buscador de ajustes, Estado del sistema y las secciones (Mi negocio, Tarifas, Contabilidad, Usuarios y acceso…).</figcaption></figure>
   <p>Esta sección es solo para el administrador.</p>
   <ul>
     <li><b>Empresa, secuencias y tarifas:</b> las tarifas de pilado, secado y empaque por socio, y los pagos al personal (son cosas distintas).</li>
