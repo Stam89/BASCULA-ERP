@@ -916,7 +916,8 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
     }
     // 🧹 SELECTORA (pedido del dueño 2026-11-06): su dueño cobra por QQ de arroz pilado. Al socio se le resta de lo que le
     // cobra la Matriz y queda debiéndole a esa persona. Con arroz de un cliente o propio, la cuenta queda a la Matriz.
-    const selectora = await selectoraVigente(client, fechaCierre);
+    // Arroz CORRIENTE no pasa por la selectora (dueño 2026-12-04): no se paga selectada.
+    const selectora = /CORRIENTE/i.test(baseCode) ? null : await selectoraVigente(client, fechaCierre);
     const qqSelectora = round2(processedQq);
     const montoSelectora = selectora ? round2(qqSelectora * selectora.tarifa) : 0;
     const descuentoSelectora = esDeOtroAccionista ? Math.min(montoSelectora, servicio.total) : 0;
