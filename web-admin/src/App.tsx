@@ -3191,7 +3191,7 @@ export function App() {
   // Liquidar un fondo: gasto real + (solo fondos de «Repuestos») las piezas que se
   // compraron con ese dinero, que entran a bodega.
   type RepFondo = { key: string; repuesto_id?: string; nombre: string; cant: string; cost: string; compat: string };
-  const [liquidarFondo, setLiquidarFondo] = useState<{ mov: CashMovement; gasto_real: string; description: string; repuestos: RepFondo[]; repAbierto: boolean } | null>(null);
+  const [liquidarFondo, setLiquidarFondo] = useState<{ mov: CashMovement; gasto_real: string; description: string; repuestos: RepFondo[]; repAbierto: boolean; corregir?: boolean } | null>(null);
   const [liquidarBusy, setLiquidarBusy] = useState(false);
   const [cashCategories, setCashCategories] = useState<CashCat[]>([]);
   const [catForm, setCatForm] = useState({ codigo: "", nombre: "", tipo: "EGRESO", aplicable_a: "AMBOS", incluir_resultado: true });
@@ -11572,14 +11572,18 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       const r = await apiPost<{ diferencia: number; ajuste: { movement: string; amount: number } | null; en_linea?: boolean }>(
         `/cash/movements/${lf.mov.id}/liquidar`,
         {
-          cash_register_id: registerId, gasto_real: gasto, description: lf.description.trim() || undefined,
+          cash_register_id: registerId, gasto_real: gasto, description: lf.description.trim() || undefined, corregir: lf.corregir || undefined,
           repuestos: lf.repuestos.length ? lf.repuestos.map((l) => ({
             repuesto_id: l.repuesto_id, nombre: l.nombre, cantidad: round2(Number(l.cant)), costo_unitario: round2(Number(l.cost)), compatibilidad: l.compat || undefined
           })) : undefined
         }
       );
       if (lf.repuestos.length) cargarRepCatalogo();
-      const msg = !r.ajuste
+      const msg = lf.corregir
+        ? (!r.ajuste ? "Gasto sin cambio." : r.ajuste.movement === "INCOME"
+          ? `Gasto corregido a ${money(gasto)} · ${money(r.ajuste.amount)} volvieron a la caja.`
+          : `Gasto corregido a ${money(gasto)} · ${money(r.ajuste.amount)} más salieron de la caja.`)
+        : !r.ajuste
         ? "Fondo liquidado (gasto exacto)."
         : r.ajuste.movement === "INCOME"
           ? `Fondo liquidado · gasto real ${money(gasto)} · vuelto ${money(r.ajuste.amount)} devuelto a caja.`
@@ -22125,6 +22129,7 @@ Motivo (obligatorio):`, ""));
                           onAnularCredito={(c) => anularEgresoCredito(c as CajaCredito).catch((e) => addToast(e.message, "error"))}
                           onRepetir={(m) => repetirMovimientoCaja(m as CashMovement)}
                           onLiquidarFondo={(m) => { setLiquidarFondo({ mov: m as CashMovement, gasto_real: "", description: "", repuestos: [], repAbierto: false }); if (esMatrizActiva) cargarRepCatalogo(); }}
+                          onGastoReal={(m) => setLiquidarFondo({ mov: m as CashMovement, gasto_real: "", description: "", repuestos: [], repAbierto: false, corregir: true })}
                         />
                       );
                     })()}
@@ -23487,7 +23492,7 @@ Motivo (obligatorio):`, ""));
           const n2 = (v: number) => (Number.isInteger(v) ? String(v) : v.enReal());
           // Solo un fondo de «Repuestos» registra las piezas compradas (entran a bodega).
           // Mantenimiento Planta y demás: solo gasto real y vuelto.
-          const conBodega = lf.mov.category === "REPUESTOS" && esMatrizActiva;
+          const conBodega = lf.mov.category === "REPUESTOS" && esMatrizActiva && !lf.corregir;
           const totalRep = round2(lf.repuestos.reduce((s2, l) => s2 + (Number(l.cant) || 0) * (Number(l.cost) || 0), 0));
           const setLf = (cambios: Partial<NonNullable<typeof liquidarFondo>>) => setLiquidarFondo((f) => (f ? { ...f, ...cambios } : f));
           const setLinea = (key: string, cambios: Partial<RepFondo>) => setLf({ repuestos: lf.repuestos.map((l) => (l.key === key ? { ...l, ...cambios } : l)) });
@@ -23500,11 +23505,11 @@ Motivo (obligatorio):`, ""));
             <div className="modalOverlay" onClick={() => setLiquidarFondo(null)}>
               <div className="modalCard liquidarModal" onClick={(e) => e.stopPropagation()}>
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-                  <h3 style={{ margin: 0 }}>💸 Liquidar fondo / Registrar vuelto</h3>
+                  <h3 style={{ margin: 0 }}>{lf.corregir ? "✏️ Corregir al gasto real" : "💸 Liquidar fondo / Registrar vuelto"}</h3>
                   <button type="button" onClick={() => setLiquidarFondo(null)} style={{ fontSize: 18, lineHeight: 1, padding: "2px 8px" }} aria-label="Cerrar">✕</button>
                 </div>
                 <p className="muted" style={{ margin: "6px 0 0" }}>
-                  Entregado a <strong>{lf.mov.responsable ?? "—"}</strong>: <strong>{money(entregado)}</strong>{lf.mov.description ? ` · ${lf.mov.description}` : ""}
+                  {lf.corregir ? <>Se anotó <strong>{money(entregado)}</strong></> : <>Entregado a <strong>{lf.mov.responsable ?? "—"}</strong>: <strong>{money(entregado)}</strong></>}{lf.mov.description ? ` · ${lf.mov.description}` : ""}
                 </p>
 
                 {/* 1 · Repuestos comprados con el fondo (opcional, oculto hasta pedirlo) */}
@@ -23572,11 +23577,11 @@ Motivo (obligatorio):`, ""));
                     </label>
                   </div>
                   <dl className="resumenBox" aria-live="polite">
-                    <div><dt>Entregado</dt><dd>{money(entregado)}</dd></div>
+                    <div><dt>{lf.corregir ? "Se anotó" : "Entregado"}</dt><dd>{money(entregado)}</dd></div>
                     {totalRep > 0 && <div><dt>Repuestos</dt><dd>{money(totalRep)}</dd></div>}
                     <div><dt>Gasto real</dt><dd>{tieneGasto ? money(round2(gasto)) : "—"}</dd></div>
                     <div className={`resumenBox__total ${diff !== null && diff < -0.005 ? "is-faltante" : ""}`}>
-                      <dt>{diff !== null && diff < -0.005 ? "Faltante (sale de caja)" : "Vuelto a devolver"}</dt>
+                      <dt>{diff !== null && diff < -0.005 ? (lf.corregir ? "Sale más de caja" : "Faltante (sale de caja)") : (lf.corregir ? "Vuelve a la caja" : "Vuelto a devolver")}</dt>
                       <dd>{diff === null ? "—" : money(Math.abs(diff))}</dd>
                     </div>
                   </dl>
@@ -23584,10 +23589,10 @@ Motivo (obligatorio):`, ""));
                 {tieneGasto && totalRep > gasto + 0.01 && (
                   <small style={{ color: "#dc2626", fontWeight: 600 }}>Los repuestos suman {money(totalRep)}: el gasto real no puede ser menor.</small>
                 )}
-                <small className="muted" style={{ display: "block" }}>Al confirmar, el egreso queda en el gasto real y el vuelto vuelve a la caja{conBodega && lf.repuestos.length ? "; los repuestos entran a bodega con su costo" : ""}.</small>
+                <small className="muted" style={{ display: "block" }}>{lf.corregir ? "No se crea otro gasto: este mismo queda con lo que de verdad se gastó y la diferencia vuelve a la caja (o sale, si se gastó más)." : <>Al confirmar, el egreso queda en el gasto real y el vuelto vuelve a la caja{conBodega && lf.repuestos.length ? "; los repuestos entran a bodega con su costo" : ""}.</>}</small>
                 <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
                   <button type="button" className="primary" disabled={liquidarBusy || lf.gasto_real === "" || (tieneGasto && totalRep > gasto + 0.01)} onClick={() => confirmarLiquidarFondo()} style={{ fontWeight: 700 }}>
-                    {liquidarBusy ? "Liquidando…" : "✅ Confirmar liquidación"}
+                    {liquidarBusy ? "Guardando…" : lf.corregir ? "✅ Guardar gasto real" : "✅ Confirmar liquidación"}
                   </button>
                   <button type="button" onClick={() => setLiquidarFondo(null)} style={{ marginLeft: "auto" }}>Cancelar</button>
                 </div>

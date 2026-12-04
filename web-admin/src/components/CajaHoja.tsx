@@ -154,7 +154,7 @@ type FilaEnCola = { id: number; fila: HojaNueva; campos: Campos; estado: "espera
 
 export function CajaHoja({
   movimientos, creditos, verOtros, origenExterno, saldoInicial, categorias, sugerencias, mixto, puedeAnular,
-  esCompleja, onGuardar, onFormularioCompleto, onAnular, onAnularCredito, onRepetir, onLiquidarFondo,
+  esCompleja, onGuardar, onFormularioCompleto, onAnular, onAnularCredito, onRepetir, onLiquidarFondo, onGastoReal,
   destinos = [], puedeBanco = false, abiertaEl = null, retiroBanco = false, bancoDisponible = null,
   productos = [], actividades = [], clientes = [], descuentoQq = DESCUENTO_QQ_DEFECTO, socios = [], memoria = [], reglas = [], onRefrescar, onError, onFomentos
 }: {
@@ -205,6 +205,8 @@ export function CajaHoja({
   onAnularCredito: (c: HojaCredito) => void;
   onRepetir: (m: HojaMov) => void;
   onLiquidarFondo: (m: HojaMov) => void;
+  /** ✏️ Corregir este mismo egreso a lo que de verdad se gastó (sin crear otro). */
+  onGastoReal?: (m: HojaMov) => void;
 }) {
   // Como las columnas CLIENTE y CONCEPTO del Excel: quién o qué máquina, y qué se hizo. Se leen juntos.
   const [sujeto, setSujeto] = useState("");
@@ -1256,8 +1258,11 @@ export function CajaHoja({
                     {m.es_fondo && m.fondo_estado === "POR_LIQUIDAR" && !anulado && !esAnulacion && (
                       <button type="button" title="Registrar el gasto real y el vuelto que regresa a caja" onClick={() => onLiquidarFondo(m)}>💸 Liquidar</button>
                     )}
+                    {onGastoReal && m.movement === "EXPENSE" && !m.reference_type && !anulado && !esAnulacion && !m.es_fondo && (
+                      <button type="button" title="Corregir este gasto a lo que de verdad se gastó (no crea otro)" onClick={() => onGastoReal(m)}>✏️ Gasto real</button>
+                    )}
                     {!m.reference_type && !anulado && !esAnulacion && !m.es_fondo && (
-                      <button type="button" title="Registrar otra vez este movimiento (se puede cambiar)" onClick={() => onRepetir(m)}>🔁</button>
+                      <button type="button" title="Registrar OTRO movimiento igual (crea uno nuevo)" onClick={() => onRepetir(m)}>🔁</button>
                     )}
                     {puedeAnular && !anulado && !esAnulacion && <button type="button" onClick={() => onAnular(m)}>Anular</button>}
                   </td>

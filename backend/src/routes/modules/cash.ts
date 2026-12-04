@@ -1501,6 +1501,10 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
     gasto_real: z.number().nonnegative(),
     description: z.string().optional(),
     created_by: z.string().uuid().optional(),
+    // ✏️ «Gasto real» (dueño 2026-12-04): un egreso normal se corrige a lo que de
+    // verdad se gastó sin pasar por «rendir después» ni crear otro gasto: se
+    // vuelve fondo y se liquida aquí mismo, en la misma transacción.
+    corregir: z.boolean().optional(),
     // Repuestos comprados con el fondo (opcional): entran a BODEGA enlazados a
     // este egreso (si se anula, salen). No aplica a Mantenimiento Planta.
     repuestos: z.array(z.object({
@@ -1519,6 +1523,15 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
 
   const result = await inTransaction(async (client) => {
     const orig = await getMovimientoDelAccionistaForUpdate(client, req.params.id as string, accionistaId);
+    const corrige = Boolean(body.corregir) && !orig.es_fondo;
+    if (corrige) {
+      if (orig.movement !== "EXPENSE") throw new ApiError(409, "Solo un egreso se puede corregir al gasto real.");
+      if (orig.reference_type) throw new ApiError(409, "Ese egreso viene de otra pantalla (pago, compra, nómina…): corrígelo desde allá.");
+      if (orig.reversed_at || orig.reversal_of) throw new ApiError(409, "Ese movimiento está anulado: no se puede corregir.");
+      await client.query("UPDATE cash_movements SET es_fondo = true, fondo_estado = 'POR_LIQUIDAR' WHERE id = $1", [orig.id]);
+      orig.es_fondo = true;
+      orig.fondo_estado = "POR_LIQUIDAR";
+    }
     if (!orig.es_fondo) throw new ApiError(409, "Ese movimiento no es un fondo a rendir cuentas.");
     if (orig.reversed_at || orig.reversal_of) throw new ApiError(409, "Ese movimiento está anulado: no se puede registrar su vuelto.");
     if (orig.fondo_estado === "LIQUIDADO") throw new ApiError(409, "Ese fondo ya fue liquidado.");
@@ -1553,10 +1566,13 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
     const resp = orig.responsable ? ` · ${orig.responsable}` : "";
     const usd = (n: number) => `$${n.toFixed(2)}`;
     const base = String(orig.description ?? "").trim() || String(orig.category ?? "Fondo");
-    const detalle = diff > 0.005 ? `Vuelto devuelto a caja: ${usd(diff)}`
+    const detalle = corrige && diff > 0.005 ? `volvió a caja ${usd(diff)}` : corrige && diff < -0.005 ? `salió de caja ${usd(Math.abs(diff))} más`
+      : diff > 0.005 ? `Vuelto devuelto a caja: ${usd(diff)}`
       : diff < -0.005 ? `Faltante pagado de caja: ${usd(Math.abs(diff))}` : "Sin vuelto";
     const comprobante = (body.description?.trim() ? ` · ${body.description.trim()}` : "") + (repuestosFondo.length ? ` · Repuestos: ${textoRep(repuestosFondo)}` : "");
-    const descLiquidada = `${base} · Gasto real: ${usd(gastoReal)} (Entregado: ${usd(entregado)} | ${detalle})${comprobante}`;
+    const descLiquidada = corrige
+      ? `${base} · Corregido al gasto real: ${usd(gastoReal)} (antes ${usd(entregado)} | ${detalle})${comprobante}`
+      : `${base} · Gasto real: ${usd(gastoReal)} (Entregado: ${usd(entregado)} | ${detalle})${comprobante}`;
 
     // UNA SOLA LÍNEA: si el fondo es de la sesión abierta, el egreso pasa al
     // gasto real (el vuelto vuelve al saldo al bajar el egreso) y el entregado
@@ -1600,7 +1616,7 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
           (cash_register_id, movement, category, amount, description, reference_type, reference_id, created_by, subcategoria)
          VALUES ($1, 'INCOME', $2, $3, $4, 'fondo_liquidacion', $5, $6, $7)`,
         [body.cash_register_id, orig.category, diff,
-         `Vuelto de fondo · ${base}${resp} (Entregado: ${usd(entregado)} | Gasto real: ${usd(gastoReal)})`,
+         `${corrige ? "Corrección de gasto (sobró)" : "Vuelto de fondo"} · ${base}${resp} (Entregado: ${usd(entregado)} | Gasto real: ${usd(gastoReal)})`,
          orig.id, body.created_by ?? null, orig.subcategoria ?? null]
       );
       ajuste = { movement: "INCOME", amount: diff };
@@ -1611,7 +1627,7 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
           (cash_register_id, movement, category, amount, description, reference_type, reference_id, created_by, subcategoria)
          VALUES ($1, 'EXPENSE', $2, $3, $4, 'fondo_liquidacion', $5, $6, $7)`,
         [body.cash_register_id, orig.category, Math.abs(diff),
-         `Faltante de fondo · ${base}${resp} (Entregado: ${usd(entregado)} | Gasto real: ${usd(gastoReal)})`,
+         `${corrige ? "Corrección de gasto (faltó)" : "Faltante de fondo"} · ${base}${resp} (Entregado: ${usd(entregado)} | Gasto real: ${usd(gastoReal)})`,
          orig.id, body.created_by ?? null, orig.subcategoria ?? null]
       );
       ajuste = { movement: "EXPENSE", amount: Math.abs(diff) };
