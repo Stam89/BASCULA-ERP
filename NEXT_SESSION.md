@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-04
 
+## ▶ 04/12 · Órdenes del dueño
+- Recalentado: a los socios NO se les cobra; al cliente externo lo mismo que una secada (tarifa Secado granel/saco según el empaque de salida). Ya no hay tarifa aparte en Config (la columna `recalentado_servicio_per_qq` queda sin uso). Probado en la copia 16/16.
+- Sacos: mínimo 200 en todas las marcas (ISABELA mantiene 1000/500). Respaldo antes: `respaldo-bascula_erp-20261204-0833.dump`. Varias ya están debajo (Oso 10 LB, Lira Azul 25, Saco Negro, Saco Usado, etc.): avisarán en la próxima salida.
+- ROVINSON polvillo −12.35: dejarlo así hasta que ROVINSON tenga arroz y devuelva ese polvillo.
+- PesaYa: la APK firmada `Documentos\PesaYa\PesaYa-v1.0.apk` (2/12 22:22) tiene el mismo código que la última compilación; instalada en emulador limpio: bienvenida → «Prueba: 15 días» → ticket #000 001 guardado (83 QQ) y visto en Historial.
+
 ## ▶ 04/12 · 🩺 Control de integridad lleva a la pantalla del problema — PUBLICADO (9026db4)
 - `web-admin/src/components/integridadDestino.ts`: módulo/regla → pestaña (sub `cfg:<tarjeta>` abre esa tarjeta de Config). Regla nueva en `consistencia.ts` ⇒ revisar que su `modulo` tenga destino.
 - Tarea «Hoy» (sub `integridad`) → `irAProblemaIntegridad()`: abre el PRIMER control que falla y avisa cuántos más. En Estado del sistema cada falla tiene «Ir a corregir →» y el detalle en tabla.
@@ -70,7 +76,7 @@ Actualizado: 2026-12-04
 - Tendal: sin hora inicio/fin; «📅 Día que se tendió» → filled_at (y dry_start_at = ese día 00:00 si cambió). La
   cuadrilla del tendal se paga con filled_at primero (registrarPagoCuadrillaTendal, en crear y en finalizar). Fin = al finalizar.
 - HECHO 04/12: recalentado de lotes ya secos (ver la sección de arriba).
-- PENDIENTE: cargar la caja del 2/12 (foto del dueño) en la caja real de CEYRO: falta saber de quién era el arroz.
+- HECHO: la caja del 2/12 de CEYRO quedó cargada con el cuadre (11 movimientos, incluida la venta de polvillo a MARGARO).
 
 ## ▶ 03/12 · ⚡ Caja: atajos de un toque y «¿De quién es?» (tanda 3, fase 2) — PUBLICADO
 - Debajo de la fila de captura (tr.cjh-atajos; OJO: la clase vieja .cjh-rapidos del CSS es de otra versión y choca):
