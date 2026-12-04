@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { SecadoPasadoModal } from "./components/SecadoPasadoModal";
 import { TarifaClientesSelectora } from "./components/TarifaClientesSelectora";
 import { PrestamoSelectora } from "./components/PrestamoSelectora";
+import { PagoDirectoTransporte } from "./components/PagoDirectoTransporte";
 import { SoloSecadoAServicioCompleto } from "./components/SoloSecadoAServicioCompleto";
 import { apiFetch, apiOk, apiGet, apiGetSRI, leerAvisoDeSesion, apiGetBasculaStatus, apiPatch, apiPost, apiPut, checkHealth, getActiveAccionistaId, setActiveAccionistaId, SIN_CONEXION } from "./api";
 import { useTablasEnTarjetasErp } from "./campo/tablasMovil";
@@ -3228,6 +3229,8 @@ export function App() {
   const [pagosConPlata, setPagosConPlata] = useState<Record<string, string>>({});
   // Por Pagar: OTRO socio pagó esta deuda por mí (p. ej. la Matriz pagó a mis cosechadores). "" = sale de mi caja.
   const [pagoHechoPor, setPagoHechoPor] = useState("");
+  // 💸 Deuda con Transporte pagada directo a un acreedor de Transporte (p. ej. REPUESTO LOZANO).
+  const [pagoDirectoA, setPagoDirectoA] = useState("");
   const [cashSummary, setCashSummary] = useState<CashSummary | null>(null);
   const [cashPayables, setCashPayables] = useState<AccountPayable[]>([]);
   const [anticipoFarmerId, setAnticipoFarmerId] = useState("");
@@ -11748,13 +11751,16 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const pagadoPor = pagoHechoPor;
     exigirMedio(cajaEsMixta || !!pagadoPor);
     const comentario = pagoComentario.trim() || undefined;
+    const a_acreedor_transporte = pagoDirectoA || undefined;
     if (!registerId && !pagadoPor) throw new Error("No hay caja abierta");
-    const r = await apiPost<{ pago_por_socio?: { pagador: string; descontado: number; deuda_nueva: number } | null }>("/cash/payables/pay-group",
+    const r = await apiPost<{ pago_por_socio?: { pagador: string; descontado: number; deuda_nueva: number } | null;
+      pago_directo?: { acreedor: string; monto: number; saldo_acreedor: number } | null }>("/cash/payables/pay-group",
       pagadoPor
         // Lo pagó otro socio: el dinero sale de SU caja abierta (el servidor la busca).
-        ? { payable_ids: payableIds, amount, pagado_por: pagadoPor, medio_pago: medioOperacion, comentario }
-        : { payable_ids: payableIds, cash_register_id: registerId, amount, ...cuerpoMedio(medioOperacion), comentario });
+        ? { payable_ids: payableIds, amount, pagado_por: pagadoPor, medio_pago: medioOperacion, comentario, a_acreedor_transporte }
+        : { payable_ids: payableIds, cash_register_id: registerId, amount, ...cuerpoMedio(medioOperacion), comentario, a_acreedor_transporte });
     const ps = r.pago_por_socio;
+    if (r.pago_directo) addToast(`💸 Pagado directo a ${r.pago_directo.acreedor}: Transporte ahora le debe ${money(r.pago_directo.saldo_acreedor)}.`, "success");
     addToast(ps
       ? `Pago registrado: lo pagó ${ps.pagador}.` +
         (ps.descontado > 0 ? ` Se descontaron ${money(ps.descontado)} de lo que ${ps.pagador} te debía.` : "") +
@@ -11762,6 +11768,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       : medioOperacion === "BANCO" && cajaEsMixta ? "Pago registrado (🏦 por el banco)" : "Pago registrado", "success");
     reiniciarMedio();
     setPagoHechoPor("");
+    setPagoDirectoA("");
     setPagoComentario("");
     if (registerId) await refreshCaja(registerId);
     if (pagadoPor) await refreshReceivables();
@@ -25832,6 +25839,8 @@ Motivo (obligatorio):`, ""));
                 color="pagar"
                 extra={(() => {
                   const sel = detalleGrupo.items.filter((p) => p.reference_type === "selectora_servicio" && p.selectora_provider_id && Number(p.balance) > 0);
+                  const esTransporte = detalleGrupo.items.length > 0 && detalleGrupo.items.every((p) => p.reference_type === "campo_servicio");
+                  if (esTransporte) return <PagoDirectoTransporte value={pagoDirectoA} onChange={setPagoDirectoA} />;
                   return sel.length > 0 ? (
                     <PrestamoSelectora providerId={String(sel[0].selectora_provider_id)} payableIds={sel.map((p) => p.id)}
                       saldoCuentas={round2(sel.reduce((s, p) => s + Number(p.balance), 0))}
@@ -25841,7 +25850,7 @@ Motivo (obligatorio):`, ""));
                 })()}
                 disabled={!dashboard.current_cash_register && !pagoHechoPor}
                 disabledMsg="Abre una caja para poder pagar (o elige abajo quién pagó)."
-                onClose={() => { setApDetalleKey(null); setPagoHechoPor(""); reiniciarMedio(); setPagoComentario(""); }}
+                onClose={() => { setApDetalleKey(null); setPagoHechoPor(""); setPagoDirectoA(""); reiniciarMedio(); setPagoComentario(""); }}
                 comentario={{ value: pagoComentario, onChange: setPagoComentario }}
                 onPagarTotal={() => pagarTotalPayableGrupo(detalleGrupo.items).catch((e) => addToast(e.message, "error"))}
                 onAbonar={(m) => abonarPayableGrupo(detalleGrupo.items, m).catch((e) => addToast(e.message, "error"))}

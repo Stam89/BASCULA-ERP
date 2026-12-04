@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { dinero, notificar } from "./notificaciones.js";
+import { deshacerPagoAcreedorDeTransporte } from "./pago-acreedor-transporte.js";
 
 /**
  * CUENTAS ESPEJO ENTRE ACCIONISTAS (socios, Matriz y Transporte y Cosechadora)
@@ -383,11 +384,14 @@ export async function revertirAbonoDeCuentaPorAnulacion(
   };
 
   let primera: { cuenta: string; hermana: string | null } | null = null;
+  // 💸 Pago directo a un acreedor de Transporte: se borran sus dos lados allá y la Por Pagar vuelve sola (disparador).
+  const pagoDirecto = await deshacerPagoAcreedorDeTransporte(client, m.id);
   for (const p of partes) {
     const tabla = tablaDe(p.esCxC);
     const cuenta = (await client.query(`SELECT id, amount, balance, reference_type FROM ${tabla} WHERE id = $1 FOR UPDATE`, [p.cuentaId])).rows[0];
     if (!cuenta) continue;
     if (!p.esCxC && cuenta.reference_type === "campo_servicio") {
+      if (pagoDirecto) { primera ??= { cuenta: cuenta.id, hermana: null }; continue; }
       throw new ApiError(409, "Este pago a Transporte y Cosechadora se anula desde Transporte (anula allí el cobro): así su saldo y el de la Por Pagar quedan cuadrados.");
     }
     await devolver(tabla, cuenta.id, p.monto);

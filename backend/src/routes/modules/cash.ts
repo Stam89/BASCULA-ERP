@@ -16,6 +16,7 @@ import { cruzarGastoPorSocio, cuantoLeDebeAlSocio, validarSocioDelGasto } from "
 import { anularDineroEntreSocios, bajarDeudasDe, crearDeudaEntreSocios } from "../../services/entre-socios.js";
 import { REF_ANTICIPO_PERSONAL, REF_PRESTAMO_PERSONA, anularPrestamoPersona } from "../../services/prestamo-persona.js";
 import { reabrirPagoNomina } from "../../services/nomina-reabrir.js";
+import { pagarAcreedorDeTransporte } from "../../services/pago-acreedor-transporte.js";
 import { anularDeudaDeCobroPorSocio, anularPagoPorSocio, buscarCuentaHermana, deshacerCrucesYDeuda, espejarAbonoEnContraparte, espejarPagoATransporte, revertirAbonoDeCuentaPorAnulacion } from "../../services/cuentas-vinculadas.js";
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { vidaUtilPorTipo } from "../../services/activos.js";
@@ -2235,7 +2236,10 @@ export const pagoGrupoSchema = z.object({
     pagado_por: z.string().uuid().optional(),
     medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional(),
     // 💬 Comentario de qué se está pagando (pedido del dueño 2026-11-10): queda en la caja y en el aviso al otro socio.
-    comentario: z.string().trim().max(200).optional()
+    comentario: z.string().trim().max(200).optional(),
+    // 💸 Deuda con Transporte pagada DIRECTO a un acreedor de Transporte (p. ej. REPUESTO LOZANO): no entra a la caja de
+    // Transporte; baja lo que Transporte le debe a ese acreedor (dueño 2026-12-04).
+    a_acreedor_transporte: z.string().trim().min(1).max(160).optional()
   });
 export type PagoGrupo = z.infer<typeof pagoGrupoSchema>;
 export async function pagarCuentasEnGrupo(client: PoolClient, req: AuthenticatedRequest, body: PagoGrupo) {
@@ -2280,6 +2284,10 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
       throw new ApiError(404, "Alguna cuenta no existe o es de otro accionista. Refresca la pantalla.");
     }
 
+    const directo = body.a_acreedor_transporte ?? null;
+    if (directo && cuentas.rows.some((ap) => ap.reference_type !== "campo_servicio")) {
+      throw new ApiError(400, "Pagar directo a un acreedor de Transporte solo vale para lo que se le debe a Transporte y Cosechadora.");
+    }
     const pendiente = cuentas.rows.reduce((s, ap) => s + Number(ap.balance), 0);
     if (body.amount > pendiente + 0.001) {
       throw new ApiError(409, `El monto supera el saldo pendiente ($${pendiente.toFixed(2)})`);
@@ -2308,7 +2316,9 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
       // Deuda entre socios/Matriz/Transporte: el abono baja también la POR COBRAR
       // del que cobra, entra a su caja y le avisa (antes el pago en grupo no espejaba).
       // (Un pago hecho por otro socio solo cubre deudas con terceros: no hay espejo.)
-      if (abono > 0 && pagador) {
+      if (abono > 0 && directo) {
+        desglose.push({ id: ap.id, monto: abono }); // los dos lados en Transporte se registran después (pagarAcreedorDeTransporte)
+      } else if (abono > 0 && pagador) {
         desglose.push({ id: ap.id, monto: abono });
         // Deuda con Transporte pagada por otro socio: entra como cobro a la caja de Transporte.
         if (ap.reference_type === "campo_servicio") await espejarPagoATransporte(client, String(ap.id), abono, await medioDelPago(client, cajaId));
@@ -2326,7 +2336,7 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
     }
 
     const primera = cuentas.rows[0];
-    const aQuien = primera.farmer_name ?? primera.description ?? "proveedor";
+    const aQuien = directo ? `${directo} (por Transporte)` : primera.farmer_name ?? primera.description ?? "proveedor";
     const socio = pagador ? (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "el socio" : null;
     const mov = pagador
       ? await client.query(
@@ -2348,6 +2358,15 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
         "INSERT INTO cash_movement_cuentas (cash_movement_id, tabla, cuenta_id, monto) VALUES ($1, 'accounts_payable', $2, $3)",
         [mov.rows[0].id, d.id, d.monto]
       );
+    }
+
+    let pagoDirecto: Awaited<ReturnType<typeof pagarAcreedorDeTransporte>> | null = null;
+    if (directo) {
+      const quien = pagador?.name ?? (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "El socio";
+      pagoDirecto = await pagarAcreedorDeTransporte(client, {
+        abonos: desglose.map((d) => ({ payableId: d.id, monto: d.monto })), acreedor: directo,
+        movimientoId: String(mov.rows[0].id), socio: quien, userId: req.user?.id ?? null
+      });
     }
 
     // Pago hecho por otro socio: primero se descuenta de lo que el que pagó le debía (cobros que recibió por él);
@@ -2382,7 +2401,7 @@ export async function pagarCuentasEnGrupo(client: PoolClient, req: Authenticated
       porSocio = { pagador: pagador.name, descontado, deuda_nueva: round2(Math.max(0, falta)) };
     }
 
-    return { paid: body.amount, remaining: round2(pendiente - body.amount), espejos: espejos.filter(Boolean), pago_por_socio: porSocio };
+    return { paid: body.amount, remaining: round2(pendiente - body.amount), espejos: espejos.filter(Boolean), pago_por_socio: porSocio, pago_directo: pagoDirecto };
 }
 
 // ✏️ Corregir el monto de UN abono ya hecho desde «Por pagar · mes a mes» (pedido del dueño 2026-12-02, con la clave
