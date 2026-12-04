@@ -1716,7 +1716,8 @@ export function categoriaDePagoCxP(ap: { reference_type: string | null; categori
   // Gasto a crédito: el egreso lleva la categoría del gasto original (el Resultado mensual lo cuenta en su rubro).
   if (t === "gasto_credito") return ap.categoria || "PAGO_PROVEEDOR";
   // Deuda del saldo inicial (anterior al arranque): no es costo del mes en que se paga.
-  if (t === "saldo_inicial" && !ap.farmer_id) return "PAGO_SALDO_INICIAL";
+  // Con rubro (dueño 2026-12-04: el sueldo acumulado de CECILIA = PAGO_MANO_OBRA): cada abono es gasto de ese rubro.
+  if (t === "saldo_inicial" && !ap.farmer_id) return ap.categoria || "PAGO_SALDO_INICIAL";
   // Deuda manual (préstamo o deuda antigua): pagarla no es gasto del mes, igual que un saldo inicial.
   // Con rubro (p. ej. el sueldo acumulado de una administrativa = PAGO_MANO_OBRA): cada abono es gasto de ese rubro.
   if (t === "deuda_manual") return ap.categoria || "PAGO_SALDO_INICIAL";
