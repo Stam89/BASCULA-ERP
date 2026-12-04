@@ -670,6 +670,27 @@ cashRouter.get("/registers/:id/creditos", asyncRoute(async (req, res) => {
   res.json(r.rows);
 }));
 
+// 🌱 Ventas detalle A CUENTA (fomento / agricultor) hechas desde esta caja: no mueven el saldo, solo se muestran en la hoja.
+cashRouter.get("/registers/:id/sin-caja", asyncRoute(async (req, res) => {
+  const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  const r = await pool.query(
+    `SELECT s.id, s.sale_number, s.total_amount::float AS amount, s.created_at, a.name AS dueno, c.full_name AS cliente,
+            (SELECT string_agg(DISTINCT COALESCE(p.name, ''), ' + ') FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
+            COALESCE(s.venta_a_cuenta, 'FOMENTO') AS a_cuenta,
+            (SELECT fo.farmer_name || ' con ' || sa.name FROM fomento_entregas fe
+               JOIN fomentos fo ON fo.id = fe.fomento_id JOIN accionistas sa ON sa.id = fo.accionista_id
+              WHERE fe.concepto LIKE '%(venta ' || s.sale_number || ')%' LIMIT 1) AS fomento_de
+       FROM sales s
+       JOIN cash_registers cr ON cr.id = s.caja_origen_id AND cr.accionista_id = $2
+       JOIN accionistas a ON a.id = s.accionista_id
+       LEFT JOIN customers c ON c.id = s.customer_id
+      WHERE s.caja_origen_id = $1 AND s.sale_status <> 'CANCELLED'
+      ORDER BY s.created_at DESC`,
+    [req.params.id, accionistaId]
+  );
+  res.json(r.rows);
+}));
+
 // Anular un egreso A CRÉDITO (solo admin): se cancela su Cuenta por Pagar. Si ya
 // tiene abonos, primero hay que anular esos pagos en Caja.
 export async function anularGastoACredito(client: PoolClient, o: { id: string; accionistaId: string | null | undefined; reason: string }) {

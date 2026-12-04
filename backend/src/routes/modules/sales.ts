@@ -193,6 +193,8 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
     items: itemsDe(lineas)
   }, { permitirNegativo: true }); // venta detalle: el arroz ya se entregó aunque el informe de producción no esté (pedido del dueño 2026-12-03)
   const total = round2(Number(venta.total_amount));
+  // 🌱 Sin caja, pero se ve en la hoja de la sesión donde se hizo (pedido del dueño 2026-12-04).
+  await client.query("UPDATE sales SET caja_origen_id = $2, venta_a_cuenta = $3 WHERE id = $1", [venta.id, body.cash_register_id, body.a_cuenta ?? null]);
   const concepto = `Arroz ${nombres} (venta ${venta.sale_number})`;
   if (farmerId) {
     const { aplicado } = await registrarAnticipo(client, {

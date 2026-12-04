@@ -27,6 +27,8 @@ export type HojaCredito = {
   description?: string | null; categoria?: string | null; proveedor_nombre?: string | null;
   /** Lo registró Transporte: no es de esta caja y se anula allá. */
   transporte?: boolean;
+  /** 🌱 Venta detalle a cuenta (fomento / agricultor) hecha desde esta caja: no entra plata, solo se muestra. */
+  sinCaja?: string;
 };
 export type HojaCategoria = { codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" };
 /** 🧭 «¿De quién?» (pedido del dueño 2026-10-30): de esta caja, de Transporte (una máquina o general), un anticipo a
@@ -540,7 +542,7 @@ export function CajaHoja({
     const t = sinTilde(busca);
     const soloMonto = /^[\d.,]+$/.test(t) ? numero(t) : NaN;
     return filas.filter((f) => {
-      const mov = f.k === "mov" ? f.m.movement : "EXPENSE";
+      const mov = f.k === "mov" ? f.m.movement : f.c.sinCaja ? "INCOME" : "EXPENSE";
       if (ver !== "todo" && (mov !== ver || f.traspaso)) return false;
       if (!t) return true;
       const monto = Number(f.k === "mov" ? f.m.amount : f.c.amount);
@@ -1173,6 +1175,19 @@ export function CajaHoja({
                 const c = f.c;
                 const anulado = c.status === "CANCELLED";
                 const abonado = Number(c.amount) - Number(c.balance);
+                if (c.sinCaja) return (
+                  <tr key={`sc-${c.id}`} className="cjh-cred">
+                    <td className="cjh-fecha">{fechaCorta(c.created_at)}</td>
+                    <td>
+                      {c.description ?? "—"}
+                      <small>{c.sinCaja}</small>
+                    </td>
+                    <td className="num cjh-sin">{money(Number(c.amount))}<small>no entra a caja</small></td>
+                    <td />
+                    <td className="num">{money(f.saldo)}</td>
+                    <td className="cjh-acc" />
+                  </tr>
+                );
                 return (
                   <tr key={`cred-${c.id}`} className={`cjh-cred ${anulado ? "is-anulado" : ""}`}>
                     <td className="cjh-fecha">{fechaCorta(c.created_at)}</td>

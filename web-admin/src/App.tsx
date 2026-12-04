@@ -3174,6 +3174,8 @@ export function App() {
     || !!movProveedor.trim() || movModalidad === "CREDITO" || !!movVence;
   const [proveedoresCaja, setProveedoresCaja] = useState<Array<{ id: string; name: string }>>([]);
   const [cajaCreditos, setCajaCreditos] = useState<CajaCredito[]>([]);
+  // 🌱 Ventas detalle a cuenta (fomento / agricultor) de esta caja: se ven en la hoja sin mover el saldo.
+  const [ventasSinCaja, setVentasSinCaja] = useState<Array<{ id: string; sale_number: string; amount: number; created_at: string; dueno: string; cliente: string | null; productos: string | null; a_cuenta: string; fomento_de: string | null }>>([]);
   const [subcategoriasGastos, setSubcategoriasGastos] = useState<string[]>([]);
   // Subcategorías CON su categoría: el buscador de «Nuevo movimiento» sugiere «Llantas montacarga → Montacarga».
   const [subcatsConCategoria, setSubcatsConCategoria] = useState<Array<{ nombre: string; categoria: string | null }>>([]);
@@ -5440,6 +5442,7 @@ export function App() {
       apiGet<Array<{ id: string; name: string }>>("/suppliers").catch(() => [] as Array<{ id: string; name: string }>)
     ]);
     setCajaCreditos(creditos);
+    apiGet<typeof ventasSinCaja>(`/cash/registers/${id}/sin-caja`).then(setVentasSinCaja).catch(() => setVentasSinCaja([]));
     setProveedoresCaja(proveedores);
     setCashSummary(summary);
     setCashCategories(categories);
@@ -22097,7 +22100,13 @@ Motivo (obligatorio):`, ""));
                       return (
                         <CajaHoja
                           movimientos={cashMovements}
-                          creditos={[...cajaCreditos, ...creditosTransporte]}
+                          creditos={[...cajaCreditos, ...creditosTransporte, ...ventasSinCaja.map((v) => ({
+                            id: v.id, amount: v.amount, balance: 0, status: "CONFIRMED", created_at: v.created_at,
+                            description: `Venta detalle ${v.productos ?? ""} · ${v.cliente ?? "—"}`,
+                            sinCaja: v.a_cuenta === "AGRICULTOR"
+                              ? `🌾 A su cuenta de agricultor (arroz de ${v.dueno}) · no entra plata`
+                              : `🌱 Al fomento${v.fomento_de ? ` de ${v.fomento_de}` : ""} (arroz de ${v.dueno}) · no entra plata`
+                          }))]}
                           verOtros
                           origenExterno={origenExternoCaja}
                           saldoInicial={Number(dashboard.current_cash_register?.opening_balance ?? 0)}
