@@ -436,6 +436,51 @@ export async function upsertEstibadaVentaDetalle(
   return r.rows[0] ?? null;
 }
 
+/**
+ * 🟤 Llenado de POLVILLO de una pilada → hoja de la CUADRILLA (dueño 2026-12-04: «la llenada de polvillo ponla junto a la
+ * hoja de cuadrilla como mi Excel»). Ya no se paga aparte a un trabajador. Deja UNA fila sin pagar por referencia (proceso
+ * guardado o proceso finalizado) con lo que falte: QQ de polvillo − lo ya pagado (cuadrilla o pago viejo de POLVILLO).
+ */
+export const POLVILLO_LABOR_CANDIDATES = ["LLENADO POLVILLO TUNEL", "LLENADO DE POLVILLO", "LLENADO POLVILLO"];
+export async function sincronizarPolvilloCuadrilla(
+  client: PoolClient,
+  opts: { referencia_id: string; qq: number; yaPagadoQq?: number; accionista_id?: string | null; nota: string; created_by?: string | null }
+): Promise<number> {
+  await client.query("DELETE FROM cuadrilla_entries WHERE origen = 'PILADA' AND referencia_id = $1 AND paid_at IS NULL", [opts.referencia_id]);
+  const pagadoCuad = Number((await client.query(
+    "SELECT COALESCE(SUM(quantity), 0)::float AS q FROM cuadrilla_entries WHERE origen = 'PILADA' AND referencia_id = $1 AND paid_at IS NOT NULL",
+    [opts.referencia_id]
+  )).rows[0].q) || 0;
+  const falta = Math.round(((Number(opts.qq) || 0) - pagadoCuad - (Number(opts.yaPagadoQq) || 0)) * 1000) / 1000;
+  if (falta <= 0.005) return 0;
+  const socioId = await resolveCuadrillaSocioId(client, opts.accionista_id ?? null);
+  const activity = await getFirstEffectiveActivityByNames(client, POLVILLO_LABOR_CANDIDATES, socioId);
+  if (!activity) throw new ApiError(400, `Configura la tarifa de la labor "${POLVILLO_LABOR_CANDIDATES[0]}" en Cuadrilla -> Actividades.`);
+  const worker = await resolveDefaultCuadrillaWorker(client);
+  const rate = Number(activity.unit_rate);
+  await client.query(
+    `INSERT INTO cuadrilla_entries
+       (work_date, activity_id, activity_name, worker_name, quantity, unit_rate, subtotal, notes, origen, referencia_id, momento, created_by)
+     VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, 'PILADA', $9, 'POLVILLO', $10)`,
+    [fechaEc(new Date()), activity.id, activity.name, worker, falta, rate, round2(falta * rate), opts.nota.slice(0, 480), opts.referencia_id, opts.created_by ?? null]
+  );
+  return round2(falta * rate);
+}
+
+/** Al finalizar un proceso guardado: lo del borrador sin pagar se borra (se vuelve a crear con lo real) y lo pagado pasa al proceso. */
+export async function moverPolvilloCuadrillaAProceso(client: PoolClient, borradores: string[], batchId: string): Promise<void> {
+  if (!borradores.length) return;
+  await client.query("DELETE FROM cuadrilla_entries WHERE origen = 'PILADA' AND referencia_id = ANY($1::uuid[]) AND paid_at IS NULL", [borradores]);
+  await client.query("UPDATE cuadrilla_entries SET referencia_id = $2 WHERE origen = 'PILADA' AND referencia_id = ANY($1::uuid[]) AND paid_at IS NOT NULL", [borradores, batchId]);
+}
+
+/** Anular un proceso / descartar un borrador: no si la cuadrilla ya cobró ese polvillo; si no, se borra. */
+export async function quitarPolvilloCuadrilla(client: PoolClient, referenciaId: string): Promise<void> {
+  const pagado = (await client.query("SELECT 1 FROM cuadrilla_entries WHERE origen = 'PILADA' AND referencia_id = $1 AND paid_at IS NOT NULL LIMIT 1", [referenciaId])).rowCount;
+  if (pagado) throw new ApiError(409, "No se puede: la cuadrilla ya cobró el llenado de polvillo de este proceso. Anula primero ese pago en Caja.");
+  await client.query("DELETE FROM cuadrilla_entries WHERE origen = 'PILADA' AND referencia_id = $1 AND paid_at IS NULL", [referenciaId]);
+}
+
 export async function revertCuadrillaDespachoVentaEntry(client: PoolClient, orderId: string): Promise<number> {
   const deleted = await client.query(
     "DELETE FROM cuadrilla_entries WHERE origen = 'VENTA' AND referencia_id = $1 AND paid_at IS NULL",
@@ -1063,8 +1108,8 @@ cuadrillaRouter.delete("/entries/:id", requirePermiso("ANULAR"), asyncRoute(asyn
   const current = await pool.query("SELECT origen, tunnel_number, paid_at FROM cuadrilla_entries WHERE id = $1", [req.params.id]);
   if (!current.rowCount) throw new ApiError(404, "Registro no encontrado");
   if (current.rows[0].paid_at) throw new ApiError(409, "Este registro ya se pagó: no se puede borrar. Anula el pago en Caja y luego corrígelo.");
-  if (current.rows[0].origen === "SECADORA" || current.rows[0].origen === "VENTA") {
-    const origen = current.rows[0].origen === "VENTA" ? "Ventas" : `Secadoras (Túnel ${current.rows[0].tunnel_number ?? "?"})`;
+  if (current.rows[0].origen === "SECADORA" || current.rows[0].origen === "VENTA" || current.rows[0].origen === "PILADA") {
+    const origen = current.rows[0].origen === "VENTA" ? "Ventas" : current.rows[0].origen === "PILADA" ? "Producción (polvillo de la pilada)" : `Secadoras (Túnel ${current.rows[0].tunnel_number ?? "?"})`;
     throw new ApiError(409, `Este registro se generó automáticamente desde ${origen}. Corrígelo en el módulo de origen.`);
   }
   await inTransaction(async (client) => {
@@ -1090,7 +1135,7 @@ cuadrillaRouter.put("/entries/:id", asyncRoute(async (req, res) => {
   const current = await pool.query("SELECT origen, tunnel_number, saco_recuperado_id, destino_saco, paid_at FROM cuadrilla_entries WHERE id = $1", [req.params.id]);
   if (!current.rowCount) throw new ApiError(404, "Registro no encontrado");
   if (current.rows[0].paid_at) throw new ApiError(409, "Este registro ya se pagó: no se puede editar. Anula el pago en Caja y luego corrígelo.");
-  if (current.rows[0].origen === "SECADORA" || current.rows[0].origen === "VENTA") {
+  if (current.rows[0].origen === "SECADORA" || current.rows[0].origen === "VENTA" || current.rows[0].origen === "PILADA") {
     throw new ApiError(409, "Este registro es automático. Para modificarlo, corrija el movimiento de origen.");
   }
   const socioId = await reqCuadrillaSocioId(req);

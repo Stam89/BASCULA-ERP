@@ -4070,7 +4070,7 @@ export function App() {
   const [estibadorName, setEstibadorName] = useState(() => {
     try { return localStorage.getItem("bascula-erp:estibador-name") || ""; } catch { return ""; }
   });
-  const [polvilloWorkerName, setPolvilloWorkerName] = useState(() => {
+  const [polvilloWorkerName] = useState(() => {
     try { return localStorage.getItem("bascula-erp:polvillo-worker-name") || ""; } catch { return ""; }
   });
 
@@ -7248,10 +7248,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     setCuadEntryForm({ ...cuadEntryForm, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "" });
   }
   function cuadEntryEsAuto(en: CuadrillaEntry) {
-    return en.origen === "SECADORA" || en.origen === "VENTA";
+    return en.origen === "SECADORA" || en.origen === "VENTA" || en.origen === "PILADA";
   }
   function cuadEntryOrigenLabel(en: CuadrillaEntry) {
     if (en.origen === "VENTA") return "Ventas";
+    if (en.origen === "PILADA") return "Producción";
     if (en.origen === "SECADORA") return "Secadoras";
     return "Manual";
   }
@@ -19231,12 +19232,12 @@ Motivo (obligatorio):`, ""));
                     style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
                     placeholder="Nombre del estibador" />
                 </label>
-                <label style={{ fontSize: 12 }}>
-                  <span style={{ fontWeight: 700, display: "block", marginBottom: 3 }}>🟤 Encargado de llenar polvillo</span>
-                  <input value={polvilloWorkerName} onChange={e => setPolvilloWorkerName(e.target.value)}
-                    style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
-                    placeholder="Nombre del encargado" />
-                </label>
+                <div style={{ fontSize: 12 }}>
+                  <span style={{ fontWeight: 700, display: "block", marginBottom: 3 }}>🟤 Llenado de polvillo</span>
+                  <span style={{ display: "block", padding: "6px 8px", borderRadius: 6, border: "1px dashed #d1d5db", fontSize: 12 }}>
+                    Lo cobra la <b>cuadrilla</b>: va solo a su hoja (Llenado polvillo túnel).
+                  </span>
+                </div>
               </div>
               </section>
 

@@ -10,6 +10,7 @@ import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../a
 import { estibadorBaseFromTulas } from "../../utils/money.js";
 import { diaSecadorSql, esDiaPagableSecador, fechasLaborablesDesdeLunes } from "../../utils/secador-workday.js";
 import { fechaEc } from "../../utils/fechas.js";
+import { moverPolvilloCuadrillaAProceso, quitarPolvilloCuadrilla, sincronizarPolvilloCuadrilla } from "./cuadrilla.js";
 
 export const laborRouter = Router();
 
@@ -250,7 +251,8 @@ type DatosPilada = {
 type NombresPilada = { piladorName?: string | null; estibadorName?: string | null; polvilloName?: string | null };
 type FilaPago = { role: string; name: string; base: number; qq: number; sacas: number; arrocillo: number; tulas: number; detail: string };
 type YaPagado = { qq: number; sacas: number; arrocillo: number; tulas: number };
-const ROLES_PILADA = ["PILADOR", "ESTIBADOR", "POLVILLO"] as const;
+// El POLVILLO ya no es un pago aparte: el llenado va a la hoja de la CUADRILLA (sincronizarPolvilloCuadrilla, dueño 2026-12-04).
+const ROLES_PILADA = ["PILADOR", "ESTIBADOR"] as const;
 export const REF_NOMINA_BORRADOR = "milling_draft";
 
 // Filas de pago de una pilada según las tarifas vigentes.
@@ -408,6 +410,7 @@ export async function sincronizarNominaBorrador(
     if (pagado.size) {
       throw new ApiError(409, "No se puede descartar: la nómina de este proceso guardado ya se pagó. Anula primero ese pago en Caja, o sigue el proceso y finalízalo.");
     }
+    await quitarPolvilloCuadrilla(client, dryingReportId);
     await client.query("DELETE FROM worker_payments WHERE reference_type = $1 AND reference_id = $2 AND status = 'PENDING'", [REF_NOMINA_BORRADOR, dryingReportId]);
     return;
   }
@@ -417,6 +420,12 @@ export async function sincronizarNominaBorrador(
   );
   const rates = await getRates(client, dueno.rows[0]?.accionista_id ?? null);
   const datos = datosNominaBorrador(guardado.entradas, guardado.reporte);
+  // Polvillo → hoja de la cuadrilla (un pago viejo de POLVILLO pendiente se quita; lo ya pagado se descuenta).
+  await client.query("DELETE FROM worker_payments WHERE reference_type = $1 AND reference_id = $2 AND worker_role = 'POLVILLO' AND status = 'PENDING'", [REF_NOMINA_BORRADOR, dryingReportId]);
+  await sincronizarPolvilloCuadrilla(client, {
+    referencia_id: dryingReportId, qq: datos.polvillo ?? 0, yaPagadoQq: pagado.get("POLVILLO")?.qq,
+    accionista_id: dueno.rows[0]?.accionista_id ?? null, nota: "Llenado de polvillo · proceso guardado (se ajusta al finalizar)", created_by: createdBy
+  });
   const texto = (v: unknown) => (typeof v === "string" ? v : "");
   const nombres: NombresPilada = {
     piladorName: texto(guardado.reporte.pilador_name),
@@ -464,7 +473,7 @@ export async function createProductionWorkerPayments(
   try {
     await ensureLaborTables();
     const batchOwner = await client.query(
-      `SELECT l.accionista_id
+      `SELECT l.accionista_id, b.batch_number
        FROM processing_batches b
        JOIN lots l ON l.id = b.lot_id
        WHERE b.id = $1
@@ -490,6 +499,7 @@ export async function createProductionWorkerPayments(
         WHERE reference_type = $2 AND reference_id = ANY($3::uuid[]) AND status = 'PAID'`,
       [opts.batchId, REF_NOMINA_BORRADOR, tuneles]
     );
+    await moverPolvilloCuadrillaAProceso(client, tuneles, opts.batchId);
     const pagado = await pagadoPorRol(client, "processing_batch", [opts.batchId]);
     // Si al finalizar el nombre quedó vacío, vale el del proceso guardado (el pago no se pierde).
     const nombreBorrador = (role: string) => delBorrador.find((x) => x.worker_role === role)?.worker_name ?? null;
@@ -504,6 +514,11 @@ export async function createProductionWorkerPayments(
       const descuento = delBorrador.filter((x) => x.worker_role === role).reduce((s, x) => s + Number(x.discount || 0), 0);
       await insertarFilaPago(client, fila, "processing_batch", opts.batchId, opts.createdBy, descuento);
     }
+    await sincronizarPolvilloCuadrilla(client, {
+      referencia_id: opts.batchId, qq: Number(opts.polvillo) || 0, yaPagadoQq: pagado.get("POLVILLO")?.qq,
+      accionista_id: batchOwner.rows[0]?.accionista_id ?? null,
+      nota: `Llenado de polvillo · producción ${batchOwner.rows[0]?.batch_number ?? ""}`.trim(), created_by: opts.createdBy
+    });
   } catch (err) {
     // La nómina nunca debe romper la producción, PERO tampoco puede perderse en
     // silencio: si falla el registro del pago, el trabajador queda sin cobrar.

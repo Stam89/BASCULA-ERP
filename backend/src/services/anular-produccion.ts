@@ -6,6 +6,7 @@
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { lockInventoryStock } from "../db/inventory-lock.js";
+import { quitarPolvilloCuadrilla } from "../routes/modules/cuadrilla.js";
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -106,6 +107,8 @@ export async function anularProcesoProduccion(
   if (nominaPagada) {
     throw new ApiError(409, `No se puede anular: el pago de nómina de ${nominaPagada.worker_name} por este proceso ya se pagó. Anula primero ese pago en Caja.`);
   }
+  // 1d. Llenado de polvillo en la hoja de la cuadrilla: si ya lo cobró, no; si no, se quita.
+  await quitarPolvilloCuadrilla(client, batchId);
 
   // ── 2. Deshacer ────────────────────────────────────────────────────────
   const nota = `Anulación de producción ${b.batch_number}: ${opts.motivo}`.slice(0, 480);
