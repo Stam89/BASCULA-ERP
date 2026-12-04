@@ -28,8 +28,13 @@ export async function listarPersonasVentaDetalle(db: Db, accionistaId: string | 
        UNION ALL
        SELECT ${nombreNormalSql("f.full_name")}, f.full_name, f.phone,
               NULL::uuid, f.id, NULL::uuid, NULL::text, NULL::float,
-              CASE WHEN EXISTS (SELECT 1 FROM fomentos fo WHERE fo.farmer_id = f.id)
-                   THEN 'Agricultor · Fomento' ELSE 'Agricultor' END
+              -- 🌱 Con QUIÉN tiene el fomento vigente (dueño 2026-12-04: «¿cómo sé que elegí a la persona del fomento de ROVINSON?»)
+              COALESCE('Agricultor · Fomento con ' || (
+                SELECT string_agg(DISTINCT a.name, ' y ' ORDER BY a.name)
+                  FROM fomentos fo JOIN accionistas a ON a.id = fo.accionista_id
+                 WHERE (fo.farmer_id = f.id OR upper(trim(fo.farmer_name)) = upper(trim(f.full_name)))
+                   AND fo.status IN ('ACTIVOS', 'APROBADOS') AND fo.liquidado_at IS NULL
+              ), 'Agricultor')
          FROM farmers f WHERE f.is_active
        UNION ALL
        SELECT ${nombreNormalSql("s.worker_name")}, s.worker_name, NULL::varchar,

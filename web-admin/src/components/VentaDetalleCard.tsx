@@ -499,7 +499,17 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
           <p className="vdPago__info">
             {formaPago === "cuenta"
               ? <>No entra plata a la caja: se <b>descuenta de lo que se le debe</b> a {compradorTexto.trim() || "este agricultor"} (o de su próxima liquidación), en las cuentas de {dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio}.</>
-              : <>No entra plata a la caja: se <b>suma a su fomento</b>. Si su fomento es con otro socio, el arroz sale de {dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio} y ese socio le queda debiendo el valor (Por Cobrar / Por Pagar entre socios).</>}
+              : (() => {
+                // 🌱 Con quién tiene el fomento (el servidor elige primero el del dueño del arroz y si no, el del otro socio).
+                const nomDueno = (dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio) ?? "";
+                const socios = (persona?.roles.find((r) => /fomento con /i.test(r)) ?? "").replace(/^.*fomento con /i, "").split(" y ").map((x) => x.trim()).filter(Boolean);
+                const con = socios.find((x) => x.toUpperCase() === nomDueno.toUpperCase()) ?? socios[0];
+                const quien = compradorTexto.trim() || "esta persona";
+                if (!con) return <>No entra plata a la caja: se <b>suma a su fomento</b>.</>;
+                return con.toUpperCase() === nomDueno.toUpperCase()
+                  ? <>No entra plata a la caja: se <b>suma al fomento de {quien} con {con}</b>.</>
+                  : <>No entra plata a la caja: se <b>suma al fomento de {quien} con {con}</b>. El arroz sale de {nomDueno} y {con} le queda debiendo ese valor (Por Cobrar / Por Pagar entre socios).</>;
+              })()}
           </p>
         )}
         {(formaPago === "fiado" || formaPago === "parte") && (calculo || lineas.length > 0) && (() => {

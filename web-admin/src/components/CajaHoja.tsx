@@ -1258,7 +1258,7 @@ export function CajaHoja({
                     {m.es_fondo && m.fondo_estado === "POR_LIQUIDAR" && !anulado && !esAnulacion && (
                       <button type="button" title="Registrar el gasto real y el vuelto que regresa a caja" onClick={() => onLiquidarFondo(m)}>💸 Liquidar</button>
                     )}
-                    {onGastoReal && m.movement === "EXPENSE" && !m.reference_type && !anulado && !esAnulacion && !m.es_fondo && (
+                    {onGastoReal && m.movement === "EXPENSE" && (!m.reference_type || m.reference_type === "equipment_maintenance") && !anulado && !esAnulacion && !m.es_fondo && (
                       <button type="button" title="Corregir este gasto a lo que de verdad se gastó (no crea otro)" onClick={() => onGastoReal(m)}>✏️ Gasto real</button>
                     )}
                     {!m.reference_type && !anulado && !esAnulacion && !m.es_fondo && (

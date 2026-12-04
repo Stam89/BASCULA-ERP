@@ -1526,7 +1526,7 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
     const corrige = Boolean(body.corregir) && !orig.es_fondo;
     if (corrige) {
       if (orig.movement !== "EXPENSE") throw new ApiError(409, "Solo un egreso se puede corregir al gasto real.");
-      if (orig.reference_type) throw new ApiError(409, "Ese egreso viene de otra pantalla (pago, compra, nómina…): corrígelo desde allá.");
+      if (orig.reference_type && orig.reference_type !== "equipment_maintenance") throw new ApiError(409, "Ese egreso viene de otra pantalla (pago, compra, nómina…): corrígelo desde allá.");
       if (orig.reversed_at || orig.reversal_of) throw new ApiError(409, "Ese movimiento está anulado: no se puede corregir.");
       await client.query("UPDATE cash_movements SET es_fondo = true, fondo_estado = 'POR_LIQUIDAR' WHERE id = $1", [orig.id]);
       orig.es_fondo = true;
