@@ -99,6 +99,8 @@ const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const sinTilde = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
 /** Categorías que nombran una máquina o vehículo: si el primer recuadro las dice, mandan sobre «Gasolina» sola. */
 const CATEGORIAS_DE_MAQUINA = new Set(["GASOLINA_MONTACARGA", "GASTOS_FIAT", "VEHICULO_GERENCIA"]);
+/** Máquinas de la planta: su gasolina, bujía o peaje NO son del vehículo de gerencia ni del montacarga. */
+const MAQUINA_PLANTA = /\b(generador(es)?|secadoras?|tunel(es)?|motor(es)?|piladoras?|pulidoras?|bascula|elevador(es)?|zarandas?|clasificadoras?|selectoras?|quemador(es)?|ventilador(es)?|compresor(es)?|bombas?|calderas?|molino|descascaradora)\b/;
 const unir = (s: string, c: string) => [s.trim(), c.trim()].filter(Boolean).join(" · ");
 const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
 const fechaCorta = (iso: string) => new Date(iso).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -468,9 +470,14 @@ export function CajaHoja({
     // «Gasolina» (dueño 2026-12-04: gasolina del montacarga salía como vehículos de gerencia).
     const deSujeto = s.trim() && !tieneSuFlujo(txt) ? categoriaPorPalabras(s, codigosCat) : null;
     const porSujeto = deSujeto && CATEGORIAS_DE_MAQUINA.has(deSujeto) ? deSujeto : null;
-    return valida(buscarRegla(txt, reglas, "ambas")) ?? catPorConcepto.get(sinTilde(txt)) ?? porSujeto ?? catPorConcepto.get(sinTilde(c))
+    // Con una máquina de la planta en el primer recuadro, «Gasolina» o «Bujía» solas no la mandan a vehículos ni al montacarga.
+    const deMaquinaPlanta = !porSujeto && (tipoQuien === "planta" || MAQUINA_PLANTA.test(sinTilde(s)));
+    const sinVehiculo = (x?: string | null) => (x && deMaquinaPlanta && CATEGORIAS_DE_MAQUINA.has(x) ? null : x ?? null);
+    return valida(buscarRegla(txt, reglas, "ambas")) ?? catPorConcepto.get(sinTilde(txt)) ?? porSujeto ?? sinVehiculo(catPorConcepto.get(sinTilde(c)))
       ?? (tieneSuFlujo(txt) ? null : valida(buscarRegla(txt, reglas, "quien")) ?? valida(buscarRegla(txt, reglas, "palabra"))
-        ?? categoriaPorPalabras(c, codigosCat) ?? catPorSujeto.get(sinTilde(s)) ?? categoriaPorPalabras(s, codigosCat));
+        ?? sinVehiculo(categoriaPorPalabras(c, codigosCat))
+        ?? (deMaquinaPlanta && /\b(bujias?|carburador|bobinas?)\b/.test(sinTilde(c)) ? valida("REPUESTOS") : null)
+        ?? catPorSujeto.get(sinTilde(s)) ?? categoriaPorPalabras(s, codigosCat));
   };
   useEffect(() => {
     if (catManual) return;
