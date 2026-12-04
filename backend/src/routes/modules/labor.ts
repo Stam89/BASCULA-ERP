@@ -361,7 +361,8 @@ async function insertarFilaPago(client: PoolClient, f: FilaPago, tipo: string, r
     `INSERT INTO worker_payments
        (worker_role, worker_name, reference_type, reference_id, qq, sacas, arrocillo, tulas, base_amount, discount, net_amount, created_by, detail)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, GREATEST(0, $9::numeric - $10::numeric), $11, $12)`,
-    [f.role, f.name, tipo, referencia, f.qq, f.sacas, f.arrocillo, f.tulas, f.base, descuento, createdBy ?? null, f.detail]
+    // Nombre en MAYÚSCULAS y sin espacios de más (dueño 2026-12-04: «Cuca» y «CUCA» salían como dos personas en Nómina).
+    [f.role, String(f.name ?? "").replace(/\s+/g, " ").trim().toUpperCase(), tipo, referencia, f.qq, f.sacas, f.arrocillo, f.tulas, f.base, descuento, createdBy ?? null, f.detail]
   );
 }
 
