@@ -2,7 +2,7 @@ import { aplicarSaldoAFavorPilada } from "../../services/abono-pilada.js";
 import { Router } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { aplicarMinimoServicio, parametrosServicioPilada, selectoraVigente, tarifaPiladoSocio } from "../../services/servicio-pilada.js";
+import { aplicarMinimoServicio, KG_POR_QQ_100LB, parametrosServicioPilada, selectoraVigente, tarifaPiladoSocio } from "../../services/servicio-pilada.js";
 import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
 import { requireAdmin, requirePermiso, type AuthenticatedRequest } from "../../auth/require-auth.js";
@@ -912,19 +912,22 @@ export async function cerrarProcesoProduccion(processingBatchId: string, body: F
       servicio = { ...servicio, ...aj };
       if (aj.aplico_minimo) notaMinimo = ` · mínimo por rendimiento: salieron ${aj.qq_reales} QQ, se cobran ${aj.qq_minimo} QQ`;
     } else if (esDeOtroAccionista) {
-      // ⚖️ Socio (dueño 2026-12-04): si el rendimiento sale por debajo de la cáscara, se cobra por la cáscara que se
-      // piló: mínimo kg de cáscara ÷ 100 (sin el % de los clientes).
-      const aj = aplicarMinimoServicio(servicio.detalle, { base: tarifaSocio ?? servicio.precio_base_qq, kgEntrada: inputPaddyKg, minimoPct: 0 });
+      // ⚖️ Socio (dueño 2026-12-04, Excel de STALYN): pilada a tarifa pareja por QQ ($3.75 en el Tarifario), sin recargo
+      // por saco (los sacos se le cobran al despachar, según el pedido). Se cobra lo MAYOR entre los QQ en blanco y los
+      // QQ de cáscara que entraron (kg ÷ 45.36, quintal de 100 lb).
+      const parejo = servicio.detalle.map((l) => ({ ...l, recargo_qq: 0 }));
+      const aj = aplicarMinimoServicio(parejo, { base: tarifaSocio ?? servicio.precio_base_qq, kgEntrada: inputPaddyKg, minimoPct: 0, kgPorQQ: KG_POR_QQ_100LB });
       servicio = { ...servicio, ...aj };
-      if (aj.aplico_minimo) notaMinimo = ` · mínimo por rendimiento: salieron ${aj.qq_reales} QQ, se cobran ${aj.qq_minimo} QQ (cáscara ${inputPaddyKg.toLocaleString("en-US")} kg ÷ 100)`;
+      if (aj.aplico_minimo) notaMinimo = ` · se cobra por la cáscara: ${inputPaddyKg.toLocaleString("en-US")} kg ÷ ${KG_POR_QQ_100LB} = ${aj.qq_minimo} QQ (en blanco salieron ${aj.qq_reales})`;
     }
-    // 🧹 SELECTORA (pedido del dueño 2026-11-06): su dueño cobra por QQ de arroz pilado. Al socio se le resta de lo que le
-    // cobra la Matriz y queda debiéndole a esa persona. Con arroz de un cliente o propio, la cuenta queda a la Matriz.
-    // Arroz CORRIENTE no pasa por la selectora (dueño 2026-12-04): no se paga selectada.
+    // 🧹 SELECTORA (pedido del dueño 2026-11-06): su dueño cobra por QQ de arroz pilado y la cuenta queda a quien es el
+    // arroz (socio) o a la Matriz (cliente o propio). Solo en 0.11: el Corriente no pasa por la selectora.
+    // Dueño 2026-12-04: al socio la pilada se le cobra aparte ($3.75) y la selectada ($0.75) también: ya NO se resta de
+    // la pilada.
     const selectora = /CORRIENTE/i.test(baseCode) ? null : await selectoraVigente(client, fechaCierre);
     const qqSelectora = round2(processedQq);
     const montoSelectora = selectora ? round2(qqSelectora * selectora.tarifa) : 0;
-    const descuentoSelectora = esDeOtroAccionista ? Math.min(montoSelectora, servicio.total) : 0;
+    const descuentoSelectora = 0;
     const piladoAmount = cobraServicio ? round2(servicio.total - descuentoSelectora) : 0;
     const serviceRate = descuentoSelectora > 0 && servicio.quintales > 0 ? round2(piladoAmount / servicio.quintales) : servicio.tarifa_promedio_qq;
     // ── REGLA DE NEGOCIO 'Servicio Completo' (SECADO_PILADO) ──

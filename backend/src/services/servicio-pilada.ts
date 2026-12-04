@@ -46,27 +46,33 @@ export async function selectoraVigente(db: Db, fecha: string): Promise<Selectora
 }
 
 /** QQ mínimos a cobrar: (kg ÷ 100) + pct %. */
-export function qqMinimoServicio(kgEntrada: number, pct: number): number {
-  return round2((Number(kgEntrada) / 100) * (1 + Number(pct) / 100));
+export function qqMinimoServicio(kgEntrada: number, pct: number, kgPorQQ = 100): number {
+  return round2((Number(kgEntrada) / kgPorQQ) * (1 + Number(pct) / 100));
 }
+
+/** Kilos de un quintal de 100 libras: la cáscara de los socios se cuenta así (dueño 2026-12-04, Excel de STALYN). */
+export const KG_POR_QQ_100LB = 45.36;
 
 /**
  * Re-precia las líneas con la tarifa base (cada una conserva su recargo por saco) y, si los QQ quedan por debajo del
  * mínimo, agrega la línea «mínimo por rendimiento» por la diferencia. Las líneas de mínimo previas se descartan.
  */
-export function aplicarMinimoServicio(lineas: LineaServicio[], opts: { base: number; kgEntrada: number; minimoPct: number }) {
+export function aplicarMinimoServicio(lineas: LineaServicio[], opts: { base: number; kgEntrada: number; minimoPct: number; kgPorQQ?: number }) {
   const reales = lineas.filter((l) => l.presentacion !== PRESENTACION_MINIMO).map((l) => {
     const precio = round2(opts.base + Number(l.recargo_qq || 0));
     return { ...l, precio_base_qq: opts.base, precio_total_qq: precio, subtotal: round2(Number(l.quintales) * precio) };
   });
   const qqReales = round2(reales.reduce((s, l) => s + Number(l.quintales), 0));
-  const minimo = qqMinimoServicio(opts.kgEntrada, opts.minimoPct);
+  const kgPorQQ = opts.kgPorQQ ?? 100;
+  const minimo = qqMinimoServicio(opts.kgEntrada, opts.minimoPct, kgPorQQ);
   const detalle: LineaServicio[] = [...reales];
   if (minimo - qqReales > 0.005) {
     const falta = round2(minimo - qqReales);
     detalle.push({
       presentacion: PRESENTACION_MINIMO, quintales: falta, precio_base_qq: opts.base, recargo_qq: 0,
-      concepto_recargo: `mínimo ${opts.kgEntrada.toLocaleString("en-US")} kg ÷ 100 + ${opts.minimoPct}% = ${minimo} QQ (salieron ${qqReales})`,
+      concepto_recargo: kgPorQQ === 100
+        ? `mínimo ${opts.kgEntrada.toLocaleString("en-US")} kg ÷ 100 + ${opts.minimoPct}% = ${minimo} QQ (salieron ${qqReales})`
+        : `cáscara ${opts.kgEntrada.toLocaleString("en-US")} kg ÷ ${kgPorQQ} = ${minimo} QQ (salieron ${qqReales} en blanco)`,
       precio_total_qq: opts.base, subtotal: round2(falta * opts.base)
     });
   }
