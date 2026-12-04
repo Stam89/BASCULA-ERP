@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { apiPost } from "../api";
+import { useEffect, useMemo, useState } from "react";
+import { apiGet, apiPost } from "../api";
 import { hoyLocal, money } from "../format";
 import { BuscadorCombo } from "./BuscadorCombo";
 
@@ -23,7 +23,26 @@ export function PrestamoPersona({ anticipo = false, accionistas, activoId, cajaT
 }) {
   const yo = accionistas.find((a) => a.id === activoId);
   const otros = accionistas.filter((a) => a.id !== activoId);
-  const [persona, setPersona] = useState<{ id?: string; nombre: string } | null>(null);
+  const [persona, setPersona] = useState<{ id?: string; nombre: string; nomina?: string } | null>(null);
+  // 👷 Gente de NÓMINA (dueño 2026-12-04, TINTON salía «nuevo» aunque está en nómina): también en la lista del anticipo.
+  const [nomina, setNomina] = useState<Array<{ nombre: string; rol: string }>>([]);
+  useEffect(() => {
+    if (anticipo) apiGet<Array<{ nombre: string; rol: string }>>("/labor/nombres-nomina").then(setNomina).catch(() => setNomina([]));
+  }, [anticipo]);
+  const norm = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+  const opciones = useMemo(() => {
+    const rolDe = new Map(nomina.map((n) => [norm(n.nombre), n.rol]));
+    const usados = new Set<string>();
+    const lista = personas.map((p) => {
+      const k = norm(p.nombre); usados.add(k);
+      const rol = rolDe.get(k);
+      return { key: p.id, titulo: p.nombre, ...(rol ? { detalle: `👷 en nómina · ${rol.toLowerCase()}` } : {}), nomina: rol };
+    });
+    const soloNomina = nomina.filter((n) => !usados.has(norm(n.nombre)))
+      .map((n) => ({ key: `N:${n.nombre}`, titulo: n.nombre, detalle: `👷 en nómina · ${n.rol.toLowerCase()}`, nomina: n.rol }));
+    // Primero la gente de nómina (es a quien se le da anticipo).
+    return [...soloNomina, ...lista].sort((a, b) => Number(Boolean(b.nomina)) - Number(Boolean(a.nomina)));
+  }, [personas, nomina]);
   const [monto, setMonto] = useState("");
   const [quien, setQuien] = useState(""); // "" = sale de mi caja; id = lo puso ese socio
   const [medio, setMedio] = useState<"EFECTIVO" | "BANCO">("EFECTIVO");
@@ -67,13 +86,16 @@ export function PrestamoPersona({ anticipo = false, accionistas, activoId, cajaT
         <label><span>{anticipo ? "¿A qué trabajador?" : "¿A quién se le prestó?"}</span>
           {persona ? (
             <div className="combo__elegida">
-              <span className="combo__titulo">✓ {persona.nombre}{persona.id ? "" : " (nuevo)"}</span>
+              <span className="combo__titulo">✓ {persona.nombre}{persona.nomina ? " · 👷 en nómina" : persona.id ? "" : " (nuevo)"}</span>
               <button type="button" className="btnGhost" onClick={() => setPersona(null)}>Cambiar</button>
             </div>
           ) : (
             <BuscadorCombo id="prestamoPersona" placeholder="🔍 Escribe el nombre…" max={10}
-              opciones={personas.map((p) => ({ key: p.id, titulo: p.nombre }))}
-              onElegir={(id) => { const p = personas.find((x) => x.id === id); if (p) setPersona({ id: p.id, nombre: p.nombre }); }}
+              opciones={opciones}
+              onElegir={(key) => {
+                const o = opciones.find((x) => x.key === key);
+                if (o) setPersona({ ...(key.startsWith("N:") ? {} : { id: key }), nombre: o.titulo, nomina: o.nomina });
+              }}
               crear={(t) => anticipo ? `Anticipo a «${t.toUpperCase()}» (nuevo)` : `Prestar a «${t.toUpperCase()}» (nuevo)`} onCrear={(t) => setPersona({ nombre: t.toUpperCase() })} />
           )}
         </label>

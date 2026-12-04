@@ -519,6 +519,21 @@ export async function createProductionWorkerPayments(
 }
 
 // ── Tarifas ────────────────────────────────────────────────────────────────
+// 👷 Nombres de la gente de NÓMINA (dueño 2026-12-04: «voy a dar un anticipo a TINTON pero me sale como si fuera nuevo,
+// pero él ya está en nómina»): planta (estibador, pilador, secador…) de los últimos 4 meses, cuadrilla y sueldos activos.
+laborRouter.get("/nombres-nomina", asyncRoute(async (_req, res) => {
+  const r = await pool.query(
+    `SELECT DISTINCT ON (k) nombre, rol FROM (
+       SELECT upper(regexp_replace(btrim(worker_name), '\\s+', ' ', 'g')) AS k, upper(btrim(worker_name)) AS nombre, worker_role::text AS rol, created_at AS f
+         FROM worker_payments WHERE worker_name IS NOT NULL AND btrim(worker_name) <> '' AND created_at > now() - interval '120 days'
+       UNION ALL
+       SELECT upper(regexp_replace(btrim(worker_name), '\\s+', ' ', 'g')),upper(btrim(worker_name)), COALESCE(cargo, 'SUELDO'), now()
+         FROM admin_staff WHERE is_active AND btrim(worker_name) <> ''
+     ) x ORDER BY k, f DESC`
+  );
+  res.json(r.rows);
+}));
+
 laborRouter.get("/rates", asyncRoute(async (req, res) => {
   await ensureLaborTables();
   res.json(await getRates(pool, (req as AuthenticatedRequest).accionistaId));
