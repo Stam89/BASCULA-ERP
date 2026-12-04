@@ -1,3 +1,4 @@
+import { avisosSacosMiddleware } from "./http/avisos-sacos.js";
 import cors from "cors";
 import helmet from "helmet";
 import express from "express";
@@ -45,6 +46,8 @@ app.use(express.json({ limit: "2mb" }));
 app.use(medioPagoMiddleware);
 // Renglón de la Caja del día que acompaña a un guardado: ver http/caja-contexto.ts.
 app.use(cajaContextoMiddleware);
+// Marcas de saco que quedaron en su mínimo al bajar sacos: ver http/avisos-sacos.ts.
+app.use(avisosSacosMiddleware);
 app.use(morgan("dev"));
 
 // Asegurar charset UTF-8 solo en respuestas de la API (no en archivos estáticos)

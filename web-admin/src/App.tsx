@@ -4445,6 +4445,20 @@ export function App() {
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), type === "error" ? 8000 : 4500);
   }, []);
 
+  // 🧵 Sacos por acabarse (dueño 2026-12-03): cualquier guardado que bajó sacos (Producción, Empacar adelantado, preparar
+  // pedido) y dejó una marca en su mínimo trae la cabecera X-Avisos-Sacos (api.ts la convierte en este evento).
+  const refrescarSacosAvisoRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const oir = (ev: Event) => {
+      const lista = (ev as CustomEvent<Array<{ tipo: string; quedan: number; minimo: number }>>).detail;
+      if (!Array.isArray(lista) || !lista.length) return;
+      for (const a of lista) addToast(`⚠️ Quedan ${Number(a.quedan)} sacos ${a.tipo} (mínimo ${Number(a.minimo)}). Hay que comprar.`, "warn");
+      refrescarSacosAvisoRef.current();
+    };
+    window.addEventListener("avisos-sacos", oir);
+    return () => window.removeEventListener("avisos-sacos", oir);
+  }, [addToast]);
+
   // 📴 Sin conexión (pedido del dueño 2026-10-22): pedidos guardados en el celular que se envían solos al volver.
   function avisarEnvioPendientes(r: ResultadoEnvio) {
     if (r.enviados.length) {
@@ -8516,6 +8530,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     addToast("Plantilla descargada — pega tus cuadros y súbela con 📤 SUBIR EXCEL", "success");
   }
 
+  refrescarSacosAvisoRef.current = () => { void refreshSacks().catch(() => {}); };
   async function refreshSacks() {
     const esSocioActivo = accionistas.find((a) => a.id === activeAccionistaId)?.tipo === "SOCIO";
     const [inv, movs, propios] = await Promise.all([
@@ -18283,7 +18298,15 @@ Motivo (obligatorio):`, ""));
                     <p className="muted" style={{ margin: "2px 0 0", fontSize: 12.5 }}>Marcas, pesos, mínimos y precios: {cfgLink("📦 Catálogo de sacos", "Catálogo de sacos en Configuración") ?? "Configuración → Planta y productos → Catálogo de sacos"}</p>
                   </div>
                 </div>
-                <SacosTablero sacos={sacosDelActivo} onConfig={puedeIrAConfig("📦 Catálogo de sacos") ? () => irAConfig("📦 Catálogo de sacos") : undefined} />
+                <SacosTablero sacos={sacosDelActivo} onConfig={puedeIrAConfig("📦 Catálogo de sacos") ? () => irAConfig("📦 Catálogo de sacos") : undefined}
+                  onMinimo={isAdmin ? async (s) => {
+                    const t = await pedirTexto({ titulo: `Mínimo de ${s.tipo}`, mensaje: `Hay ${Number(s.stock)} sacos. Cuando bajen a este número o menos, avisa en pantalla y en la campanita. 0 = sin aviso.`, confirmar: "Guardar" }, String(Number(s.stock_minimo ?? 0)));
+                    if (t == null) return;
+                    const n = Math.round(Number(String(t).replace(",", ".")));
+                    if (!Number.isFinite(n) || n < 0) { addToast("Escribe un número entero (0 o más).", "error"); return; }
+                    try { await apiPatch(`/sacks/${s.id}`, { stock_minimo: n }); addToast(`Mínimo de ${s.tipo}: ${n}`, "success"); await refreshSacks(); }
+                    catch (e) { addToast(e instanceof Error ? e.message : "No se pudo guardar", "error"); }
+                  } : undefined} />
                 <div className="sacxVista__abajo">
                   {/* 📦 Empacar adelantado y 📋 Conteo de sacos (pedido del dueño 2026-12-02). */}
                   {esMatrizActiva && (

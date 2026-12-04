@@ -118,7 +118,11 @@ function grupoDe(s: Saco): string {
 // ─────────────────────────────────────────────────────────────────────────────
 // Tablero de inventario
 // ─────────────────────────────────────────────────────────────────────────────
-export function SacosTablero({ sacos, onVerKardex, onConfig }: { sacos: Saco[]; onVerKardex?: () => void; onConfig?: () => void }) {
+export function SacosTablero({ sacos, onVerKardex, onConfig, onMinimo }: {
+  sacos: Saco[]; onVerKardex?: () => void; onConfig?: () => void;
+  /** 🔔 Tocar una presentación cambia su mínimo (avisa en pantalla y en la campanita al bajar de él). Solo admin. */
+  onMinimo?: (s: Saco) => void;
+}) {
   const [soloAlertas, setSoloAlertas] = useState(false);
   const activos = useMemo(() => sacos.filter((s) => s.activo !== false), [sacos]);
   const alertas = useMemo(() => sacosConAlerta(activos), [activos]);
@@ -166,7 +170,7 @@ export function SacosTablero({ sacos, onVerKardex, onConfig }: { sacos: Saco[]; 
       <div className="sacx__barra">
         <div className="sacx__barraTxt">
           <strong>Stock por marca y presentación</strong>
-          <small>Se descuentan al confirmar la preparación del pedido. «mín» = stock mínimo.</small>
+          <small>Bajan al llenar los bultos (Producción o Empacar adelantado) o al preparar el pedido. «mín» = stock mínimo: al llegar a él avisa{onMinimo ? " (toca una presentación para cambiarlo)" : ""}.</small>
         </div>
         <div className="sacx__acciones">
           <button type="button" className={soloAlertas ? "primary" : "btnSecondary"} onClick={() => setSoloAlertas((v) => !v)}>
@@ -203,10 +207,13 @@ export function SacosTablero({ sacos, onVerKardex, onConfig }: { sacos: Saco[]; 
                       const minimo = num(s.stock_minimo);
                       return (
                         <span key={s.id} className={`sacx__pill sacx__pill--${e}`}
-                          title={`${s.tipo} · ${ESTILO[e].label}${minimo > 0 ? ` · mínimo ${fmt(minimo)}` : " · sin mínimo definido"}`}>
+                          role={onMinimo ? "button" : undefined} tabIndex={onMinimo ? 0 : undefined} style={onMinimo ? { cursor: "pointer" } : undefined}
+                          onClick={onMinimo ? () => onMinimo(s) : undefined}
+                          onKeyDown={onMinimo ? (ev) => { if (ev.key === "Enter") onMinimo(s); } : undefined}
+                          title={`${s.tipo} · ${ESTILO[e].label}${minimo > 0 ? ` · mínimo ${fmt(minimo)}` : " · sin mínimo definido"}${onMinimo ? " · toca para cambiar el mínimo" : ""}`}>
                           <b>{peso > 0 ? `${peso} LB${peso === 100 ? " · 1 QQ" : peso === 25 ? " · @" : ""}` : s.tipo}</b>
                           <span className="sacx__pillNum">{fmt(num(s.stock))}</span>
-                          {minimo > 0 && <small>mín {fmt(minimo)}</small>}
+                          {minimo > 0 ? <small>mín {fmt(minimo)}</small> : onMinimo ? <small>+ mín</small> : null}
                         </span>
                       );
                     })}

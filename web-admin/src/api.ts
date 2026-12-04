@@ -122,6 +122,11 @@ async function parseResponse<T>(response: Response): Promise<T> {
     }
     throw Object.assign(new Error(message), { code });
   }
+  // 🧵 Marcas de saco que quedaron en su mínimo con este guardado (backend http/avisos-sacos.ts): la App muestra el aviso.
+  const avisosSacos = response.headers.get("X-Avisos-Sacos");
+  if (avisosSacos && typeof window !== "undefined") {
+    try { window.dispatchEvent(new CustomEvent("avisos-sacos", { detail: JSON.parse(decodeURIComponent(avisosSacos)) })); } catch { /* aviso opcional */ }
+  }
   return response.json() as Promise<T>;
 }
 

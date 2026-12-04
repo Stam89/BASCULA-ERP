@@ -1,3 +1,4 @@
+import { revisarMinimoSaco } from "../../services/sacos-alerta.js";
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
@@ -339,6 +340,7 @@ sacksRouter.post("/movements", asyncRoute(async (req, res) => {
       "UPDATE sack_inventory SET stock = stock + $2, updated_at = NOW() WHERE id = $1",
       [body.sack_id, delta]
     );
+    if (body.movement === "SALIDA") await revisarMinimoSaco(client, body.sack_id, body.cantidad);
 
     return mov.rows[0];
   });
@@ -604,6 +606,7 @@ sacksRouter.post("/empacar", asyncRoute(async (req, res) => {
       await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'SALIDA', $2, $3)",
         [s.id, body.bultos, `${texto}${body.nota ? ` · ${body.nota}` : ""} [empacado:${e.id}]`]);
       await client.query("UPDATE sack_inventory SET stock = $2, updated_at = now() WHERE id = $1", [s.id, nuevoStock]);
+      await revisarMinimoSaco(client, s.id, body.bultos);
     }
     return {
       id: e.id, saco: s.tipo, marca: marca.name, base: base.name, dueno: acc.name, bultos: body.bultos, qq, sin_sacos: sinSacos,

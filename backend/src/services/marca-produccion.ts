@@ -5,6 +5,7 @@
 //  · los sacos vacíos de esa marca y peso bajan en ese momento (una sola vez);
 //  · al preparar el pedido de esa marca y peso, esos bultos salen primero y NO se vuelven a gastar sacos (ya existía).
 // Lo usan el «Proceso guardado» (ref_draft = túnel o lote) y el cierre del proceso (ref_batch).
+import { revisarMinimoSaco } from "./sacos-alerta.js";
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 
@@ -73,6 +74,7 @@ export async function moverSacosMarca(
      VALUES ($1, $2, $3, $4, $5, $6)`,
     [sackId, c > 0 ? "SALIDA" : "ENTRADA", Math.abs(c), concepto.slice(0, 250), ref.refBatch ?? null, ref.refDraft ?? null]
   );
+  if (c > 0) await revisarMinimoSaco(client, sackId, c);
   return Number(upd.rows[0]?.stock ?? 0);
 }
 

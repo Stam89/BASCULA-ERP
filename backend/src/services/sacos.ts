@@ -1,3 +1,4 @@
+import { revisarMinimoSaco } from "./sacos-alerta.js";
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { tipoSacoEspecial } from "./cargo-empaque.js";
@@ -199,6 +200,7 @@ async function registrarSalida(client: PoolClient, sackId: string, cantidad: num
      VALUES ($1, 'SALIDA', $2, $3, $4, $5)`,
     [sackId, cantidad, concepto, ref.refOrder ?? null, ref.refBatch ?? null]
   );
+  await revisarMinimoSaco(client, sackId, cantidad);
   return Number(upd.rows[0]?.stock ?? 0);
 }
 
