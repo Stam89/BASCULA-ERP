@@ -44,7 +44,7 @@ Actualizado: 2026-12-04
 - Inventarios de STALYN y CEYRO cuadrados con el Excel STOCK del 03/12 (JACOBO/MORA eran arroz de STALYN; GOYA = 1.58 QQ 3/4 + 0.27 fino).
 
 ## ▶ 03/12 noche · 👷 Anticipos al personal + caja CEYRO cuadrada con el Excel DICIEMBRE — PUBLICADO
-- Por Cobrar tiene la carpeta «👷 Anticipos al personal» (botón ahí y en el menú de Caja). Es el mismo camino que «Préstamo a una
+- RESUELTO 04/12: FELIPE SALTOS $360 (3/12) fue DEVOLUCIÓN de un fomento viejo que se le cobró 2 veces (antes del sistema): queda como salida de la caja de CEYRO.
   persona» (`registrarPrestamoPersona` con `anticipo: true`): referencia `anticipo_personal`, categoría `ANTICIPO_PERSONAL` (no es
   gasto; migración 20261163). Se cobra o se da de baja en Por Cobrar; al anular el egreso en Caja se anula la cuenta.
 - Datos reales (scripts `caja-0203.mjs` y `caja-0203b.mjs`, respaldos 18:38 y 22:22): gaveta de CEYRO 624.24 / 626.99 / 40.54 = Excel.
