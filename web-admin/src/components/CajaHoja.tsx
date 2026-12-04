@@ -100,6 +100,8 @@ const sinTilde = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ
 /** Categorías que nombran una máquina o vehículo: si el primer recuadro las dice, mandan sobre «Gasolina» sola. */
 const CATEGORIAS_DE_MAQUINA = new Set(["GASOLINA_MONTACARGA", "GASTOS_FIAT", "VEHICULO_GERENCIA"]);
 /** Máquinas de la planta: su gasolina, bujía o peaje NO son del vehículo de gerencia ni del montacarga. */
+/** Palabras que dicen que el gasto es de un vehículo (con ellas «Gasolina» sí va al vehículo). */
+const VEHICULO_NOMBRADO = /\b(kia|fiat|carros?|camionetas?|motos?|vehiculos?|montacargas?|autos?|placa|volquetas?|camion(es)?|tractor(es)?)\b/;
 const MAQUINA_PLANTA = /\b(generador(es)?|secadoras?|tunel(es)?|motor(es)?|piladoras?|pulidoras?|bascula|elevador(es)?|zarandas?|clasificadoras?|selectoras?|quemador(es)?|ventilador(es)?|compresor(es)?|bombas?|calderas?|molino|descascaradora)\b/;
 const unir = (s: string, c: string) => [s.trim(), c.trim()].filter(Boolean).join(" · ");
 const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
@@ -474,12 +476,15 @@ export function CajaHoja({
     const porSujeto = deSujeto && CATEGORIAS_DE_MAQUINA.has(deSujeto) ? deSujeto : null;
     // Con una máquina de la planta en el primer recuadro, «Gasolina» o «Bujía» solas no la mandan a vehículos ni al montacarga.
     const deMaquinaPlanta = !porSujeto && (tipoQuien === "planta" || MAQUINA_PLANTA.test(sinTilde(s)));
-    const sinVehiculo = (x?: string | null) => (x && deMaquinaPlanta && CATEGORIAS_DE_MAQUINA.has(x) ? null : x ?? null);
+    // ⛽ «Gasolina» sola sin decir el vehículo no es de un vehículo: se usa hasta para limpiar un repuesto (dueño 2026-12-04).
+    // Queda en blanco para que se elija, salvo que el primer recuadro nombre el vehículo o que ya se haya puesto igual antes.
+    const combustibleSolo = !porSujeto && /\b(gasolina|diesel|combustible)\b/.test(sinTilde(c)) && !VEHICULO_NOMBRADO.test(sinTilde(c));
+    const sinVehiculo = (x?: string | null) => (x && (deMaquinaPlanta || combustibleSolo) && CATEGORIAS_DE_MAQUINA.has(x) ? null : x ?? null);
     return valida(buscarRegla(txt, reglas, "ambas")) ?? catPorConcepto.get(sinTilde(txt)) ?? porSujeto ?? sinVehiculo(catPorConcepto.get(sinTilde(c)))
       ?? (tieneSuFlujo(txt) ? null : valida(buscarRegla(txt, reglas, "quien")) ?? valida(buscarRegla(txt, reglas, "palabra"))
         ?? sinVehiculo(categoriaPorPalabras(c, codigosCat))
         ?? (deMaquinaPlanta && /\b(bujias?|carburador|bobinas?)\b/.test(sinTilde(c)) ? valida("REPUESTOS") : null)
-        ?? catPorSujeto.get(sinTilde(s)) ?? categoriaPorPalabras(s, codigosCat));
+        ?? sinVehiculo(catPorSujeto.get(sinTilde(s))) ?? sinVehiculo(categoriaPorPalabras(s, codigosCat)));
   };
   useEffect(() => {
     if (catManual) return;
