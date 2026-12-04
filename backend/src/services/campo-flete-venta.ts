@@ -1,3 +1,4 @@
+import { cruzarMatrizConTransporte } from "./campo-compensar.js";
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { round2 } from "../utils/rice-formulas.js";
@@ -79,6 +80,7 @@ export async function registrarFleteVenta(
      VALUES ($1, 'campo_servicio', $2, $3, $4, $4, 'CONFIRMED')`,
     [input.accionistaId, servicio.id, `Transporte y Cosechadora · Flete de venta · ${input.orderNumber}`, monto]
   );
+  await cruzarMatrizConTransporte(client, input.accionistaId, input.createdBy ?? null);
 
   // El pedido recuerda su flete; la Guía de Remisión toma placa y chofer del carro si aún no tiene.
   await client.query(

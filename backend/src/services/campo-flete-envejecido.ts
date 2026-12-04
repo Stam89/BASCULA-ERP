@@ -1,3 +1,4 @@
+import { cruzarMatrizConTransporte } from "./campo-compensar.js";
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { round2 } from "../utils/rice-formulas.js";
@@ -92,6 +93,7 @@ export async function registrarFleteEnvejecido(
      WHERE NOT EXISTS (SELECT 1 FROM accounts_payable WHERE reference_type = 'campo_servicio' AND reference_id = $2)`,
     [input.accionistaId, servicioId, `Transporte y Cosechadora · ${concepto} · ${input.batchNumber}`, monto]
   );
+  await cruzarMatrizConTransporte(client, input.accionistaId, input.createdBy ?? null);
   return { tipo: "propia", monto, activo_id: activo.id, activo_nombre: activo.nombre, prestador: null, servicio_id: servicioId, payable_id: null };
 }
 

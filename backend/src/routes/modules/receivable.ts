@@ -33,7 +33,9 @@ export async function listarPorCobrar(db: { query: typeof pool.query }, accionis
             -- fr: cliente de servicio (agricultor) para pilado maquila y solo-secado.
             -- soc_ret: socio operativo responsable de una retención de báscula →
             -- así TODAS las retenciones de un socio se agrupan en su única tarjeta.
-            COALESCE(par.name, c.full_name, dest.name, ps_acc.name, ps.client_name,
+            -- 🚜 Lo que Transporte le debe (gastos que pagó la caja por ella): una sola tarjeta con el detalle adentro.
+            COALESCE(CASE WHEN ar.reference_type = 'campo_cxp' THEN 'Transporte y Cosechadora' END,
+                     par.name, c.full_name, dest.name, ps_acc.name, ps.client_name,
                      msc_acc.name, mpc_acc.name, soc_ret.name, fr.full_name) AS customer_name,
             -- Deuda entre socios / Matriz (se espeja con la Por Pagar del otro).
             (ar.reference_type IN ('fomento_cruce', 'retencion_matriz', 'packaging_charge', 'pilado_service', 'lot_transfer', 'service_charge', 'saldo_inicial_socio', 'compra_producto_socio', 'cobro_por_socio', 'pago_por_socio')

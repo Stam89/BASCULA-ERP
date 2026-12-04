@@ -1,3 +1,4 @@
+import { cruzarMatrizConTransporte } from "./campo-compensar.js";
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { round2 } from "../utils/rice-formulas.js";
@@ -103,5 +104,6 @@ export async function registrarCargoCampoLiquidacion(
     [origen.accionista_id, servicioId,
      `Servicio de ${etiqueta.toLowerCase()} de ${origen.agricultor}${prestador ? ` · Prestador/equipo: ${prestador}` : ""}`, monto]
   );
+  await cruzarMatrizConTransporte(client, origen.accionista_id, input.createdBy ?? null);
   return { servicio_id: servicioId, cliente: cliente.nombre, tipo: input.tipo, monto };
 }

@@ -12,6 +12,7 @@ import { repartirCompensacion, saldoNeto } from "../../utils/campo-cuentas.js";
 import { armarResultado, informativo, lineasDelPeriodo, notasDelPeriodo, qqPorActivo, rangoMes } from "../../services/campo-resultados.js";
 import { alertasDeCampo } from "../../services/campo-alertas.js";
 import { hoyEc } from "../../utils/fechas.js";
+import { compensarClienteCampo, cruzarMatrizConTransporte } from "../../services/campo-compensar.js";
 
 // MÓDULO INDEPENDIENTE: Caja de Campo (cosechadora + transporte/fletes).
 // V1 = solo captura (CRUD). Sin relación con túneles, piladora, ventas ni
@@ -2543,66 +2544,8 @@ campoRouter.post("/cuentas-consolidadas/:clienteId/compensar", asyncRoute(async 
     )).rows[0];
     if (!persona) throw new ApiError(404, "Persona no encontrada.");
 
-    // Vincula deudas históricas cuyo nombre coincide exactamente. No aproxima ni
-    // adivina nombres parecidos, para evitar compensar a dos personas distintas.
-    await client.query(
-      `UPDATE campo_cxp SET cliente_id = $1
-        WHERE cliente_id IS NULL AND lower(trim(acreedor)) = lower(trim($2))`,
-      [persona.id, persona.nombre]
-    );
-    await client.query(
-      "SELECT id FROM campo_servicios WHERE cliente_id = $1 ORDER BY fecha, created_at FOR UPDATE",
-      [persona.id]
-    );
-    await client.query(
-      "SELECT id FROM campo_cxp WHERE cliente_id = $1 ORDER BY fecha, created_at FOR UPDATE",
-      [persona.id]
-    );
-    const servicios = (await client.query(
-      `SELECT s.id, s.fecha, s.tipo, s.notas, a.nombre AS maquina, v.saldo_pendiente::float AS saldo
-         FROM campo_servicios s JOIN campo_servicios_saldo v ON v.id = s.id
-         JOIN campo_activos a ON a.id = s.activo_id
-        WHERE s.cliente_id = $1 AND v.saldo_pendiente > 0.005
-        ORDER BY s.fecha, s.created_at`, [persona.id]
-    )).rows;
-    const deudas = (await client.query(
-      `SELECT p.id, p.fecha, p.acreedor, p.concepto,
-              (p.monto - COALESCE(SUM(m.monto) FILTER (WHERE m.signo = 'salida'), 0))::float AS saldo
-         FROM campo_cxp p LEFT JOIN campo_movimientos m ON m.cxp_id = p.id
-        WHERE p.cliente_id = $1
-        GROUP BY p.id
-       HAVING p.monto - COALESCE(SUM(m.monto) FILTER (WHERE m.signo = 'salida'), 0) > 0.005
-        ORDER BY p.fecha, p.created_at`, [persona.id]
-    )).rows;
-    const cxc = Math.round(servicios.reduce((s, x) => s + Number(x.saldo), 0) * 100) / 100;
-    const cxp = Math.round(deudas.reduce((s, x) => s + Number(x.saldo), 0) * 100) / 100;
-    const monto = Math.round(Math.min(cxc, cxp) * 100) / 100;
-    if (!(monto > 0.005)) throw new ApiError(409, "Esta persona no tiene saldos pendientes en ambos lados para compensar.");
-    const puente = (await client.query("SELECT id FROM campo_cuentas WHERE nombre = $1", [CUENTA_INTERNA_CRUCE])).rows[0];
-    if (!puente) throw new ApiError(409, "Falta la cuenta interna CRUCE PILADORA.");
-    const comp = (await client.query(
-      `INSERT INTO campo_compensaciones (fecha, cliente_id, monto, cxc_antes, cxp_antes, created_by)
-       VALUES (COALESCE($1::date, CURRENT_DATE), $2, $3, $4, $5, $6) RETURNING id`,
-      [body.fecha ?? null, persona.id, monto, cxc, cxp, userId(req)]
-    )).rows[0];
-    for (const a of repartirCompensacion(servicios, monto)) {
-      await client.query(
-        `INSERT INTO campo_movimientos
-           (fecha, cuenta_id, signo, monto, concepto, servicio_id, cliente_id, compensacion_id, created_by)
-         VALUES (COALESCE($1::date, CURRENT_DATE), $2, 'entrada', $3,
-                 'Compensación CxC contra CxP', $4, $5, $6, $7)`,
-        [body.fecha ?? null, puente.id, a.monto, a.id, persona.id, comp.id, userId(req)]
-      );
-    }
-    for (const a of repartirCompensacion(deudas, monto)) {
-      await client.query(
-        `INSERT INTO campo_movimientos
-           (fecha, cuenta_id, signo, monto, concepto, cxp_id, cliente_id, compensacion_id, created_by)
-         VALUES (COALESCE($1::date, CURRENT_DATE), $2, 'salida', $3,
-                 'Compensación CxP contra CxC', $4, $5, $6, $7)`,
-        [body.fecha ?? null, puente.id, a.monto, a.id, persona.id, comp.id, userId(req)]
-      );
-    }
+    const comp = await compensarClienteCampo(client, String(persona.id), { fecha: body.fecha ?? null, userId: userId(req) });
+    if (!comp) throw new ApiError(409, "Esta persona no tiene saldos pendientes en ambos lados para compensar.");
     return leerComprobanteCompensacion(client, comp.id);
   });
   res.status(201).json(comprobante);
@@ -3101,6 +3044,7 @@ campoRouter.post("/saldos-iniciales/cobrar", asyncRoute(async (req, res) => {
           [acc.id, svc.id, `Transporte y Cosechadora · saldo inicial (${body.tipo === "cosecha" ? "cosecha" : "flete"})${body.nota ? ` · ${body.nota}` : ""}`, monto]
         );
         socio = acc.name;
+        await cruzarMatrizConTransporte(client, acc.id, userId(req));
       }
     }
     return { id: svc.id, cliente: cli.nombre, monto, espejo_socio: socio };
