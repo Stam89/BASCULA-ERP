@@ -6,10 +6,12 @@ import { BuscadorCombo } from "./BuscadorCombo";
 // 💸 PRÉSTAMO A UNA PERSONA (pedido del dueño 2026-11-11): sin interés y sin ser fomento. Queda en Por Cobrar del que
 // presta (el accionista con el que se trabaja) a nombre de la persona; el dinero sale de su gaveta o su banco, o de la
 // caja de otro socio que lo puso (entonces se le queda debiendo). Cuando lo devuelva, se cobra en Por Cobrar.
+// 👷 Con `anticipo` (dueño 2026-12-03) es un ANTICIPO AL PERSONAL: lo mismo, pero en la carpeta «Anticipos al personal».
 
 type Acc = { id: string; name: string; tipo: string };
 
-export function PrestamoPersona({ accionistas, activoId, cajaTipo, personas, avisar, onListo, onCerrar }: {
+export function PrestamoPersona({ anticipo = false, accionistas, activoId, cajaTipo, personas, avisar, onListo, onCerrar }: {
+  anticipo?: boolean;
   accionistas: Acc[];
   activoId: string | null;
   /** Tipo de la caja abierta del que presta (MIXTO = elige efectivo o banco). */
@@ -34,15 +36,16 @@ export function PrestamoPersona({ accionistas, activoId, cajaTipo, personas, avi
 
   async function guardar() {
     if (!yo) { avisar("Elige con qué accionista trabajas (el que presta).", "error"); return; }
-    if (!persona) { avisar("Elige o escribe a quién se le prestó.", "error"); return; }
+    if (!persona) { avisar(anticipo ? "Elige o escribe el trabajador." : "Elige o escribe a quién se le prestó.", "error"); return; }
     if (!(valor > 0)) { avisar("Escribe el monto.", "error"); return; }
     setBusy(true);
     try {
       const r = await apiPost<{ persona: string; monto: number; puso: string; deuda_entre_socios: number; descontado: number }>("/receivable/prestamo-persona", {
         persona: persona.nombre, customer_id: persona.id, monto: valor, medio: eligeMedio ? medio : undefined,
-        pagado_por: puso?.id, fecha, nota: nota.trim() || undefined
+        pagado_por: puso?.id, fecha, nota: nota.trim() || undefined, anticipo: anticipo || undefined
       });
-      avisar(`💸 Préstamo de ${money(r.monto)} a ${r.persona}: queda en Por Cobrar de ${yo.name}` +
+      avisar(anticipo ? `👷 Anticipo de ${money(r.monto)} a ${r.persona}: queda en Por Cobrar › Anticipos al personal de ${yo.name}` +
+        (puso ? ` · lo puso ${r.puso}${r.deuda_entre_socios > 0.005 ? `; ${yo.name} le debe ${money(r.deuda_entre_socios)}` : ""}` : "") : `💸 Préstamo de ${money(r.monto)} a ${r.persona}: queda en Por Cobrar de ${yo.name}` +
         (puso ? ` · lo puso ${r.puso}${r.deuda_entre_socios > 0.005 ? `; ${yo.name} le debe ${money(r.deuda_entre_socios)}` : ""}` : ""), "success");
       await onListo();
       onCerrar();
@@ -51,16 +54,17 @@ export function PrestamoPersona({ accionistas, activoId, cajaTipo, personas, avi
 
   return (
     <div className="modalOverlay" onClick={onCerrar}>
-      <div className="modalCard" role="dialog" aria-modal="true" aria-label="Préstamo a una persona" style={{ maxWidth: 520, width: "100%" }} onClick={(e) => e.stopPropagation()}>
+      <div className="modalCard" role="dialog" aria-modal="true" aria-label={anticipo ? "Anticipo al personal" : "Préstamo a una persona"} style={{ maxWidth: 520, width: "100%" }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <h3 style={{ margin: 0 }}>💸 Préstamo a una persona</h3>
+          <h3 style={{ margin: 0 }}>{anticipo ? "👷 Anticipo al personal" : "💸 Préstamo a una persona"}</h3>
           <button type="button" className="btnGhost" onClick={onCerrar} aria-label="Cerrar">✕</button>
         </div>
         <p className="muted" style={{ margin: "6px 0 12px", fontSize: 13 }}>
-          Sin interés y sin ser fomento. Queda en <b>Por Cobrar de {yo?.name ?? "—"}</b> a nombre de la persona; cuando lo devuelva, se cobra ahí.
+          {anticipo ? <>Plata adelantada a un trabajador o empleado. No es gasto: queda en <b>Por Cobrar › Anticipos al personal de {yo?.name ?? "—"}</b> hasta que la devuelva o se le descuente del sueldo.</> : <>
+          Sin interés y sin ser fomento. Queda en <b>Por Cobrar de {yo?.name ?? "—"}</b> a nombre de la persona; cuando lo devuelva, se cobra ahí.</>}
         </p>
 
-        <label><span>¿A quién se le prestó?</span>
+        <label><span>{anticipo ? "¿A qué trabajador?" : "¿A quién se le prestó?"}</span>
           {persona ? (
             <div className="combo__elegida">
               <span className="combo__titulo">✓ {persona.nombre}{persona.id ? "" : " (nuevo)"}</span>
@@ -70,7 +74,7 @@ export function PrestamoPersona({ accionistas, activoId, cajaTipo, personas, avi
             <BuscadorCombo id="prestamoPersona" placeholder="🔍 Escribe el nombre…" max={10}
               opciones={personas.map((p) => ({ key: p.id, titulo: p.nombre }))}
               onElegir={(id) => { const p = personas.find((x) => x.id === id); if (p) setPersona({ id: p.id, nombre: p.nombre }); }}
-              crear={(t) => `Prestar a «${t.toUpperCase()}» (nuevo)`} onCrear={(t) => setPersona({ nombre: t.toUpperCase() })} />
+              crear={(t) => anticipo ? `Anticipo a «${t.toUpperCase()}» (nuevo)` : `Prestar a «${t.toUpperCase()}» (nuevo)`} onCrear={(t) => setPersona({ nombre: t.toUpperCase() })} />
           )}
         </label>
         <label><span>Monto ($)</span>
@@ -92,7 +96,7 @@ export function PrestamoPersona({ accionistas, activoId, cajaTipo, personas, avi
           <input type="date" value={fecha} max={hoyLocal()} onChange={(e) => setFecha(e.target.value)} />
         </label>
         <label><span>Nota (opcional)</span>
-          <input value={nota} maxLength={200} onChange={(e) => setNota(e.target.value)} placeholder="Ej.: para la siembra, devuelve en enero" />
+          <input value={nota} maxLength={200} onChange={(e) => setNota(e.target.value)} placeholder={anticipo ? "Ej.: se descuenta el viernes" : "Ej.: para la siembra, devuelve en enero"} />
         </label>
         {valor > 0 && persona && (
           <p className="muted" style={{ fontSize: 13 }}>
@@ -101,7 +105,7 @@ export function PrestamoPersona({ accionistas, activoId, cajaTipo, personas, avi
           </p>
         )}
         <div className="buttonRow">
-          <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>{busy ? "Guardando…" : "Registrar préstamo"}</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>{busy ? "Guardando…" : anticipo ? "Registrar anticipo" : "Registrar préstamo"}</button>
           <button type="button" onClick={onCerrar}>Cancelar</button>
         </div>
       </div>

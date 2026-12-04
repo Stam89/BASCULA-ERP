@@ -93,7 +93,7 @@ export function flujoDeMovimiento(m: { category: string; reference_type: string 
   if (c === "GASTO_POR_SOCIO") return "socio";
   if (c === "PAGO_POR_SOCIO" || r === "accounts_payable") return "pago";
   if (c === "TRASPASO_INTERNO" || c === "RETIRO_BANCO") return "banco";
-  if (r === "prestamo_persona") return "prestamo";
+  if (r === "prestamo_persona" || r === "anticipo_personal") return "prestamo";
   if (c === "FALTANTE_CAJA" || c === "SOBRANTE_CAJA") return "arqueo";
   return "otro";
 }

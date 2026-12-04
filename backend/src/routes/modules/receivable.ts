@@ -577,12 +577,15 @@ receivableRouter.post("/prestamo-persona", asyncRoute(async (req, res) => {
     medio: z.enum(["EFECTIVO", "BANCO"]).optional(),
     pagado_por: z.string().uuid().optional(),
     fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    nota: z.string().trim().max(200).optional()
+    nota: z.string().trim().max(200).optional(),
+    // 👷 Anticipo al personal: va a la carpeta «Anticipos al personal» de Por Cobrar.
+    anticipo: z.boolean().optional()
   }).parse(req.body);
   if (!auth.accionistaId) throw new ApiError(400, "Elige el accionista que presta.");
   const out = await inTransaction((client) => registrarPrestamoPersona(client, req, {
     prestaId: auth.accionistaId!, persona: body.persona, customerId: body.customer_id ?? null, monto: body.monto,
-    medio: body.medio ?? null, pagadoPor: body.pagado_por ?? null, fecha: body.fecha ?? null, nota: body.nota ?? null, userId: auth.user?.id ?? null
+    medio: body.medio ?? null, pagadoPor: body.pagado_por ?? null, fecha: body.fecha ?? null, nota: body.nota ?? null, userId: auth.user?.id ?? null,
+    anticipo: body.anticipo === true
   }));
   res.status(201).json(out);
 }));

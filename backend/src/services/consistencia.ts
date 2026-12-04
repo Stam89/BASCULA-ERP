@@ -113,7 +113,7 @@ export const REGLAS_CONSISTENCIA: ReglaConsistencia[] = [
          'PAGO_AGRICULTOR','LIQUIDACION_AGRICULTOR','ANTICIPO_AGRICULTOR','FOMENTO_ENTREGA','FOMENTOS',
          'PAGO_FOMENTO','COMPRA_ACTIVO_FIJO','PAGO_ENTRE_SOCIOS','PAGO_PRESTAMO','PAGO_POR_SOCIO',
          'PAGO_SERVICIO_PILADO','PAGO_SERVICIO_MAQUILA','PAGO_SELECCION','REVERSA_COMPRA','DEVOLUCION_VENTA',
-         'PAGO_SALDO_INICIAL','TRASPASO_INTERNO','PAGO_MANO_OBRA'
+         'PAGO_SALDO_INICIAL','TRASPASO_INTERNO','PAGO_MANO_OBRA','PRESTAMO_TERCERO','ANTICIPO_PERSONAL'
        )
        AND NOT EXISTS (SELECT 1 FROM costo_rubros r WHERE r.activo AND c.codigo = ANY (r.categorias))` },
   { modulo: "Transporte", nombre: "Espejo de Transporte: la Por Pagar del socio = saldo pendiente del servicio en Campo", sql: `

@@ -2162,7 +2162,7 @@ const CATEGORIAS_NO_RESULTADO = new Set([
   "PAGO_AGRICULTOR", "LIQUIDACION_AGRICULTOR", "ANTICIPO_AGRICULTOR", "FOMENTO_ENTREGA", "FOMENTOS",
   "PAGO_FOMENTO", "COMPRA_ACTIVO_FIJO", "PAGO_ENTRE_SOCIOS", "PAGO_PRESTAMO", "PAGO_POR_SOCIO", "GASTO_POR_SOCIO",
   "PAGO_SERVICIO_PILADO", "PAGO_SERVICIO_MAQUILA", "PAGO_SELECCION", "REVERSA_COMPRA", "DEVOLUCION_VENTA",
-  "PAGO_SALDO_INICIAL", "TRASPASO_INTERNO", "PAGO_MANO_OBRA"
+  "PAGO_SALDO_INICIAL", "TRASPASO_INTERNO", "PAGO_MANO_OBRA", "PRESTAMO_TERCERO", "ANTICIPO_PERSONAL"
 ]);
 // Compra de repuestos y Materiales consumibles: sin Subcategoría (su detalle es
 // la lista de repuestos / la máquina y la descripción).
@@ -3130,7 +3130,8 @@ export function App() {
   // 🤝 Cuentas entre socios (pantalla + los tres movimientos); `op` abre directo uno desde el buscador de Caja.
   const [entreSocios, setEntreSocios] = useState<null | { op?: OpEntreSocios; con?: string }>(null);
   // 💸 Préstamo a una persona (Caja › Otros registros).
-  const [prestamoPersonaAbierto, setPrestamoPersonaAbierto] = useState(false);
+  // false = cerrado · "prestamo" = préstamo a una persona · "anticipo" = 👷 anticipo al personal.
+  const [prestamoPersonaAbierto, setPrestamoPersonaAbierto] = useState<false | "prestamo" | "anticipo">(false);
   const [movDeudaSocio, setMovDeudaSocio] = useState<{ socio: string; le_debe: number } | null>(null);
   useEffect(() => {
     if (!movPorCuentaDe) { setMovDeudaSocio(null); return; }
@@ -4112,7 +4113,7 @@ export function App() {
     return !q ? sales : sales.filter((s) => (s.customer_name ?? "Sin cliente").toLowerCase().includes(q));
   }, [sales, histVentaCliente]);
   const [accountsReceivable, setAccountsReceivable] = useState<AccountsReceivable[]>([]);
-  const [arFilter, setArFilter] = useState<"todos" | "socios" | "agricultores" | "matriz" | "ventas" | "prestamos">("ventas");
+  const [arFilter, setArFilter] = useState<"todos" | "socios" | "agricultores" | "matriz" | "ventas" | "prestamos" | "personal">("ventas");
   // Modal "Estado de cuenta" por deudor: guarda la clave del grupo; los ítems se
   // recalculan en vivo desde accountsReceivable para reflejar los pagos al instante.
   const [arDetalleKey, setArDetalleKey] = useState<string | null>(null);
@@ -15810,6 +15811,7 @@ Motivo (obligatorio):`, ""));
         )}
         {prestamoPersonaAbierto && (
           <PrestamoPersona
+            anticipo={prestamoPersonaAbierto === "anticipo"}
             accionistas={accionistas.map((a) => ({ id: a.id, name: a.name, tipo: String(a.tipo ?? "SOCIO") }))}
             activoId={activeAccionistaId}
             cajaTipo={(dashboard.current_cash_register as { tipo?: string } | null | undefined)?.tipo ?? null}
@@ -21654,8 +21656,12 @@ Motivo (obligatorio):`, ""));
                                 </button>
                               )}
                               <button type="button" role="menuitem" className="cj-menu-item" title="Préstamo sin interés a una persona: queda en Por Cobrar"
-                                onClick={() => { setCajaMenu(null); setPrestamoPersonaAbierto(true); }}>
+                                onClick={() => { setCajaMenu(null); setPrestamoPersonaAbierto("prestamo"); }}>
                                 <span className="cj-menu-ico">💸</span><span className="cj-menu-label">Préstamo a una persona</span>
+                              </button>
+                              <button type="button" role="menuitem" className="cj-menu-item" title="Plata adelantada a un trabajador: queda en Por Cobrar › Anticipos al personal"
+                                onClick={() => { setCajaMenu(null); setPrestamoPersonaAbierto("anticipo"); }}>
+                                <span className="cj-menu-ico">👷</span><span className="cj-menu-label">Anticipo al personal</span>
                               </button>
                               {esMatrizActiva && (
                                 <button type="button" role="menuitem" className="cj-menu-item" onClick={() => { setCajaMenu(null); setCajaSubTab("nomina"); loadSemana().catch(() => undefined); }}>
@@ -25229,8 +25235,10 @@ Motivo (obligatorio):`, ""));
           // Antes todo lo que no se reconocía caía en «Matriz» (los clientes del socio salían como deuda de la Matriz)
           // y un cliente cuyo nombre contenía el de un socio (p. ej. «STALYN MARIN») salía en «Socios».
           const matrizNm = (matrizName || "").trim().toUpperCase();
-          const clasif = (ar: AccountsReceivable): "socios" | "matriz" | "agricultores" | "clientes" | "prestamos" => {
+          const clasif = (ar: AccountsReceivable): "socios" | "matriz" | "agricultores" | "clientes" | "prestamos" | "personal" => {
             const nm = (ar.customer_name || "").trim().toUpperCase();
+            // 👷 Anticipo a un trabajador (dueño 2026-12-03): su propia carpeta.
+            if (ar.reference_type === "anticipo_personal") return "personal";
             // ✍️ Préstamo o deuda antigua registrada a mano: su propio grupo (suma igual al total por cobrar).
             if (ar.reference_type === "deuda_manual") return "prestamos";
             if (ar.entre_socios) return !esMatrizActiva && matrizNm && nm === matrizNm ? "matriz" : "socios";
@@ -25262,6 +25270,7 @@ Motivo (obligatorio):`, ""));
             ["socios", "Socios"],
             ["agricultores", "Agricultores"],
             ["prestamos", "💵 Préstamos y deudas"],
+            ["personal", "👷 Anticipos al personal"],
             ...(esMatrizActiva ? [] : [["matriz", `Matriz (${matrizName})`] as [typeof arFilter, string]]),
             ["todos", "Todos"]
           ];
@@ -25278,6 +25287,8 @@ Motivo (obligatorio):`, ""));
                 <button type="button" className="btnSecondary" style={{ marginBottom: 8 }} onClick={() => setEntreSocios({})}>🤝 Cuentas entre socios: quién le debe a quién</button>
                 <CruceSocios puedeAnular={canAnular} accionistas={accionistas} activoId={activeAccionistaId} avisar={addToast}
                   onCambio={() => Promise.all([refreshReceivables(), refreshPayables()]).catch(() => undefined)} />
+                <button type="button" className="btnSecondary" style={{ marginBottom: 8 }} title="Plata adelantada a un trabajador: sale de la caja y queda aquí hasta que la devuelva o se le descuente"
+                  onClick={() => { setArFilter("personal"); setPrestamoPersonaAbierto("anticipo"); }}>👷 Anticipo al personal</button>
                 <DeudaManual ladoInicial="CXC" cuentaActiva={activeAccionista?.name ?? "la cuenta activa"} puedeAnular={canAnular} avisar={addToast}
                   onCambio={() => Promise.all([refreshReceivables(), refreshPayables()]).catch(() => undefined)} />
                 <div style={{ display: "flex", gap: 10, marginLeft: "auto", flexWrap: "wrap" }}>
@@ -25323,7 +25334,7 @@ Motivo (obligatorio):`, ""));
                       const haber = Math.max(0, total - saldo);
                       const hayVencida = g.items.some(esVencida);
                       const clase = clasif(g.items[0]);
-                      const etiqueta = g.items.some(esVenta) ? "Cliente de ventas" : clase === "prestamos" ? "Préstamo / deuda antigua (registrada a mano)" : clase === "socios" ? "Socio / Matriz · se espeja en su Por Pagar" : clase === "agricultores" ? "Agricultor / cliente de servicio" : `Cuenta de ${matrizName}`;
+                      const etiqueta = g.items.some(esVenta) ? "Cliente de ventas" : clase === "prestamos" ? "Préstamo / deuda antigua (registrada a mano)" : clase === "personal" ? "👷 Anticipo al personal (lo devuelve o se le descuenta)" : clase === "socios" ? "Socio / Matriz · se espeja en su Por Pagar" : clase === "agricultores" ? "Agricultor / cliente de servicio" : `Cuenta de ${matrizName}`;
                       const rinde = rindeDesgloseGrupo(g.items);
                       return (
                         <tr key={g.key}>
