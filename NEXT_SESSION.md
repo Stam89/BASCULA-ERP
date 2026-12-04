@@ -4,6 +4,7 @@ Actualizado: 2026-12-04
 
 ## ▶ 04/12 · Órdenes del dueño
 - **CECILIA SUELDO** (Por Pagar saldo_inicial $8,757): ahora con `categoria = PAGO_MANO_OBRA`; `categoriaDePagoCxP` respeta el rubro también en saldo_inicial, así cada abono cuenta como «Sueldos» del mes en que se paga (respaldo 1349).
+- **Venta detalle a fomento sin fomento** (FELIPE SALTO): «🌱 Abrir fomento y cargar» abre un fomento con el DUEÑO del arroz (cuadras 0, renta 0.07, nota «completar cuadras») y la venta es su 1ª entrega; las siguientes se suman a ese mismo. «Cargar a su fomento» se apaga con «Decidir después» (hay que elegir de quién es el arroz).
 - **Transporte ↔ Matriz:** `services/campo-compensar.ts` cruza solo (al nacer cada deuda Matriz↔Transporte) por CRUCE PILADORA; aplicado 04/12: $106 → CEYRO debe $1,687.37. Por Cobrar agrupa `campo_cxp` como «Transporte y Cosechadora». Deudas de socios NO se cruzan solas.
 - **💈 Abono por pilada (socio)** (Caja › Más operaciones, solo Matriz): `services/abono-pilada.ts`; paga la pilada y el excedente queda en par `anticipo_pilado` (CxP Matriz / CxC socio, ref = movimiento de la Matriz); cada pilada nueva lo consume (processing.ts y pilado.ts). Anular solo si no se usó.
 - **Pilada socio:** mínimo por rendimiento kg cáscara ÷ 100 (sin %). **Corriente** no paga selectora; corregidas 3 piladas de STALYN (+$138.47, selectora anulada).
