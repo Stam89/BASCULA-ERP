@@ -2680,6 +2680,10 @@ export function App() {
   const [dryingPickerOpen, setDryingPickerOpen] = useState<Record<string, boolean>>({});
   // Tipo de arroz seleccionado por túnel (para filtrar ingresos de materia prima).
   const [dryingRiceType, setDryingRiceType] = useState<Record<string, "0.11" | "CORRIENTE">>({});
+  // 🔥 «Tipo de arroz: Recalentado» (dueño 2026-12-04): la lista muestra solo el arroz ya seco (cada lote trae su tipo).
+  const [dryingRecalentar, setDryingRecalentar] = useState<Record<string, boolean>>({});
+  const [tendalRecalentar, setTendalRecalentar] = useState(false);
+  const esRec = (id: string) => id.startsWith(REC_PREFIJO);
   // Tipo de empaque elegido por control (Tulas vs Sacos). Clave: identificador del
   // control (ej. `new-1-rec`, `<reportId>-bot`). Solo decide si mostrar el Nº de
   // sacos; el valor final se lee del form (input no controlado).
@@ -12286,7 +12290,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         rice_type: (() => {
           // El lote toma el tipo de sus tickets cuando todos son del mismo tipo.
           const tipos = new Set(availableDryingLots.filter((e) => tickets.includes(e.id)).map(tipoDeEntrada));
-          return tipos.size === 1 ? [...tipos][0] : (form.get(`rice_type_${t}`) || "0.11");
+          const delForm = String(form.get(`rice_type_${t}`) || "0.11");
+          return tipos.size === 1 ? [...tipos][0] : (delForm === "CORRIENTE" ? "CORRIENTE" : "0.11");
         })(),
         moisture_before: numberOrUndefined(form.get(`moisture_before_${t}`)),
         filled_at: fechaLlenadoMotor,
@@ -16919,14 +16924,16 @@ Motivo (obligatorio):`, ""));
                   </div>
                 ) : null}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10 }}>
-                  <label><span>Tipo de arroz</span><select value={tendalForm.rice_type} disabled={!!editingTendal} onChange={(e) => {
-                    setTendalForm((f) => ({ ...f, rice_type: e.target.value as "0.11" | "CORRIENTE" }));
+                  <label><span>Tipo de arroz</span><select value={tendalRecalentar && !editingTendal ? "RECALENTADO" : tendalForm.rice_type} disabled={!!editingTendal} onChange={(e) => {
+                    const v = e.target.value;
+                    setTendalRecalentar(v === "RECALENTADO");
+                    if (v !== "RECALENTADO") setTendalForm((f) => ({ ...f, rice_type: v as "0.11" | "CORRIENTE" }));
                     setDryingEntryMultiPick((cur) => ({ ...cur, TENDAL: [] }));
-                  }}><option value="0.11">0.11</option><option value="CORRIENTE">CORRIENTE</option></select></label>
+                  }}><option value="0.11">0.11</option><option value="CORRIENTE">CORRIENTE</option><option value="RECALENTADO">🔥 Recalentado (arroz ya seco)</option></select></label>
                   {!editingTendal && (() => {
                     // Multi-selección (regla #5): MISMO mecanismo que los túneles con
                     // motor (dryingEntryMultiPick/dryingPickerOpen con clave "TENDAL").
-                    const tendalOpciones = entradasLibres.filter((entry) => (entry.rice_type ?? "0.11") === tendalForm.rice_type);
+                    const tendalOpciones = entradasLibres.filter((entry) => tendalRecalentar ? esRec(entry.id) : !esRec(entry.id) && (entry.rice_type ?? "0.11") === tendalForm.rice_type);
                     const marcados = dryingEntryMultiPick["TENDAL"] ?? [];
                     return (
                       <div>
@@ -16957,7 +16964,7 @@ Motivo (obligatorio):`, ""));
                               );
                             })}
                             {tendalOpciones.length === 0 && (
-                              <div className="muted" style={{ padding: 10, fontSize: 13 }}>No hay ingresos disponibles de este tipo.</div>
+                              <div className="muted" style={{ padding: 10, fontSize: 13 }}>{tendalRecalentar ? "No hay arroz seco sin pilar para recalentar." : "No hay ingresos disponibles de este tipo."}</div>
                             )}
                           </div>
                         )}
@@ -17317,8 +17324,11 @@ Motivo (obligatorio):`, ""));
                           </div>
                         )}
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10 }}>
-                          <Select name={`rice_type_${t}`} label="Tipo de arroz" rows={[["0.11", "0.11"], ["CORRIENTE", "Corriente"]]} value={tipoDeSecadora(secadora)} onChange={(e) => {
-                            setDryingRiceType((cur) => ({ ...cur, [secadora]: e.target.value as "0.11" | "CORRIENTE" }));
+                          <Select name={`rice_type_${t}`} label="Tipo de arroz" rows={[["0.11", "0.11"], ["CORRIENTE", "Corriente"], ["RECALENTADO", "🔥 Recalentado (arroz ya seco)"]]}
+                            value={dryingRecalentar[secadora] ? "RECALENTADO" : tipoDeSecadora(secadora)} onChange={(e) => {
+                            const v = e.target.value;
+                            setDryingRecalentar((cur) => ({ ...cur, [secadora]: v === "RECALENTADO" }));
+                            if (v !== "RECALENTADO") setDryingRiceType((cur) => ({ ...cur, [secadora]: v as "0.11" | "CORRIENTE" }));
                             setDryingEntryMultiPick((cur) => ({ ...cur, [secadora]: [] }));
                           }} />
                           <div>
@@ -17338,7 +17348,7 @@ Motivo (obligatorio):`, ""));
                             {dryingPickerOpen[secadora] && (
                             <div style={{ maxHeight: 210, overflowY: "auto", border: "1px solid var(--c-border)", borderRadius: 8, background: "var(--c-surface)", marginTop: 6 }}>
                               {entradasLibres
-                                .filter((entry) => tipoDeEntrada(entry) === tipoDeSecadora(secadora))
+                                .filter((entry) => dryingRecalentar[secadora] ? esRec(entry.id) : !esRec(entry.id) && tipoDeEntrada(entry) === tipoDeSecadora(secadora))
                                 .map((entry) => {
                                   const checked = (dryingEntryMultiPick[secadora] ?? []).includes(entry.id);
                                   const badge = opTypeBadgeLabel(entry.operation_type, entry.is_maquila);
@@ -17352,7 +17362,10 @@ Motivo (obligatorio):`, ""));
                                     </label>
                                   );
                                 })}
-                              {entradasLibres.filter((entry) => tipoDeEntrada(entry) === tipoDeSecadora(secadora)).length === 0 && (
+                              {dryingRecalentar[secadora] && !entradasLibres.some((entry) => esRec(entry.id)) && (
+                                <div className="muted" style={{ padding: 10, fontSize: 13 }}>No hay arroz seco sin pilar para recalentar.</div>
+                              )}
+                              {!dryingRecalentar[secadora] && entradasLibres.filter((entry) => !esRec(entry.id) && tipoDeEntrada(entry) === tipoDeSecadora(secadora)).length === 0 && (
                                 <div className="muted" style={{ padding: 10, fontSize: 13 }}>No hay ingresos {tipoDeSecadora(secadora) === "CORRIENTE" ? "corrientes" : "0.11"} disponibles. {entradasLibres.some((entry) => tipoDeEntrada(entry) !== tipoDeSecadora(secadora)) ? `Hay de ${tipoDeSecadora(secadora) === "CORRIENTE" ? "0.11" : "Corriente"}: cambia el tipo arriba.` : ""}</div>
                               )}
                             </div>
