@@ -26,7 +26,6 @@ import { PedidoCompartirModal, type PedidoCompartirData } from "./components/Ped
 import { RepuestosAlertaDashboard, RepuestosModule, etiquetaCompat, type Repuesto } from "./components/RepuestosModule";
 import { BuscadorCombo, ElegirBuscando, type OpcionCombo } from "./components/BuscadorCombo";
 import { PrestamoPersona } from "./components/PrestamoPersona";
-import { RecalentarSecado } from "./components/RecalentarSecado";
 import { ImportarActivosExcel } from "./components/ImportarActivosExcel";
 import { MatrizPorPagar } from "./components/MatrizPorPagar";
 import { CuentasSaldadas, EstadoCuenta, EstadoCuentaModal } from "./components/EstadoCuenta";
@@ -154,6 +153,9 @@ function fmtTarifa(n: number | string | null | undefined): string {
   const s = v.toFixed(3);
   return s.endsWith("0") ? s.slice(0, -1) : s;
 }
+
+/** 🔥 Id de un lote seco para recalentar dentro de la lista de tickets de las secadoras. */
+const REC_PREFIJO = "REC:";
 
 function entryLabel(entry: { numero_bascula?: string | null; ticket_number: string }): string {
   return entry.numero_bascula ? `Ticket #${entry.numero_bascula}` : entry.ticket_number;
@@ -2652,6 +2654,12 @@ export function App() {
   // procesar). Lo sirve el backend con filtro estricto: /lots/dry-in-storage.
   const [dryStorageLots, setDryStorageLots] = useState<Lot[]>([]);
   const [availableDryingLots, setAvailableDryingLots] = useState<MateriaPrimaEntry[]>([]);
+  // 🔥 Lotes ya secos que se pueden RECALENTAR (dueño 2026-12-04): salen en la misma lista de tickets de cada túnel y del
+  // tendal («🔥 Recalentar lote …»); al guardar ese túnel/tendal se mandan a /drying/recalentar con los mismos datos.
+  const [recalentables, setRecalentables] = useState<Array<{
+    lot_id: string; lot_code: string; drying_report_id: string | null; qq: number; rice_type: string | null;
+    operation_type: string | null; is_maquila: boolean; agricultores: string | null; saldo_inicial: boolean;
+  }>>([]);
   const [dryingReports, setDryingReports] = useState<DryingTunnelReport[]>([]);
   // ☀️ Secado en Tendal (patio): formulario propio. Responsable siempre CUADRILLA.
     const [tendalForm, setTendalForm] = useState({ lot_code: "", rice_type: "0.11" as "0.11" | "CORRIENTE", moisture_before: "", moisture_after: "", hora_inicio: "", hora_fin: "", dia: "", recepcion_empaque: "TULAS" as "TULAS" | "SACOS", modo: "GRANEL" as "GRANEL" | "ENSACADO", sacos: "" });
@@ -2704,7 +2712,7 @@ export function App() {
   // Acordeón de Secadoras: qué bloque está desplegado. null = todos colapsados
   // (estado por defecto). El cuerpo se OCULTA (no se desmonta) al colapsar, para
   // no perder los valores ya escritos en los formularios.
-  const [secadoraAbierta, setSecadoraAbierta] = useState<"TENDAL" | "RECALENTAR" | 1 | 2 | null>(null);
+  const [secadoraAbierta, setSecadoraAbierta] = useState<"TENDAL" | 1 | 2 | null>(null);
   // Los inputs de combustible viven en un modal que abre "Finalizar secado".
   const [fuelModalOpen, setFuelModalOpen] = useState(false);
   const [fomArchivosAbierto, setFomArchivosAbierto] = useState(false);
@@ -4707,6 +4715,34 @@ export function App() {
   }, [materiaPrimaEntries, materiaPrimaSearch]);
   // ── Selección de ingresos POR SECADORA (cada una arma su propio lote) ──────
   const seleccionDe = (secadora: string) => dryingSelections[secadora] ?? [];
+  // 🔥 Arroz seco para recalentar como «ingresos» de la lista (id con prefijo REC_PREFIJO).
+  const entradasSecadoras: MateriaPrimaEntry[] = useMemo(() => [
+    ...availableDryingLots,
+    ...recalentables.map((r) => ({
+      id: `${REC_PREFIJO}${r.drying_report_id ?? `L:${r.lot_id}`}`,
+      ticket_number: `🔥 Recalentar lote ${r.lot_code}`,
+      numero_bascula: null,
+      farmer_name: r.agricultores ?? (r.saldo_inicial ? "Saldo inicial" : null),
+      rice_type: r.rice_type === "CORRIENTE" ? "CORRIENTE" : "0.11",
+      is_maquila: Boolean(r.is_maquila),
+      operation_type: r.operation_type,
+      quintals: r.qq,
+      net_weight: Math.round(Number(r.qq) * 45.36 * 100) / 100,
+      qualification: null
+    }))
+  ], [availableDryingLots, recalentables]);
+  const recalentableDe = (id: string) => recalentables.find((r) => `${REC_PREFIJO}${r.drying_report_id ?? `L:${r.lot_id}`}` === id) ?? null;
+  // Manda a recalentar el arroz seco elegido en un túnel o en el tendal (mismos datos del formulario).
+  async function mandarRecalentar(ids: string[], datos: { dry_method: "TUNEL" | "TENDAL"; tunnel_number?: number; filled_at?: string; dry_start_at?: string; operator_name?: string; moisture_before?: number }) {
+    const hechos: Array<{ id: string; rice_type: string }> = [];
+    for (const id of ids) {
+      const r = recalentableDe(id);
+      if (!r) continue;
+      const rep = await apiPost<{ id: string; rice_type: string }>("/process-flow/drying/recalentar", { lot_id: r.lot_id, drying_report_id: r.drying_report_id, ...datos });
+      hechos.push(rep);
+    }
+    return hechos;
+  }
   const [motorGuardando, setMotorGuardando] = useState(false);
   // Candado contra error humano de la báscula: si un mismo secado junta ingresos
   // 0.11 y CORRIENTE se pide confirmar, mostrando los tickets del tipo minoritario
@@ -4716,7 +4752,7 @@ export function App() {
       const t = (e.rice_type ?? "").toUpperCase();
       return t.includes("0.11") ? "0.11" : t ? "CORRIENTE" : null;
     };
-    const sel = availableDryingLots.filter((e) => ids.includes(e.id) && tipoDe(e));
+    const sel = entradasSecadoras.filter((e) => ids.includes(e.id) && tipoDe(e));
     const grupos = new Map<string, MateriaPrimaEntry[]>();
     for (const e of sel) grupos.set(tipoDe(e)!, [...(grupos.get(tipoDe(e)!) ?? []), e]);
     if (grupos.size < 2) return true;
@@ -4727,7 +4763,7 @@ export function App() {
   };
   // Un ingreso agregado en una secadora no debe aparecer en la otra.
   const idsUsados = new Set(Object.values(dryingSelections).flat());
-  const entradasLibres = availableDryingLots.filter((lot) => !idsUsados.has(lot.id));
+  const entradasLibres = entradasSecadoras.filter((lot) => !idsUsados.has(lot.id));
   // Tipo de arroz que se ve en el selector de cada secadora (el mismo que filtra la lista de tickets).
   const tipoDeSecadora = (secadora: string): "0.11" | "CORRIENTE" =>
     dryingRiceType[secadora] ?? (editingDryingReport && tunelDeSecadora(editingDryingReport.dryer_name ?? "1") === tunelDeSecadora(secadora) && editingDryingReport.rice_type === "CORRIENTE" ? "CORRIENTE" : "0.11");
@@ -4740,7 +4776,7 @@ export function App() {
   const lotesDe = (secadora: string): DryingTunnelLot[] => {
     const editando = editandoEnSecadora(secadora);
     if (editando) return editando.lots;
-    return availableDryingLots
+    return entradasSecadoras
       .filter((entry) => seleccionDe(secadora).includes(entry.id))
       .map((entry) => ({
         lot_id: entry.id,
@@ -4757,7 +4793,7 @@ export function App() {
   const qqDe = (secadora: string) => lotesDe(secadora).reduce((s, l) => s + Number(l.quintals ?? 0), 0);
   const kgDe = (secadora: string) => lotesDe(secadora).reduce((s, l) => s + Number(l.net_weight_kg ?? 0), 0);
   // ☀️ Tendal: usa el MISMO mecanismo de selección (dryingSelections["TENDAL"]).
-  const tendalLotes: DryingTunnelLot[] = availableDryingLots
+  const tendalLotes: DryingTunnelLot[] = entradasSecadoras
     .filter((entry) => seleccionDe("TENDAL").includes(entry.id))
     .map((entry) => ({
       lot_id: entry.id,
@@ -5325,6 +5361,7 @@ export function App() {
       if (lotRows !== undefined) setLots(lotRows);
       if (dryStorageRows !== undefined) setDryStorageLots(dryStorageRows);
       if (dryingLotRows !== undefined) setAvailableDryingLots(dryingLotRows);
+      apiGet<typeof recalentables>("/process-flow/drying/recalentables").then(setRecalentables).catch(() => undefined);
       if (dryingReportRows !== undefined) setDryingReports(dryingReportRows);
       if (liqRows !== undefined) setLiquidacionesList(liqRows);
       if (pendingEntryRows !== undefined) setPendingEntries(pendingEntryRows);
@@ -12239,13 +12276,16 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       const t = tunelDeSecadora(secadora);
       // El secador es de la corrida (motor), igual para todas las secadoras.
       const operatorName = secadorMotor;
-      const saved = await apiPost<{ reports: DryingTunnelReport[]; separated: boolean; sumados?: number }>("/process-flow/drying/batch", {
-        entry_ids: seleccionFinal(secadora),
+      const elegidos = seleccionFinal(secadora);
+      const tickets = elegidos.filter((id) => !id.startsWith(REC_PREFIJO));
+      const secos = elegidos.filter((id) => id.startsWith(REC_PREFIJO));
+      const saved = tickets.length === 0 ? { reports: [] as DryingTunnelReport[], separated: false, sumados: 0 } : await apiPost<{ reports: DryingTunnelReport[]; separated: boolean; sumados?: number }>("/process-flow/drying/batch", {
+        entry_ids: tickets,
         lot_code: String(form.get(`lot_code_${t}`) ?? "").trim() || undefined,
         tunnel_number: t,
         rice_type: (() => {
           // El lote toma el tipo de sus tickets cuando todos son del mismo tipo.
-          const tipos = new Set(availableDryingLots.filter((e) => seleccionFinal(secadora).includes(e.id)).map(tipoDeEntrada));
+          const tipos = new Set(availableDryingLots.filter((e) => tickets.includes(e.id)).map(tipoDeEntrada));
           return tipos.size === 1 ? [...tipos][0] : (form.get(`rice_type_${t}`) || "0.11");
         })(),
         moisture_before: numberOrUndefined(form.get(`moisture_before_${t}`)),
@@ -12260,8 +12300,13 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         botada_sacos: numberOrUndefined(form.get(`botada_sacos_${t}`)),
         compartir_secadora: Boolean(occupiedTunnels[t] && secadoraCompartida[secadora])
       });
+      // 🔥 El arroz seco elegido entra a este mismo túnel como recalentado (mismo lote y peso; misma corrida).
+      const recal = await mandarRecalentar(secos, {
+        dry_method: "TUNEL", tunnel_number: t, filled_at: fechaLlenadoMotor, dry_start_at: horaInicioMotor,
+        operator_name: operatorName || undefined, moisture_before: numberOrUndefined(form.get(`moisture_before_${t}`))
+      });
       creados++;
-      sublotesCreados += saved.reports.length;
+      sublotesCreados += saved.reports.length + recal.length;
       sumadosASecado += saved.sumados ?? 0;
     }
     if (conIngresos.length > 0) {
@@ -12413,8 +12458,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       const ids = seleccionDe("TENDAL");
       if (ids.length === 0) { addToast("Agrega al menos un ingreso de materia prima al lote", "error"); return; }
       if (!(await confirmarMezclaTipos(ids, "Tendal"))) return;
-      await apiPost("/process-flow/drying-tendal", {
-        entry_ids: ids,
+      const ticketsTendal = ids.filter((id) => !id.startsWith(REC_PREFIJO));
+      const secosTendal = ids.filter((id) => id.startsWith(REC_PREFIJO));
+      if (ticketsTendal.length) await apiPost("/process-flow/drying-tendal", {
+        entry_ids: ticketsTendal,
         lot_code: tendalForm.lot_code.trim() || undefined,
         rice_type: tendalForm.rice_type,
         moisture_before: tendalForm.moisture_before ? Number(tendalForm.moisture_before) : undefined,
@@ -12429,6 +12476,19 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         recepcion_sacos: esEnsacado ? sacos : undefined,
         created_by: authUser?.id
       });
+      // 🔥 Arroz seco elegido en el tendal: se recalienta con el mismo día; si se finaliza, se cierra igual que un tendal.
+      const recalTendal = await mandarRecalentar(secosTendal, {
+        dry_method: "TENDAL", filled_at: dia, dry_start_at: `${dia}T00:00`,
+        moisture_before: tendalForm.moisture_before ? Number(tendalForm.moisture_before) : undefined
+      });
+      if (finalizar) {
+        for (const rep of recalTendal) {
+          await apiFetch(`/process-flow/drying/${rep.id}`, {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ rice_type: rep.rice_type === "CORRIENTE" ? "CORRIENTE" : "0.11", filled_at: dia, dry_start_at: `${dia}T00:00`, dry_end_at: horaFin, finalize: true, recepcion_empaque: "TULAS" })
+          }).then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error || "No se pudo finalizar el recalentado"); });
+        }
+      }
       addToast(finalizar
         ? "Secado en tendal finalizado: arroz disponible para producción y pago de cuadrilla generado."
         : "Secado en tendal guardado En proceso. Puedes seguir editándolo otro día.", "success");
@@ -16818,11 +16878,10 @@ Motivo (obligatorio):`, ""));
                   if (motorActivo !== motor) { setEditingDryingReport(null); setMotorActivo(motor); }
                   setSecadoraAbierta(motor);
                 };
-                const cards: Array<{ key: "TENDAL" | "RECALENTAR" | 1 | 2; icon: string; title: string; sub: string; onClick: () => void }> = [
+                const cards: Array<{ key: "TENDAL" | 1 | 2; icon: string; title: string; sub: string; onClick: () => void }> = [
                   { key: "TENDAL", icon: "☀️", title: "Secado en Tendal", sub: "Patio · sin motor · cuadrilla", onClick: () => setSecadoraAbierta((v) => (v === "TENDAL" ? null : "TENDAL")) },
                   { key: 1, icon: "⚙️", title: "Motor 1", sub: MOTOR_SECADORAS[1].join(" y "), onClick: () => abrirMotor(1) },
-                  { key: 2, icon: "⚙️", title: "Motor 2", sub: MOTOR_SECADORAS[2].join(" y "), onClick: () => abrirMotor(2) },
-                  { key: "RECALENTAR", icon: "🔥", title: "Recalentar arroz seco", sub: "Lote ya seco · tendal o túnel", onClick: () => setSecadoraAbierta((v) => (v === "RECALENTAR" ? null : "RECALENTAR")) }
+                  { key: 2, icon: "⚙️", title: "Motor 2", sub: MOTOR_SECADORAS[2].join(" y "), onClick: () => abrirMotor(2) }
                 ];
                 // En edición se muestra únicamente el origen elegido. Así un túnel
                 // nunca abre visualmente el Tendal ni otro motor por estado residual.
@@ -16847,17 +16906,6 @@ Motivo (obligatorio):`, ""));
               })()}
             </div>
             <p className="muted" style={{ gridColumn: "1 / -1", margin: "-6px 0 0", fontSize: 12.5 }}>El combustible se registra por motor y se reparte entre sus secadoras según los quintales. Abre una tarjeta para registrar su secado.</p>
-
-            {/* ── 🔥 Recalentar arroz ya seco (dueño 2026-12-04) ── */}
-            {secadoraAbierta === "RECALENTAR" && !editingDryingReport && !editingTendal && (
-              <div className="secBodyPanel tablePanel" style={{ gridColumn: "1 / -1" }}>
-                <h2 style={{ margin: "0 0 6px", fontSize: 15 }}>🔥 Recalentar arroz seco</h2>
-                <RecalentarSecado
-                  secadores={[...new Set(dryingReports.map((r) => String(r.operator_name ?? "").trim()).filter(Boolean))]}
-                  avisar={addToast}
-                  onListo={() => refresh()} />
-              </div>
-            )}
 
             {/* ── ☀️ Secado en Tendal (patio): cuerpo del acordeón ── */}
             <div className="secBodyPanel tablePanel" hidden={secadoraAbierta !== "TENDAL"} style={{ gridColumn: "1 / -1" }}>

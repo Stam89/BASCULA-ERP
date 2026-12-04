@@ -1520,7 +1520,9 @@ processFlowRouter.post("/drying/recalentar", asyncRoute(async (req, res) => {
     let dryStartAt = body.dry_start_at ?? null;
     const dryerName = esTendal ? "TENDAL" : `Secadora ${body.tunnel_number}`;
     if (!esTendal) {
-      await assertTunnelAvailable(client, body.tunnel_number!);
+      // Entra al túnel junto con lo que se está llenando en esa corrida (se guarda en el mismo formulario del túnel);
+      // solo se rechaza un túnel que ya terminó de secar.
+      await assertTunnelCompartible(client, body.tunnel_number!);
       // Misma corrida del motor: hereda la fecha de llenado y la hora de encendido (igual que un llenado normal).
       const corrida = (await client.query(
         `SELECT filled_at, dry_start_at FROM drying_tunnel_reports

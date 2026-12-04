@@ -3,8 +3,11 @@
 Actualizado: 2026-12-04
 
 ## ▶ 04/12 · 🔥 Recalentar arroz ya seco (tendal o túnel) — PUBLICADO
-- Secadoras › tarjeta «🔥 Recalentar arroz seco» (components/RecalentarSecado.tsx): elige un lote seco sin pilar (secado
-  terminado, saldo inicial o «solo pilada»; GET /process-flow/drying/recalentables) y Tendal o Túnel N → POST /drying/recalentar.
+- SIN formulario aparte (el dueño: «llenarlo 2 veces como que no da»): los lotes secos sin pilar (secado terminado, saldo
+  inicial o «solo pilada»; GET /process-flow/drying/recalentables) salen en la MISMA lista de tickets de cada túnel y del tendal
+  como «🔥 Recalentar lote …» (id `REC:` en App.tsx, `entradasSecadoras`). Al guardar ese túnel/tendal, los tickets van por
+  /drying/batch o /drying-tendal y el arroz seco por POST /drying/recalentar con la misma fecha, hora, secador y humedad.
+  Puede entrar a un túnel que se está llenando en la corrida (assertTunnelCompartible).
 - Es OTRO drying_tunnel_reports del MISMO lote (`recalentado = true`, `recalentado_de` = secado original o NULL; migración
   20261164). No crea lote ni toca inventario; conserva el peso (respuesta del dueño: no se vuelve a pesar). Lotes a mostrar = los
   del original (`COALESCE(recalentado_de, id)`), o el lote mismo si no hay.
