@@ -3,6 +3,8 @@
 Actualizado: 2026-12-04
 
 ## ▶ 04/12 · Órdenes del dueño
+- **✏️ Gasto real** (fila de egreso en Caja): corrige ESE gasto a lo realmente gastado (liquidar con `corregir: true`; vale sin referencia o con `equipment_maintenance`). La diferencia vuelve/sale de caja, sin otra fila. El 🔁 sigue creando uno NUEVO. Pendiente del dueño: «DANIELA · INYECCION» $10 + duplicado $3.60 (CEYRO, 04/12).
+- **Venta detalle:** el comprador dice «Agricultor · Fomento con ROVINSON» y el aviso nombra a qué fomento va.
 - Nómina › «Pagar la semana» descuenta los ANTICIPOS AL PERSONAL (Por Cobrar, de la Matriz) por NOMBRE igual al de la nómina: hasta lo que cobra, lo más viejo primero; casilla para no descontar; en el recibo. La gaveta mueve solo la diferencia (egreso de mano de obra completo + ingreso COBRO_CREDITO del anticipo). El «Pagar» suelto por persona NO descuenta.
 - Socios: renombrar (Config › Accionistas registrados › Editar) usa `services/renombrar-socio.ts`: cambia campo_clientes/campo_cxp/campo_partes (Transporte reconoce al socio POR NOMBRE), tarifario, saldos iniciales y textos guardados; protege nombres de personas que lo contienen (STALYN MARIN). audit_logs no se toca. cajaDiaLeer.ts aún reconoce «op staly…/rovinson» escrito en la hoja.
 - FELIPE SALTOS $360: categoría FOMENTOS (no es gasto) con respaldo `respaldo-bascula_erp-20261204-1103.dump`.
