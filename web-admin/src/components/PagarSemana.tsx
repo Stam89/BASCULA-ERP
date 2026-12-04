@@ -23,13 +23,17 @@ export type PersonaSemana = {
   dias?: number;
 };
 /** Lo elegido en la lista: a quién no se le paga hoy y los días de cada sueldo semanal. */
-export type EleccionSemana = { excluir: string[]; dias: Record<string, number>; neto: number };
+export type EleccionSemana = { excluir: string[]; dias: Record<string, number>; neto: number; sin_descuento: string[] };
+/** 👷 Anticipo al personal (Por Cobrar) que se descuenta del pago de la semana. */
+export type DescuentoAnticipo = { nombre: string; saldo: number; descuento: number };
+const normNombre = (s: string) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 const claveDe = (p: PersonaSemana) => p.clave ?? `${p.grupo}|${p.rol}|${p.nombre}`;
 export type SemanaVista = {
   hasta: string;
   hasta_sugerido: string;
   personas: PersonaSemana[];
-  totales: { ganado: number; anticipos: number; neto: number; personas: number };
+  anticipos_personal?: DescuentoAnticipo[];
+  totales: { ganado: number; anticipos: number; neto: number; personas: number; descuento_anticipos?: number };
   posterior: { ganado: number };
   bajada_sin_nombre: number;
   /** Tickets de bajada con el nombre de la báscula dudoso (sin confirmar). */
@@ -39,7 +43,8 @@ export type SemanaPagada = {
   hasta: string;
   paid_at: string;
   personas: PersonaSemana[];
-  totales: { ganado: number; anticipos: number; neto: number; personas: number };
+  anticipos_personal?: DescuentoAnticipo[];
+  totales: { ganado: number; anticipos: number; neto: number; personas: number; descuento_anticipos?: number };
 };
 
 const GRUPOS: Array<{ id: PersonaSemana["grupo"]; titulo: string; icono: string }> = [
@@ -62,8 +67,17 @@ export function imprimirReciboSemana(
   avisar: (msg: string, tipo?: "success" | "error" | "warn") => void
 ) {
   const esc = (t: unknown) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+  // 👷 El anticipo al personal descontado se resta de las filas de esa persona (lo que recibe en mano).
+  const porDescontar = new Map((r.anticipos_personal ?? []).filter((d) => d.descuento > 0).map((d) => [normNombre(d.nombre), d.descuento]));
+  const personasRecibo = r.personas.map((p) => {
+    const k = normNombre(p.nombre);
+    const d = Math.min(porDescontar.get(k) ?? 0, p.neto);
+    if (d <= 0) return p;
+    porDescontar.set(k, Math.round(((porDescontar.get(k) ?? 0) - d) * 100) / 100);
+    return { ...p, anticipos: Math.round((p.anticipos + d) * 100) / 100, neto: Math.round((p.neto - d) * 100) / 100 };
+  });
   const secciones = GRUPOS.map((g) => {
-    const filas = r.personas.filter((p) => p.grupo === g.id);
+    const filas = personasRecibo.filter((p) => p.grupo === g.id);
     if (filas.length === 0) return "";
     const sub = filas.reduce((a, p) => a + p.neto, 0);
     return `<h3>${g.icono} ${g.titulo} · ${money(sub)}</h3>
@@ -93,7 +107,8 @@ export function imprimirReciboSemana(
     <div class="p">Trabajo hasta el ${esc(fechaLarga(r.hasta))} · <span class="est">PAGADO ${esc(new Date(r.paid_at).toLocaleString("es-EC"))}</span></div>
     ${secciones}
     <div class="total"><span>TOTAL · ${r.totales.personas} persona(s)</span><span>${money(r.totales.neto)}</span></div>
-    <div class="nota">Ganado ${money(r.totales.ganado)}${r.totales.anticipos > 0 ? ` − anticipos ${money(r.totales.anticipos)}` : ""} = ${money(r.totales.neto)} pagados de caja.</div>
+    <div class="nota">Ganado ${money(r.totales.ganado)}${r.totales.anticipos > 0 ? ` − anticipos ${money(r.totales.anticipos)}` : ""}${(r.totales.descuento_anticipos ?? 0) > 0 ? ` − anticipos al personal ${money(r.totales.descuento_anticipos ?? 0)}` : ""} = ${money(r.totales.neto)} pagados de caja.</div>
+    ${(r.anticipos_personal ?? []).filter((d) => d.descuento > 0).map((d) => `<div class="nota">👷 ${esc(d.nombre)}: debía ${money(d.saldo)} de anticipo · se le descontó ${money(d.descuento)} · queda ${money(Math.max(0, d.saldo - d.descuento))}</div>`).join("")}
   </body></html>`;
   const w = ventanaDeImpresion("pago_semana");
   if (!w) { avisar("El navegador bloqueó la ventana del recibo. Permite ventanas emergentes.", "warn"); return; }
@@ -118,7 +133,9 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
   // Casillas (todos marcados) y días de los sueldos semanales; se reinician con cada vista nueva.
   const [fuera, setFuera] = useState<Set<string>>(new Set());
   const [dias, setDias] = useState<Record<string, string>>({});
-  useEffect(() => { setFuera(new Set()); setDias({}); }, [vista]);
+  // 👷 A quién NO se le descuenta su anticipo esta semana (por nombre, en mayúsculas).
+  const [sinDesc, setSinDesc] = useState<Set<string>>(new Set());
+  useEffect(() => { setFuera(new Set()); setDias({}); setSinDesc(new Set()); }, [vista]);
   const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
   const diasDe = (p: PersonaSemana) => {
     const d = Number(dias[p.staff_id ?? ""] ?? p.dias ?? p.registros);
@@ -127,12 +144,19 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
   const netoDe = (p: PersonaSemana) => (p.grupo === "sueldo" && p.pago_dia != null ? r2(p.pago_dia * diasDe(p)) : p.neto);
   const marcada = (p: PersonaSemana) => !fuera.has(claveDe(p)) && netoDe(p) > 0;
   const elegidas = vista ? vista.personas.filter(marcada) : [];
-  const totalElegido = r2(elegidas.reduce((a, p) => a + netoDe(p), 0));
+  // Mismo cálculo que el servidor: por persona, lo que debe hasta lo que cobra esta semana (si no se desmarcó).
+  const descuentos = (vista?.anticipos_personal ?? []).map((d) => {
+    const k = normNombre(d.nombre);
+    const cobra = r2(elegidas.filter((p) => normNombre(p.nombre) === k).reduce((a, p) => a + netoDe(p), 0));
+    return { ...d, k, cobra, descuento: sinDesc.has(k) ? 0 : r2(Math.min(d.saldo, Math.max(0, cobra))) };
+  }).filter((d) => d.cobra > 0);
+  const descuentoTotal = r2(descuentos.reduce((a, d) => a + d.descuento, 0));
+  const totalElegido = r2(elegidas.reduce((a, p) => a + netoDe(p), 0) - descuentoTotal);
   const alternar = (clave: string) => setFuera((cur) => { const n = new Set(cur); if (n.has(clave)) n.delete(clave); else n.add(clave); return n; });
   const eleccion = (): EleccionSemana => {
     const d: Record<string, number> = {};
     for (const p of vista?.personas ?? []) if (p.grupo === "sueldo" && p.staff_id) d[p.staff_id] = diasDe(p);
-    return { excluir: [...fuera], dias: d, neto: totalElegido };
+    return { excluir: [...fuera], dias: d, neto: totalElegido, sin_descuento: [...sinDesc] };
   };
 
   if (!vista && !cargando) return null;
@@ -170,7 +194,7 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
           <div className="semana-kpis">
             <div><span>Personas</span><b>{vista.totales.personas}</b></div>
             <div><span>Ganaron</span><b>{money(vista.totales.ganado)}</b></div>
-            <div><span>Anticipos</span><b className={vista.totales.anticipos > 0 ? "neg" : undefined}>{vista.totales.anticipos > 0 ? `−${money(vista.totales.anticipos)}` : "—"}</b></div>
+            <div><span>Anticipos</span><b className={vista.totales.anticipos + (vista.totales.descuento_anticipos ?? 0) > 0 ? "neg" : undefined}>{vista.totales.anticipos + (vista.totales.descuento_anticipos ?? 0) > 0 ? `−${money(vista.totales.anticipos + (vista.totales.descuento_anticipos ?? 0))}` : "—"}</b></div>
             <div className="semana-kpi-total"><span>A pagar de caja</span><b>{money(vista.totales.neto)}</b></div>
           </div>
           {vista.posterior.ganado > 0.004 && <p className="semana-aviso semana-aviso--info">ℹ️ {money(vista.posterior.ganado)} trabajados después del {fechaCorta(vista.hasta)} quedan pendientes para la próxima semana.</p>}
@@ -221,6 +245,25 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
                 );
               })}
             </div>
+            {descuentos.length > 0 && (
+              <div className="semana-grupo">
+                <div className="semana-grupo-head">
+                  <span>👷 Anticipos al personal (se descuentan del pago)</span>
+                  <b className="neg">{descuentoTotal > 0 ? `−${money(descuentoTotal)}` : "—"}</b>
+                </div>
+                {descuentos.map((d) => (
+                  <div key={d.k} className={`semana-fila${d.descuento > 0 ? "" : " semana-fila--fuera"}`}>
+                    <span className="semana-check">
+                      <input type="checkbox" aria-label={`Descontar el anticipo de ${d.nombre}`} checked={!sinDesc.has(d.k)}
+                        onChange={() => setSinDesc((cur) => { const n = new Set(cur); if (n.has(d.k)) n.delete(d.k); else n.add(d.k); return n; })} />
+                      <span>{d.nombre}<small> · debe {money(d.saldo)}{d.descuento > 0 && d.descuento < d.saldo ? ` · queda ${money(r2(d.saldo - d.descuento))}` : ""}</small>
+                        {d.descuento <= 0 && <small className="muted"> · esta semana no se le descuenta</small>}</span>
+                    </span>
+                    <b className="neg">{d.descuento > 0 ? `−${money(d.descuento)}` : "—"}</b>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="semana-total"><span>Total a pagar · {new Set(elegidas.map((p) => p.nombre)).size} persona(s)</span><b>{money(totalElegido)}</b></div>
             <p className="muted" style={{ fontSize: 12, margin: "8px 0 12px" }}>Sale de la caja abierta y se imprime un recibo con espacio para la firma de cada persona. Si algo cambia mientras confirmas, no se paga nada y se te avisa.</p>
             {error && <div className="alertBox" role="alert" style={{ marginBottom: 10 }}>{error} <button type="button" className="hoy-link" onClick={() => { setAbierto(false); onHasta(hasta); }}>Volver a revisar</button></div>}

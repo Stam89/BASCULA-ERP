@@ -5801,7 +5801,8 @@ export function App() {
       cash_register_id: registerId,
       confirmar_neto: eleccion.neto,
       excluir: eleccion.excluir,
-      dias: eleccion.dias
+      dias: eleccion.dias,
+      sin_descuento: eleccion.sin_descuento
     });
     addToast(`Semana pagada: ${money(r.totales.neto)} a ${r.totales.personas} persona(s)`, "success");
     imprimirReciboSemana(r, { nombre: appSettings.business_name, subtitulo: [appSettings.business_subtitle, appSettings.ruc && `RUC: ${appSettings.ruc}`].filter(Boolean).join(" · ") }, addToast);

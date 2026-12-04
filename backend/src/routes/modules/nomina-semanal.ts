@@ -25,6 +25,7 @@ const FECHA = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const SIN_LIMITE = "2999-12-31";
 const DESDE_SIEMPRE = "2000-01-01";
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const normNombre = (s: string) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 
 export type PersonaSemana = {
   grupo: "planta" | "cuadrilla" | "bajada" | "sueldo";
@@ -47,9 +48,13 @@ export type PersonaSemana = {
  *  `bajada` a secas (versión vieja de la pantalla) sigue dejando fuera toda la bajada. */
 export const claveSemana = (grupo: PersonaSemana["grupo"], rol: string, nombre: string) => `${grupo}|${rol}|${nombre}`;
 export const ROL_BAJADA = "BAJADA DE CARRO";
+/** 👷 Anticipo al personal (Por Cobrar) que se descuenta del pago de la semana (dueño 2026-12-04). */
+export type DescuentoAnticipo = { nombre: string; saldo: number; descuento: number };
 export type ResumenSemana = {
   personas: PersonaSemana[];
-  totales: { ganado: number; anticipos: number; neto: number; personas: number };
+  /** Anticipos al personal de quien cobra esta semana: lo que debe y lo que se le descuenta. */
+  anticipos_personal: DescuentoAnticipo[];
+  totales: { ganado: number; anticipos: number; neto: number; personas: number; descuento_anticipos: number };
   bajada: Awaited<ReturnType<typeof pagarBajadasPendientes>>;
 };
 
@@ -72,6 +77,8 @@ export async function procesarSemana(
     dias?: Record<string, number>;
     /** Matriz: dueña de los sueldos semanales. */
     matrizId?: string | null;
+    /** Nombres a los que esta semana NO se les descuenta su anticipo al personal. */
+    sinDescuento?: string[];
   },
   ejecutar: boolean
 ): Promise<ResumenSemana> {
@@ -151,10 +158,65 @@ export async function procesarSemana(
     }
   }
 
+  // 👷 Anticipos al personal (Por Cobrar › Anticipos al personal, de la Matriz) de quien cobra: se descuentan de su
+  // pago hasta lo que gana esta semana (lo más viejo primero). El pago sale completo como mano de obra y el descuento
+  // entra como cobro de su anticipo, así la gaveta mueve solo la diferencia y el anticipo baja en Por Cobrar.
+  const anticiposPersonal: DescuentoAnticipo[] = [];
+  const sinDesc = new Set((p.sinDescuento ?? []).map(normNombre));
+  if (p.matrizId) {
+    const netoPorNombre = new Map<string, { nombre: string; neto: number }>();
+    for (const x of personas) {
+      if (fuera.has(x.clave)) continue;
+      const k = normNombre(x.nombre);
+      const cur = netoPorNombre.get(k) ?? { nombre: x.nombre, neto: 0 };
+      cur.neto = r2(cur.neto + x.neto);
+      netoPorNombre.set(k, cur);
+    }
+    if (netoPorNombre.size) {
+      const deudas = (await client.query(
+        `SELECT ar.id, ar.balance::float AS balance, upper(regexp_replace(btrim(c.full_name), '\\s+', ' ', 'g')) AS k
+           FROM accounts_receivable ar JOIN customers c ON c.id = ar.customer_id
+          WHERE ar.accionista_id = $1 AND ar.reference_type = 'anticipo_personal' AND ar.balance > 0.004
+            AND ar.status NOT IN ('PAID', 'CANCELLED')
+            AND upper(regexp_replace(btrim(c.full_name), '\\s+', ' ', 'g')) = ANY($2::text[])
+          ORDER BY ar.created_at ${ejecutar ? "FOR UPDATE OF ar" : ""}`,
+        [p.matrizId, [...netoPorNombre.keys()]]
+      )).rows as Array<{ id: string; balance: number; k: string }>;
+      for (const [k, w] of netoPorNombre) {
+        const suyas = deudas.filter((d) => d.k === k);
+        const saldo = r2(suyas.reduce((a, d) => a + d.balance, 0));
+        if (saldo <= 0.004) continue;
+        const descuento = sinDesc.has(k) ? 0 : r2(Math.min(saldo, Math.max(0, w.neto)));
+        anticiposPersonal.push({ nombre: w.nombre, saldo, descuento });
+        if (!ejecutar || descuento <= 0.004) continue;
+        let resto = descuento;
+        for (const d of suyas) {
+          if (resto <= 0.004) break;
+          const toma = r2(Math.min(resto, d.balance));
+          const nuevo = r2(d.balance - toma);
+          await client.query(
+            "UPDATE accounts_receivable SET balance = $2, status = (CASE WHEN $2::numeric < 0.01 THEN 'PAID' ELSE 'PARTIAL' END)::document_status WHERE id = $1",
+            [d.id, nuevo]
+          );
+          await client.query(
+            `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by)
+             VALUES ($1, 'INCOME', 'COBRO_CREDITO', 'accounts_receivable', $2, $3, $4, $5)`,
+            [p.cashRegisterId, d.id, toma, `Descuento de nómina · anticipo al personal de ${w.nombre}`, p.userId]
+          );
+          resto = r2(resto - toma);
+        }
+      }
+    }
+  }
+  const descuentoTotal = r2(anticiposPersonal.reduce((a, x) => a + x.descuento, 0));
   const suma = (k: "ganado" | "anticipos" | "neto") => r2(personas.reduce((a, x) => a + x[k], 0));
   return {
     personas,
-    totales: { ganado: suma("ganado"), anticipos: suma("anticipos"), neto: suma("neto"), personas: new Set(personas.map((x) => x.nombre)).size },
+    anticipos_personal: anticiposPersonal,
+    totales: {
+      ganado: suma("ganado"), anticipos: suma("anticipos"), neto: r2(suma("neto") - descuentoTotal),
+      personas: new Set(personas.map((x) => x.nombre)).size, descuento_anticipos: descuentoTotal
+    },
     bajada
   };
 }
@@ -188,6 +250,7 @@ nominaSemanalRouter.get("/vista", asyncRoute(async (req, res) => {
     hasta,
     hasta_sugerido: sugerido,
     personas: out.corte.personas,
+    anticipos_personal: out.corte.anticipos_personal,
     totales: out.corte.totales,
     // Lo trabajado DESPUÉS del corte no entra: queda pendiente para la próxima semana.
     posterior: { ganado: r2(Math.max(0, out.todo.totales.ganado - out.corte.totales.ganado)) },
@@ -207,7 +270,8 @@ nominaSemanalRouter.post("/pagar", asyncRoute(async (req, res) => {
     confirmar_neto: z.number().min(0),
     // Casillas: a quién NO se le paga hoy (queda pendiente) y días de cada sueldo semanal.
     excluir: z.array(z.string().max(300)).max(200).optional().default([]),
-    dias: z.record(z.string().uuid(), z.number().min(0).max(7)).optional().default({})
+    dias: z.record(z.string().uuid(), z.number().min(0).max(7)).optional().default({}),
+    sin_descuento: z.array(z.string().max(200)).max(200).optional().default([])
   }).parse(req.body);
   const r = req as AuthenticatedRequest;
   const accionistaId = await exigirMatriz(r);
@@ -222,7 +286,8 @@ nominaSemanalRouter.post("/pagar", asyncRoute(async (req, res) => {
     await avisarSobregiro(client, body.cash_register_id, body.confirmar_neto, req);
 
     const resumen = await procesarSemana(client, {
-      hasta: body.hasta, cashRegisterId: body.cash_register_id, userId, excluir: body.excluir, dias: body.dias, matrizId: accionistaId
+      hasta: body.hasta, cashRegisterId: body.cash_register_id, userId, excluir: body.excluir, dias: body.dias, matrizId: accionistaId,
+      sinDescuento: body.sin_descuento
     }, true);
     if (resumen.personas.length === 0) throw new ApiError(400, "No hay nada que pagar: marca al menos a una persona.");
     if (Math.abs(resumen.totales.neto - body.confirmar_neto) > 0.009) {
