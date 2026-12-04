@@ -3,6 +3,9 @@
 Actualizado: 2026-12-04
 
 ## ▶ 04/12 · Órdenes del dueño
+- Nómina › «Pagar la semana» descuenta los ANTICIPOS AL PERSONAL (Por Cobrar, de la Matriz) por NOMBRE igual al de la nómina: hasta lo que cobra, lo más viejo primero; casilla para no descontar; en el recibo. La gaveta mueve solo la diferencia (egreso de mano de obra completo + ingreso COBRO_CREDITO del anticipo). El «Pagar» suelto por persona NO descuenta.
+- Socios: renombrar (Config › Accionistas registrados › Editar) usa `services/renombrar-socio.ts`: cambia campo_clientes/campo_cxp/campo_partes (Transporte reconoce al socio POR NOMBRE), tarifario, saldos iniciales y textos guardados; protege nombres de personas que lo contienen (STALYN MARIN). audit_logs no se toca. cajaDiaLeer.ts aún reconoce «op staly…/rovinson» escrito en la hoja.
+- FELIPE SALTOS $360: categoría FOMENTOS (no es gasto) con respaldo `respaldo-bascula_erp-20261204-1103.dump`.
 - Recalentado: a los socios NO se les cobra; al cliente externo lo mismo que una secada (tarifa Secado granel/saco según el empaque de salida). Ya no hay tarifa aparte en Config (la columna `recalentado_servicio_per_qq` queda sin uso). Probado en la copia 16/16.
 - Sacos: mínimo 200 en todas las marcas (ISABELA mantiene 1000/500). Respaldo antes: `respaldo-bascula_erp-20261204-0833.dump`. Varias ya están debajo (Oso 10 LB, Lira Azul 25, Saco Negro, Saco Usado, etc.): avisarán en la próxima salida.
 - ROVINSON polvillo −12.35: dejarlo así hasta que ROVINSON tenga arroz y devuelva ese polvillo.
