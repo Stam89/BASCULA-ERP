@@ -232,7 +232,7 @@ export function construirTareas(d: DatosHoy): TareaHoy[] {
       key: "integridad", nivel: "urgente", icono: "🩺",
       titulo: `${plural(n, "control de integridad falla", "controles de integridad fallan")}`,
       detalle: `${d.integridad.nombres.slice(0, 2).join(" · ")}${n > 2 ? ` · y ${n - 2} más` : ""}. Algo no cuadra entre módulos: revísalo antes de seguir.`,
-      tab: "Configuracion", sub: "integridad", accion: "Ver controles"
+      tab: "Configuracion", sub: "integridad", accion: "Ir a corregir"
     });
   }
 

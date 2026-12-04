@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiGet } from "../api";
+import { destinoDeHallazgo } from "./integridadDestino";
 
 // 🩺 Configuración → Estado del sistema → «Control de integridad».
 // Revisa que los módulos estén bien conectados entre sí (caja ↔ cuentas ↔ liquidaciones ↔ inventario ↔
@@ -8,7 +9,7 @@ import { apiGet } from "../api";
 type Hallazgo = { regla: string; modulo: string; total?: number; filas?: Array<Record<string, unknown>>; error?: string };
 type Resultado = { reglas: number; hallazgos: Hallazgo[]; revisado_at: string; ms: number; ok: boolean };
 
-export function ControlIntegridad({ avisar }: { avisar: (msg: string, tipo?: "success" | "error" | "warn") => void }) {
+export function ControlIntegridad({ avisar, onIr }: { avisar: (msg: string, tipo?: "success" | "error" | "warn") => void; onIr?: (tab: string, sub?: string) => void }) {
   const [r, setR] = useState<Resultado | null>(null);
   const [cargando, setCargando] = useState(false);
 
@@ -43,16 +44,35 @@ export function ControlIntegridad({ avisar }: { avisar: (msg: string, tipo?: "su
       {fallas.length > 0 && (
         <div style={{ display: "grid", gap: 8 }}>
           <p style={{ margin: 0, padding: "8px 12px", borderRadius: 8, background: "#fee2e2", color: "#b91c1c", fontWeight: 700 }}>
-            ⚠️ {fallas.length} de {r!.reglas} controles fallan. Avisa a quien te da soporte con este detalle antes de seguir registrando lo relacionado.
+            ⚠️ {fallas.length} de {r!.reglas} controles fallan. Toca «Ir a corregir →» para abrir la pantalla donde está el problema.
           </p>
-          {fallas.map((h) => (
-            <details key={h.regla} style={{ border: "1px solid #fecaca", borderRadius: 8, padding: "6px 10px", background: "#fff7f7" }}>
-              <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-                <span className="chip" style={{ marginRight: 6 }}>{h.modulo}</span>{h.regla} <span className="muted">({h.total} caso{h.total === 1 ? "" : "s"})</span>
-              </summary>
-              <pre style={{ margin: "6px 0 0", fontSize: 11.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(h.filas, null, 1)}</pre>
-            </details>
-          ))}
+          {fallas.map((h) => {
+            const d = destinoDeHallazgo(h);
+            const filas = h.filas ?? [];
+            const cols = filas.length ? Object.keys(filas[0]) : [];
+            return (
+              <details key={h.regla} open={fallas.length === 1} style={{ border: "1px solid #fecaca", borderRadius: 8, padding: "6px 10px", background: "#fff7f7" }}>
+                <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+                  <span className="chip" style={{ marginRight: 6 }}>{h.modulo}</span>{h.regla} <span className="muted">({h.total} caso{h.total === 1 ? "" : "s"})</span>
+                </summary>
+                {onIr && d.sub !== "integridad" && (
+                  <button type="button" style={{ margin: "8px 0 4px" }} onClick={() => onIr(d.tab, d.sub)}>
+                    Ir a corregir → {d.etiqueta}
+                  </button>
+                )}
+                {cols.length > 0 && (
+                  <div style={{ overflowX: "auto", marginTop: 6 }}>
+                    <table style={{ fontSize: 12, borderCollapse: "collapse", minWidth: "100%" }}>
+                      <thead><tr>{cols.map((c) => <th key={c} style={{ textAlign: "left", padding: "3px 6px", borderBottom: "1px solid #fecaca", whiteSpace: "nowrap" }}>{c.replace(/_/g, " ")}</th>)}</tr></thead>
+                      <tbody>{filas.map((f, i) => (
+                        <tr key={i}>{cols.map((c) => <td key={c} style={{ padding: "3px 6px", borderBottom: "1px solid #fde2e2", overflowWrap: "anywhere" }}>{f[c] == null ? "—" : typeof f[c] === "object" ? JSON.stringify(f[c]) : String(f[c])}</td>)}</tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                )}
+              </details>
+            );
+          })}
         </div>
       )}
       {sinCorrer.length > 0 && (

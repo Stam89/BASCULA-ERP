@@ -65,6 +65,7 @@ import { AccesoRemoto } from "./components/AccesoRemoto";
 import { CambiarClaveModal } from "./components/CambiarClave";
 import { EliminarFomentosModal } from "./components/EliminarFomentos";
 import { HoyPanel, type TareaHoy } from "./components/HoyPanel";
+import { destinoDeHallazgo, type HallazgoBase } from "./components/integridadDestino";
 import { BuscadorGlobal, type Filtro } from "./components/BuscadorGlobal";
 import { ContarBilletes, conteoParaEnviar, totalDeConteo, type Conteo } from "./components/ContarBilletes";
 import { PagarSemana, imprimirReciboSemana, type EleccionSemana, type SemanaVista, type SemanaPagada } from "./components/PagarSemana";
@@ -5846,9 +5847,21 @@ export function App() {
     if (tab === "Caja de Campo") { abrirCampo(sub); return; }
     if (tab === "Por Pagar" && sub === "prestamos") { irATab("Por Pagar"); setTimeout(() => setPrestamosFoco(Date.now()), 150); return; }
     if (tab === "Configuracion" && sub === "puesta") { irAConfig("✅ Puesta en marcha"); return; }
-    if (tab === "Configuracion" && sub === "integridad") { irAConfig("Estado del sistema"); return; }
+    if (tab === "Configuracion" && sub === "integridad") { irAProblemaIntegridad().catch(() => irAConfig("Estado del sistema")); return; }
+    if (sub?.startsWith("cfg:")) { irAConfig(sub.slice(4)); return; }
     if (tab === "Caja" && sub === "venta_detalle") { irATab("Caja"); setCajaSubTab("venta_detalle"); return; }
     irATab(tab as typeof activeTab);
+  }
+  // 🩺 El aviso de integridad lleva DIRECTO a la pantalla del primer control que falla (dueño 2026-12-04);
+  // si hay varios, avisa cuáles quedan y que el detalle está en Configuración › Estado del sistema.
+  async function irAProblemaIntegridad() {
+    const r = await apiGet<{ hallazgos: Array<HallazgoBase & { total?: number; error?: string }> }>("/integridad");
+    const fallas = r.hallazgos.filter((h) => !h.error);
+    if (fallas.length === 0) { addToast("✅ Ya no hay controles de integridad fallando", "success"); return; }
+    const d = destinoDeHallazgo(fallas[0]);
+    if (d.sub === "integridad") { irAConfig("Estado del sistema"); return; }
+    irADestino(d.tab, d.sub);
+    addToast(`🩺 ${fallas[0].regla}${fallas[0].total ? ` (${fallas[0].total} caso${fallas[0].total === 1 ? "" : "s"})` : ""}${fallas.length > 1 ? ` · y ${fallas.length - 1} control(es) más: ver Configuración › Estado del sistema` : ""}`, "warn");
   }
   // Cada tarea de «Hoy» lleva a la pantalla donde se resuelve.
   function irAHoy(t: TareaHoy) { irADestino(t.tab, t.sub); }
@@ -28293,7 +28306,7 @@ Motivo (obligatorio):`, ""));
                     { titulo: "Usuarios", estado: "ok", detalle: `${usuariosActivos} activos de ${adminUsers.length}` },
                     { titulo: "Socios", estado: "ok", detalle: `${accionistasActivos} activos de ${adminAccionistas.length}` }
                   ]}>
-                  {isAdmin && <ControlIntegridad avisar={addToast} />}
+                  {isAdmin && <ControlIntegridad avisar={addToast} onIr={(tab, sub) => irADestino(tab, sub)} />}
                   {isAdmin && <BasculaDevicesPanel avisar={addToast} />}
                 </EstadoSistema>
               );
