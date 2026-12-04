@@ -2065,14 +2065,21 @@ async function resolveRecalentadoTendalActivity(client: PoolClient, accionistaId
 // «Recalentado ($ x QQ)»; en 0 no se cobra (el dueño todavía no la sabe). Una vez por recalentado, a la Matriz.
 async function cobrarRecalentadoServicio(client: PoolClient, dryingReportId: string): Promise<void> {
   const row = (await client.query(
-    `SELECT d.status, d.dry_method, d.total_quintals::float AS qq, l.lot_code, l.operation_type, l.is_maquila, l.farmer_id, l.accionista_id
+    `SELECT d.status, d.dry_method, d.botada_empaque, d.recepcion_empaque, d.total_quintals::float AS qq,
+            l.lot_code, l.operation_type, l.is_maquila, l.farmer_id, l.accionista_id
        FROM drying_tunnel_reports d JOIN lots l ON l.id = d.lot_id WHERE d.id = $1 AND d.recalentado`, [dryingReportId]
   )).rows[0];
   if (!row || String(row.status) !== "COMPLETED") return;
-  if (normalizeDryingOperationType(row.operation_type, Boolean(row.is_maquila)) === "COMPRA") return; // arroz propio: no hay a quién cobrar
+  // Dueño 2026-12-04: a los SOCIOS no se les cobra (su arroz propio); al cliente EXTERNO, lo mismo que una secada.
+  if (normalizeDryingOperationType(row.operation_type, Boolean(row.is_maquila)) === "COMPRA") return;
   const dup = await client.query("SELECT 1 FROM accounts_receivable WHERE reference_type = 'recalentado_service' AND reference_id = $1 LIMIT 1", [dryingReportId]);
   if (dup.rowCount) return;
-  const rate = Number((await getRates(client, row.accionista_id ?? null)).recalentado_servicio_per_qq ?? 0);
+  const rates = await getRates(client, row.accionista_id ?? null);
+  const esTendalR = String(row.dry_method ?? "").toUpperCase() === "TENDAL";
+  const enSaco = String((esTendalR ? row.recepcion_empaque : row.botada_empaque) ?? "").toUpperCase() === "SACOS";
+  const rateGranel = Number(rates.secado_servicio_per_qq ?? 0);
+  const rateSaco = Number(rates.secado_servicio_saco_per_qq ?? 0);
+  const rate = enSaco && rateSaco > 0 ? rateSaco : rateGranel;
   const qq = round2(Number(row.qq) || 0);
   if (rate <= 0 || qq <= 0) return;
   const monto = round2(qq * rate);
