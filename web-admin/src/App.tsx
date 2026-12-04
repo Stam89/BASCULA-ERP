@@ -25644,6 +25644,7 @@ Motivo (obligatorio):`, ""));
               avisar={(m, t) => addToast(m, t)}
               onCambio={() => { const id = dashboard.current_cash_register?.id; if (id) refreshCaja(id).catch(() => undefined); }}
               foco={prestamosFoco}
+              socios={accionistas.filter((a) => a.id !== activeAccionistaId).map((a) => ({ id: a.id, name: a.name }))}
             />}
 
             {detalleGrupo && (

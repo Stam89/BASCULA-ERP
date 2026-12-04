@@ -49,8 +49,10 @@ const FORM_VACIO = {
   tasa: "", cuota: "", otros: "", medio: "BANCO" as Medio
 };
 
-export function PrestamosBancarios({ cajaAbiertaId, cajaMixta, puedeEditar, puedeAnular, avisar, onCambio, foco }: {
+export function PrestamosBancarios({ cajaAbiertaId, cajaMixta, puedeEditar, puedeAnular, avisar, onCambio, foco, socios = [] }: {
   cajaAbiertaId: string | null;
+  /** 🤝 Otros accionistas que pueden pagar la cuota con su caja (el dueño del préstamo les queda debiendo). */
+  socios?: Array<{ id: string; name: string }>;
   cajaMixta: boolean;
   puedeEditar: boolean;
   puedeAnular: boolean;
@@ -67,7 +69,7 @@ export function PrestamosBancarios({ cajaAbiertaId, cajaMixta, puedeEditar, pued
   const [tasaCalc, setTasaCalc] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [detalle, setDetalle] = useState<(Prestamo & { cuotas: Cuota[] }) | null>(null);
-  const [pago, setPago] = useState<{ p: Prestamo; c: Cuota; interes: string; otros: string; medio: Medio } | null>(null);
+  const [pago, setPago] = useState<{ p: Prestamo; c: Cuota; interes: string; otros: string; medio: Medio; quien: string } | null>(null);
   const [editar, setEditar] = useState<{ p: Prestamo; c: Cuota; fecha: string; capital: string; interes: string; otros: string } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
 
@@ -122,22 +124,27 @@ export function PrestamosBancarios({ cajaAbiertaId, cajaMixta, puedeEditar, pued
 
   // ── Pagar / corregir / anular ──
   async function abrirPago(p: Prestamo, cuotaId?: string | null) {
-    if (!cajaAbiertaId) { avisar("Abre la caja para registrar el pago de la cuota.", "error"); return; }
+    if (!cajaAbiertaId && socios.length === 0) { avisar("Abre la caja para registrar el pago de la cuota.", "error"); return; }
     try {
       const d = detalle?.id === p.id ? detalle : await apiGet<Prestamo & { cuotas: Cuota[] }>(`/prestamos/${p.id}`);
       const c = d.cuotas.find((x) => x.id === (cuotaId ?? p.proxima_id)) ?? d.cuotas.find((x) => x.estado === "PENDIENTE");
       if (!c) { avisar("Ese préstamo no tiene cuotas pendientes.", "warn"); return; }
-      setPago({ p, c, interes: c.interes.toFixed(2), otros: c.otros.toFixed(2), medio: "BANCO" });
+      setPago({ p, c, interes: c.interes.toFixed(2), otros: c.otros.toFixed(2), medio: "BANCO", quien: "" });
     } catch (e) { avisar((e as Error).message, "error"); }
   }
   async function confirmarPago() {
-    if (!pago || !cajaAbiertaId) return;
+    if (!pago) return;
+    const otro = socios.find((x) => x.id === pago.quien);
+    if (!otro && !cajaAbiertaId) { avisar("Abre la caja para registrar el pago de la cuota.", "error"); return; }
     setBusy(true);
     try {
-      const r = await apiPost<{ pagado: number; prestamo_pagado: boolean; cuotas_pendientes: number }>(`/prestamos/${pago.p.id}/cuotas/${pago.c.id}/pagar`, {
-        cash_register_id: cajaAbiertaId, interes: num(pago.interes) || 0, otros: num(pago.otros) || 0, ...(cajaMixta ? { medio_pago: pago.medio } : {})
-      });
-      avisar(r.prestamo_pagado ? `Cuota pagada (${money(r.pagado)}). ¡Préstamo ${pago.p.banco} terminado de pagar!` : `Cuota ${pago.c.numero} pagada (${money(r.pagado)}). Quedan ${r.cuotas_pendientes}.`, "success");
+      const r = await apiPost<{ pagado: number; prestamo_pagado: boolean; cuotas_pendientes: number; pago_socio: string | null; descontado: number; deuda_entre_socios: number }>(`/prestamos/${pago.p.id}/cuotas/${pago.c.id}/pagar`, otro
+        ? { pagado_por: otro.id, interes: num(pago.interes) || 0, otros: num(pago.otros) || 0, medio_pago: pago.medio }
+        : { cash_register_id: cajaAbiertaId, interes: num(pago.interes) || 0, otros: num(pago.otros) || 0, ...(cajaMixta ? { medio_pago: pago.medio } : {}) });
+      if (r.pago_socio) avisar(`🤝 ${r.pago_socio} pagó la cuota ${pago.c.numero} (${money(r.pagado)})` +
+        (r.descontado > 0.005 ? ` · bajó ${money(r.descontado)} de lo que te debía` : "") +
+        (r.deuda_entre_socios > 0.005 ? ` · le debes ${money(r.deuda_entre_socios)}` : "") + ".", "success");
+      else avisar(r.prestamo_pagado ? `Cuota pagada (${money(r.pagado)}). ¡Préstamo ${pago.p.banco} terminado de pagar!` : `Cuota ${pago.c.numero} pagada (${money(r.pagado)}). Quedan ${r.cuotas_pendientes}.`, "success");
       const id = pago.p.id;
       setPago(null);
       await refrescarTodo(detalle?.id === id ? id : undefined);
@@ -380,8 +387,18 @@ export function PrestamosBancarios({ cajaAbiertaId, cajaMixta, puedeEditar, pued
                 <span>Seguro u otros</span><input type="number" step="0.01" min="0" value={pago.otros} onChange={(e) => setPago({ ...pago, otros: e.target.value })} />
                 <span className="prest__pagoTotal">Total que cobra el banco</span><strong className="num prest__pagoTotal">{money(total)}</strong>
               </div>
-              {cajaMixta && <SelectorMedio value={pago.medio} onChange={(m) => setPago({ ...pago, medio: m })} pregunta="¿Salió del banco o en efectivo?" />}
-              <p className="muted" style={{ fontSize: 12, margin: "8px 0 12px" }}>Si el banco cobró otro interés, cámbialo aquí. Sale de la caja abierta.</p>
+              {socios.length > 0 && (
+                <label style={{ display: "block", margin: "8px 0" }}><span>¿Quién pagó?</span>
+                  <select value={pago.quien} onChange={(e) => setPago({ ...pago, quien: e.target.value })}>
+                    <option value="">De esta caja</option>
+                    {socios.map((x) => <option key={x.id} value={x.id}>🤝 La pagó {x.name} (de su caja)</option>)}
+                  </select>
+                </label>
+              )}
+              {(cajaMixta || pago.quien) && <SelectorMedio value={pago.medio} onChange={(m) => setPago({ ...pago, medio: m })} pregunta="¿Salió del banco o en efectivo?" />}
+              <p className="muted" style={{ fontSize: 12, margin: "8px 0 12px" }}>{pago.quien
+                ? `Sale de la caja de ${socios.find((x) => x.id === pago.quien)?.name ?? "ese socio"}. Primero baja lo que te debía y el resto se lo quedas debiendo. El interés sigue siendo tu gasto.`
+                : "Si el banco cobró otro interés, cámbialo aquí. Sale de la caja abierta."}</p>
               <div className="buttonRow" style={{ justifyContent: "flex-end" }}>
                 <button type="button" disabled={busy} onClick={() => setPago(null)}>Cancelar</button>
                 <button type="button" className="primary" disabled={busy || !(total > 0)} onClick={confirmarPago}>💵 Pagar {money(total)}</button>

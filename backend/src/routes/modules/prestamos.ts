@@ -8,6 +8,8 @@ import { ApiError } from "../../http/error-handler.js";
 import { requirePermiso, type AuthenticatedRequest } from "../../auth/require-auth.js";
 import { avisarSobregiro, medioParaCaja } from "../../services/caja.js";
 import { generarTablaCuotas } from "../../services/prestamos.js";
+import { bajarDeudasDe, crearDeudaEntreSocios } from "../../services/entre-socios.js";
+import { dinero, notificar } from "../../services/notificaciones.js";
 
 // 🏦 PRÉSTAMOS BANCARIOS del accionista activo (Por Pagar › Préstamos del banco).
 //  · Cada préstamo tiene su banco, su día de cobro y su TABLA DE CUOTAS (fecha, capital, interés, otros cargos).
@@ -201,9 +203,14 @@ prestamosRouter.put("/:id/cuotas/:cuotaId", asyncRoute(async (req, res) => {
 
 // Pagar una cuota: UN egreso en la caja abierta. El interés y los otros cargos se pueden ajustar a lo que de verdad
 // cobró el banco; el capital es el de la cuota (si el banco cambió el capital, corrige primero la cuota).
+// 🤝 «La pagó otro socio» (dueño 2026-12-03): con `pagado_por` la plata sale de la caja abierta de ESE socio
+// (PAGO_POR_SOCIO, por_cuenta_de = dueño del préstamo). La cuota queda pagada y su interés sigue siendo gasto financiero
+// del dueño del préstamo; primero baja lo que ese socio le debía al dueño y el resto queda como deuda del dueño con el
+// socio (como «Préstamo a una persona»). Anular el egreso en Caja deja la cuota pendiente y deshace la deuda.
 prestamosRouter.post("/:id/cuotas/:cuotaId/pagar", asyncRoute(async (req, res) => {
   const body = z.object({
-    cash_register_id: z.string().uuid(),
+    cash_register_id: z.string().uuid().optional(),
+    pagado_por: z.string().uuid().optional(),
     interes: z.coerce.number().min(0).optional(),
     otros: z.coerce.number().min(0).optional(),
     medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional()
@@ -216,11 +223,29 @@ prestamosRouter.post("/:id/cuotas/:cuotaId/pagar", asyncRoute(async (req, res) =
     const q = (await client.query("SELECT * FROM prestamo_cuotas WHERE id = $1 AND prestamo_id = $2 FOR UPDATE", [req.params.cuotaId, p.id])).rows[0];
     if (!q) throw new ApiError(404, "Cuota no encontrada.");
     if (q.estado !== "PENDIENTE") throw new ApiError(409, `La cuota ${q.numero} ya está pagada.`);
-    const caja = (await client.query(
-      "SELECT id, status, tipo FROM cash_registers WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [body.cash_register_id, acc]
-    )).rows[0];
-    if (!caja) throw new ApiError(404, "Caja no disponible para el accionista activo.");
-    if (caja.status !== "OPEN") throw new ApiError(409, "La caja no está abierta.");
+    const otroId = body.pagado_por && body.pagado_por !== acc ? body.pagado_por : null;
+    const dueno = (await client.query("SELECT id, name FROM accionistas WHERE id = $1", [acc])).rows[0] as { id: string; name: string };
+    let socio: { id: string; name: string } | null = null;
+    let caja: { id: string; status: string; tipo: string } | undefined;
+    if (otroId) {
+      socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1 AND is_active = true", [otroId])).rows[0] ?? null;
+      if (!socio) throw new ApiError(404, "El socio que pagó no existe o está inactivo.");
+      if (user?.role_name !== "ADMINISTRADOR") {
+        const acceso = await client.query("SELECT 1 FROM user_accionistas WHERE user_id = $1 AND accionista_id = $2", [user?.id ?? null, socio.id]);
+        if (!acceso.rowCount) throw new ApiError(403, `No tienes acceso a la caja de ${socio.name}.`);
+      }
+      caja = (await client.query(
+        "SELECT id, status, tipo FROM cash_registers WHERE accionista_id = $1 AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1 FOR UPDATE", [socio.id]
+      )).rows[0];
+      if (!caja) throw new ApiError(409, `${socio.name} no tiene la caja abierta: ábrela para registrar la plata que sale.`);
+    } else {
+      if (!body.cash_register_id) throw new ApiError(400, "Abre la caja para registrar el pago de la cuota.");
+      caja = (await client.query(
+        "SELECT id, status, tipo FROM cash_registers WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [body.cash_register_id, acc]
+      )).rows[0];
+      if (!caja) throw new ApiError(404, "Caja no disponible para el accionista activo.");
+      if (caja.status !== "OPEN") throw new ApiError(409, "La caja no está abierta.");
+    }
 
     const capital = r2(Number(q.capital));
     const interes = r2(body.interes ?? Number(q.interes));
@@ -229,20 +254,40 @@ prestamosRouter.post("/:id/cuotas/:cuotaId/pagar", asyncRoute(async (req, res) =
     if (!(total > 0)) throw new ApiError(400, "La cuota no tiene valor a pagar.");
     await avisarSobregiro(client, caja.id, total, req);
     const totalCuotas = Number((await client.query("SELECT count(*)::int AS n FROM prestamo_cuotas WHERE prestamo_id = $1", [p.id])).rows[0].n);
+    const detalleCuota = `Cuota ${q.numero}/${totalCuotas} préstamo ${p.banco}${p.numero ? ` N.º ${p.numero}` : ""} · capital $${capital.toFixed(2)} + interés $${interes.toFixed(2)}${otros > 0 ? ` + otros $${otros.toFixed(2)}` : ""}`;
+    const medio = medioParaCaja(caja.tipo, body.medio_pago ?? "BANCO");
     const mov = (await client.query(
-      `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by, medio)
-       VALUES ($1, 'EXPENSE', 'PAGO_PRESTAMO', 'prestamo_cuota', $2, $3, $4, $5, $6) RETURNING id`,
-      [caja.id, q.id, total,
-       `Cuota ${q.numero}/${totalCuotas} préstamo ${p.banco}${p.numero ? ` N.º ${p.numero}` : ""} · capital $${capital.toFixed(2)} + interés $${interes.toFixed(2)}${otros > 0 ? ` + otros $${otros.toFixed(2)}` : ""}`,
-       user?.id ?? null, medioParaCaja(caja.tipo, body.medio_pago ?? "BANCO")]
+      `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by, medio, por_cuenta_de)
+       VALUES ($1, 'EXPENSE', $2, 'prestamo_cuota', $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [caja.id, socio ? "PAGO_POR_SOCIO" : "PAGO_PRESTAMO", q.id, total,
+       socio ? `${detalleCuota} · de ${dueno.name} (lo pagaste tú)` : detalleCuota,
+       user?.id ?? null, medio, socio ? acc : null]
     )).rows[0];
+    let descontado = 0, deuda = 0;
+    if (socio) {
+      // Baja lo que el socio le debía al dueño del préstamo; el resto queda como deuda del dueño con el socio.
+      const b = await bajarDeudasDe(client, { movimientoId: mov.id, deudorId: socio.id, acreedorId: acc, monto: total });
+      descontado = b.descontado; deuda = b.resto;
+      await crearDeudaEntreSocios(client, {
+        movimientoId: mov.id, deudorId: acc, acreedorId: socio.id, monto: deuda,
+        descDeudor: `${socio.name} pagó tu cuota ${q.numero} del préstamo ${p.banco}`,
+        descAcreedor: `Pagaste la cuota ${q.numero} del préstamo ${p.banco} de ${dueno.name}`
+      });
+      await notificar(client, {
+        accionistaId: socio.id, tipo: "PAGO", titulo: `Pagaste una cuota de ${dueno.name}`,
+        mensaje: `Salieron ${dinero(total)} de tu caja (${medio === "BANCO" ? "banco" : "efectivo"}) por la cuota ${q.numero} del préstamo ${p.banco} de ${dueno.name}.` +
+          (descontado > 0.005 ? ` Bajó ${dinero(descontado)} de lo que le debías.` : "") + (deuda > 0.005 ? ` ${dueno.name} te debe ${dinero(deuda)}.` : ""),
+        monto: total, referenciaTipo: "cash_movements", referenciaId: mov.id
+      });
+    }
     await client.query(
       `UPDATE prestamo_cuotas SET estado = 'PAGADA', pagado_interes = $2, pagado_otros = $3, pagada_at = now(), cash_movement_id = $4 WHERE id = $1`,
       [q.id, interes, otros, mov.id]
     );
     const quedan = Number((await client.query("SELECT count(*)::int AS n FROM prestamo_cuotas WHERE prestamo_id = $1 AND estado = 'PENDIENTE'", [p.id])).rows[0].n);
     if (quedan === 0) await client.query("UPDATE prestamos_bancarios SET estado = 'PAGADO' WHERE id = $1", [p.id]);
-    return { pagado: total, capital, interes, otros, cuotas_pendientes: quedan, prestamo_pagado: quedan === 0, movimiento_id: mov.id };
+    return { pagado: total, capital, interes, otros, cuotas_pendientes: quedan, prestamo_pagado: quedan === 0, movimiento_id: mov.id,
+      pago_socio: socio?.name ?? null, descontado, deuda_entre_socios: deuda };
   });
   res.json(r);
 }));

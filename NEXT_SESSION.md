@@ -2,6 +2,14 @@
 
 Actualizado: 2026-12-03
 
+## ▶ 03/12 noche · 🏦 Cuota de préstamo del banco pagada por OTRO socio — PUBLICADO
+- Por Pagar › Préstamos del banco › Pagar cuota: «¿Quién pagó?» (`pagado_por` en `/prestamos/:id/cuotas/:cuotaId/pagar`).
+  Sale de la caja abierta de ese socio como PAGO_POR_SOCIO (por_cuenta_de = dueño, reference prestamo_cuota); el interés
+  sigue en el resultado del dueño (se cuenta por la cuota). Baja lo que el socio le debía al dueño y el resto es deuda
+  `pago_por_socio`. Anular el egreso en Caja: cuota PENDIENTE (revertirMovimientoDePrestamo) + anularPagoPorSocio.
+- Inventarios de STALYN y CEYRO cuadrados con el Excel STOCK del 03/12 (JACOBO/MORA eran arroz de STALYN; GOYA = 1.58 QQ 3/4 + 0.27 fino).
+- PROPUESTA pendiente de respuesta: aviso al cruzar el mínimo de sacos (toast + campanita + columna «Mínimo» en Sacos).
+
 ## ▶ 03/12 noche · 👷 Anticipos al personal + caja CEYRO cuadrada con el Excel DICIEMBRE — PUBLICADO
 - Por Cobrar tiene la carpeta «👷 Anticipos al personal» (botón ahí y en el menú de Caja). Es el mismo camino que «Préstamo a una
   persona» (`registrarPrestamoPersona` con `anticipo: true`): referencia `anticipo_personal`, categoría `ANTICIPO_PERSONAL` (no es
