@@ -15,6 +15,7 @@ import {
 import { APP_MODULES, requireAdmin, requireAuth, type AuthenticatedRequest } from "../../auth/require-auth.js";
 import { claveEsDebil, hashToken, mensajeCodigoIngreso, nuevoTokenDispositivo, problemaDeClave, vieneDeInternet } from "../../services/acceso-seguro.js";
 import { resumenCambioPermisos } from "../../services/resumen-permisos.js";
+import { renombrarSocio } from "../../services/renombrar-socio.js";
 
 /** Claves nuevas: además del mínimo, se rechazan las obvias. */
 function exigirClaveSegura(clave: string | undefined, usuario?: string | null): void {
@@ -343,7 +344,10 @@ authRouter.put("/accionistas/:id", requireAuth, requireAdmin, asyncRoute(async (
   }
 
   const envejecido = body.modulo_envejecido_habilitado ?? body.puede_envejecer ?? null;
-  const result = await pool.query(
+  // ✏️ El nombre se cambia en todo lo que lo usa escrito (Transporte, tarifario, textos) en una sola transacción.
+  const { result, renombre } = await inTransaction(async (client) => {
+  const renombre = body.name ? await renombrarSocio(client, String(req.params.id), body.name) : null;
+  const result = await client.query(
     `UPDATE accionistas
      SET name = COALESCE($2, name),
          code = COALESCE($3, code),
@@ -352,10 +356,12 @@ authRouter.put("/accionistas/:id", requireAuth, requireAdmin, asyncRoute(async (
          modulo_envejecido_habilitado = COALESCE($5, modulo_envejecido_habilitado)
      WHERE id = $1
      RETURNING id, name, code, is_active, puede_envejecer, modulo_envejecido_habilitado`,
-    [req.params.id, body.name ?? null, body.code ?? null, body.is_active ?? null, envejecido]
+    [req.params.id, body.name ? body.name.trim().replace(/\s+/g, " ") : null, body.code ?? null, body.is_active ?? null, envejecido]
   );
   if (!result.rowCount) throw new ApiError(404, "Accionista no encontrado");
-  res.json(result.rows[0]);
+  return { result, renombre };
+  });
+  res.json({ ...result.rows[0], renombre });
 }));
 
 // Reemplaza los accionistas de un usuario Y los módulos que puede usar en cada

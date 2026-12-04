@@ -6331,8 +6331,10 @@ export function App() {
       addToast("Escribe un nombre y un código (mínimo 2 caracteres)", "error");
       return;
     }
-    await apiPut(`/auth/accionistas/${renameAccionista.id}`, { name, code });
-    addToast("Accionista actualizado", "success");
+    const r = await apiPut<{ renombre?: { anterior: string; nuevo: string; enlaces: number; textos: number } | null }>(`/auth/accionistas/${renameAccionista.id}`, { name, code });
+    addToast(r.renombre
+      ? `«${r.renombre.anterior}» ahora es «${r.renombre.nuevo}» en todo el sistema (${r.renombre.textos} texto(s) guardado(s) actualizado(s))`
+      : "Accionista actualizado", "success");
     setRenameAccionista(null);
     await refreshConfig();
   }
@@ -29497,6 +29499,10 @@ Motivo (obligatorio):`, ""));
                           onChange={(e) => setRenameAccionista({ ...renameAccionista, name: e.target.value })}
                         />
                       </label>
+                      <p className="muted" style={{ fontSize: 12, margin: "0 0 8px" }}>
+                        Al cambiar el nombre se cambia en todo: cajas, cuentas, Transporte, tarifas y los textos ya guardados.
+                        No se tocan personas del personal o agricultores cuyo nombre lo contiene (p. ej. «STALYN MARIN»).
+                      </p>
                       <label>
                         <span>Código *</span>
                         <input
