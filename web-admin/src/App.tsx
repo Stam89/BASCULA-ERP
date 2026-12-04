@@ -9405,6 +9405,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
           ? v.lineas.map((l) => ({ product_id: l.product_id, warehouse_id: finishedWarehouse.id, quantity_qq: l.qq, total_amount: l.total, product_name: l.producto }))
           : undefined,
         a_cuenta: v.a_cuenta,
+        embarco: v.embarco,
+        estibador: v.estibador,
         dueno_id: duenoVenta,
         cobra_dueno: duenoVenta && v.cobra_dueno ? true : undefined,
         por_asignar: porAsignar || undefined,

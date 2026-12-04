@@ -18,6 +18,7 @@ import { cobrarCuentasEnGrupo } from "./receivable.js";
 import { buscarCuentaHermana } from "../../services/cuentas-vinculadas.js";
 import { registrarAnticipo } from "../../services/anticipo.js";
 import { resolveGlobalFarmer } from "./fomentos.js";
+import { upsertEstibadaVentaDetalle } from "./cuadrilla.js";
 
 export const salesRouter = Router();
 
@@ -127,6 +128,10 @@ const retailSaleInputSchema = z.object({
   // 🌾 A cuenta de la persona (sin caja): AGRICULTOR = se descuenta de lo que se le debe (o en su próxima liquidación);
   // FOMENTO = se suma a su fomento. Siempre en las cuentas del dueño del arroz.
   a_cuenta: z.enum(["AGRICULTOR", "FOMENTO"]).optional(),
+  // 🧺 ¿Quién lo embarcó? (dueño 2026-12-04): CUADRILLA (bastante producto) o ESTIBADOR (poco, por unidades): se le
+  // carga la estibada. NADIE / sin dato = el cliente se lo llevó, no se paga estibada.
+  embarco: z.enum(["CUADRILLA", "ESTIBADOR", "NADIE"]).optional(),
+  estibador: z.string().trim().max(80).optional(),
   // Caja del día: el arroz ya se entregó. Si al dueño no le alcanza, queda en negativo (como «Decidir después»).
   permitir_negativo: z.boolean().optional(),
   product_name: z.string().trim().min(1).max(180),
@@ -573,6 +578,15 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
     const fechaVenta = await fechaValidaDeCaja(client, cajaCobro, body.fecha);
     if (pagoBanco > 0) await prepararCajaParaTransferencia(client, cajaCobro);
     const hecha = await ventaDetalleSegunPago(client, cajaCobro);
+    if (body.embarco === "CUADRILLA" || body.embarco === "ESTIBADOR") {
+      if (body.embarco === "ESTIBADOR" && !body.estibador?.trim()) throw new ApiError(400, "¿Qué estibador lo embarcó? Escribe su nombre.");
+      await upsertEstibadaVentaDetalle(client, {
+        sale_id: hecha.id, ref: String((hecha as { sale_number?: string }).sale_number ?? "detalle"), customer_name: body.buyer.full_name,
+        quantity_qq: round2(lineas.reduce((t, l) => t + Number(l.quantity_qq), 0)), work_date: fechaVenta ?? null,
+        worker: body.embarco === "ESTIBADOR" ? body.estibador ?? null : null, created_by: (req as AuthenticatedRequest).user?.id ?? null,
+        accionista_id: dueno ?? accionistaId
+      });
+    }
     if (pagoBanco > 0) await pasarParteAlBanco(client, cajaCobro, pagoBanco, hecha, req as AuthenticatedRequest);
     // Otro día: el dinero, la venta y su salida de inventario quedan en ese día.
     if (fechaVenta) {

@@ -1,4 +1,5 @@
 import { anularAbonoPilada } from "../../services/abono-pilada.js";
+import { revertCuadrillaDespachoVentaEntry } from "./cuadrilla.js";
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
@@ -925,6 +926,7 @@ export async function anularMovimientoDeCaja(
   if (m.category === "COBRO_POR_SOCIO" && m.reference_type === "sales" && m.reference_id) {
     await client.query("DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT'", [m.reference_id]);
     await client.query("UPDATE sales SET sale_status = 'CANCELLED' WHERE id = $1", [m.reference_id]);
+    await revertCuadrillaDespachoVentaEntry(client, String(m.reference_id)); // estibada de la venta detalle
   }
   // Pago que hizo este accionista POR OTRO socio: vuelve lo descontado y se anula la deuda nueva.
   if (m.category === "PAGO_POR_SOCIO" || m.category === "GASTO_POR_SOCIO") await anularPagoPorSocio(client, m.id, body.reason);

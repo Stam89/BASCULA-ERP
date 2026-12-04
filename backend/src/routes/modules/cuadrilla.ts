@@ -405,6 +405,37 @@ export async function upsertCuadrillaDespachoVentaEntry(
   return result.rows[0] ?? null;
 }
 
+/**
+ * 🧺 Estibada de una VENTA DETALLE (dueño 2026-12-04): «cuando es bastante producto lo embarca la cuadrilla; cuando es
+ * poco, por unidades, lo embarca el estibador». worker = null → la cuadrilla; si no, el nombre del estibador.
+ * Misma labor y tarifa que la estibada de los despachos. Se borra al anular la venta (revertCuadrillaDespachoVentaEntry).
+ */
+export async function upsertEstibadaVentaDetalle(
+  client: PoolClient,
+  opts: { sale_id: string; ref: string; customer_name?: string | null; quantity_qq: number; work_date?: string | null; worker: string | null; created_by?: string | null; accionista_id?: string | null }
+): Promise<{ id: string } | null> {
+  const qty = Number(opts.quantity_qq) || 0;
+  if (qty <= 0) return null;
+  const socioId = await resolveCuadrillaSocioId(client, opts.accionista_id ?? null);
+  const activity = await getFirstEffectiveActivityByNames(client, DESPACHO_LABOR_CANDIDATES, socioId);
+  if (!activity) throw new ApiError(400, `Configura la tarifa de la labor "${DESPACHO_LABOR_CANDIDATES[0]}" en Cuadrilla -> Actividades.`);
+  const worker = opts.worker?.trim() ? opts.worker.trim().toUpperCase() : await resolveDefaultCuadrillaWorker(client);
+  const rate = Number(activity.unit_rate);
+  const cliente = opts.customer_name?.trim() || "cliente";
+  const r = await client.query(
+    `INSERT INTO cuadrilla_entries
+       (work_date, activity_id, activity_name, worker_name, quantity, unit_rate, subtotal, notes, origen, referencia_id, momento, created_by)
+     VALUES (COALESCE($1::date, CURRENT_DATE), $2, $3, $4, $5, $6, $7, $8, 'VENTA', $9, 'DETALLE', $10)
+     ON CONFLICT (referencia_id, momento) WHERE origen = 'VENTA'
+     DO UPDATE SET worker_name = EXCLUDED.worker_name, quantity = EXCLUDED.quantity, unit_rate = EXCLUDED.unit_rate,
+                   subtotal = EXCLUDED.subtotal, notes = EXCLUDED.notes, work_date = EXCLUDED.work_date
+     RETURNING id`,
+    [opts.work_date ?? null, activity.id, `${activity.name} - Cliente: ${cliente}`, worker, qty, rate, round2(qty * rate),
+     `Venta detalle #${opts.ref} - ${cliente}`, opts.sale_id, opts.created_by ?? null]
+  );
+  return r.rows[0] ?? null;
+}
+
 export async function revertCuadrillaDespachoVentaEntry(client: PoolClient, orderId: string): Promise<number> {
   const deleted = await client.query(
     "DELETE FROM cuadrilla_entries WHERE origen = 'VENTA' AND referencia_id = $1 AND paid_at IS NULL",

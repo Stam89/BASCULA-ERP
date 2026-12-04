@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { money } from "../format";
+import { apiGet } from "../api";
 import {
   calcularVentaDetalle, formatoCantidad, formatoPrecio, DESCUENTO_QQ_DEFECTO,
   type ModoVentaDetalle, type VentaDetalleCalculo
@@ -50,7 +51,13 @@ export type VentaDetalleRegistro = VentaDetalleCalculo & {
   fecha?: string;
   /** 💵 Arroz de otro socio y la plata la recibió ÉL (entra a su caja; nadie le debe a nadie). Solo de contado. */
   cobra_dueno?: boolean;
+  /** 🧺 Quién lo embarcó (dueño 2026-12-04): la cuadrilla (bastante) o el estibador (poco); NADIE = se lo llevó él. */
+  embarco?: "CUADRILLA" | "ESTIBADOR" | "NADIE";
+  estibador?: string;
 };
+
+/** Desde cuántos QQ lo embarca la cuadrilla (menos: el estibador). Se puede cambiar en la venta. */
+const QQ_CUADRILLA = 10;
 
 const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
 const diaCorto = (f: string) => f.split("-").reverse().slice(0, 2).join("/");
@@ -112,6 +119,15 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   // 💵 ¿Quién recibió la plata? (arroz de otro socio): false = esta caja, true = el dueño del arroz.
   const [cobraDueno, setCobraDueno] = useState(false);
   useEffect(() => { setCobraDueno(false); }, [dueno]);
+  // 🧺 ¿Quién lo embarcó? Se sugiere por la cantidad; el cajero lo puede cambiar.
+  const [embarcoElegido, setEmbarcoElegido] = useState<"CUADRILLA" | "ESTIBADOR" | "NADIE" | null>(null);
+  const [estibadores, setEstibadores] = useState<string[]>([]);
+  const [estibador, setEstibador] = useState("");
+  useEffect(() => {
+    apiGet<Array<{ nombre: string; rol: string }>>("/labor/nombres-nomina")
+      .then((r) => { const e = r.filter((x) => /ESTIBADOR/i.test(x.rol)).map((x) => x.nombre); setEstibadores(e); setEstibador((v) => v || e[0] || ""); })
+      .catch(() => undefined);
+  }, []);
   const enviandoRef = useRef(false); // candado contra el doble Enter
   const productoRef = useRef<HTMLSelectElement>(null);
   const cantidadRef = useRef<HTMLInputElement>(null);
@@ -151,6 +167,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   }, [calculoTarifa, totalManual, enQQ]);
   const aMano = totalManual != null && calculoTarifa != null && Math.abs(totalManual - calculoTarifa.total) > 0.005;
   const hayCantidad = cantidad !== "" && Number(cantidad) > 0;
+  const qqEmbarque = Math.round(([...lineas.map((l) => Number(l.qq) || 0), calculo && hayCantidad ? Number(calculo.qq) || 0 : 0]).reduce((t, x) => t + x, 0) * 100) / 100;
+  const embarco: "CUADRILLA" | "ESTIBADOR" | "NADIE" = embarcoElegido ?? (qqEmbarque >= QQ_CUADRILLA ? "CUADRILLA" : "ESTIBADOR");
 
   function cambiarModo(m: ModoVentaDetalle, enfocar: "pill" | "siguiente") {
     setModo(m);
@@ -221,6 +239,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       onAviso(fecha > hoy ? "La fecha de la venta no puede ser futura" : `La caja se abrió el ${diaCorto(fechaMin!)}: la venta no puede ser de antes`); return;
     }
     const primera = todas[0];
+    if (embarco === "ESTIBADOR" && !estibador.trim()) { onAviso("¿Qué estibador lo embarcó? Escribe su nombre"); return; }
     enviandoRef.current = true;
     setEnviando(true);
     try {
@@ -233,6 +252,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         ...(pagoBanco > 0 ? { pago_banco: pagoBanco } : {}),
         ...(otroDia ? { fecha } : {}),
         ...(cobraDueno && dueno && dueno !== "POR_ASIGNAR" && formaPago === "todo" ? { cobra_dueno: true } : {}),
+        embarco, ...(embarco === "ESTIBADOR" ? { estibador: estibador.trim() } : {}),
         comprador: {
           full_name: persona?.full_name ?? nombreCliente,
           ...(persona?.customer_id ? { customer_id: persona.customer_id } : {}),
@@ -242,6 +262,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         }
       });
       if (ok) {
+        setEmbarcoElegido(null);
         setModo("DOLARES");
         setProductId("");
         setCantidad("");
@@ -454,6 +475,26 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
           })()}
         </div>
       )}
+
+      {/* 🧺 ¿Quién lo embarcó? (dueño 2026-12-04): bastante → cuadrilla; poco, por unidades → estibador. Se le paga la estibada. */}
+      <div className="vdPago">
+        <span className="vdPago__tit">¿Quién lo embarcó?</span>
+        <div className="vdPago__ops" role="radiogroup" aria-label="Quién lo embarcó">
+          {([["CUADRILLA", "👷 Cuadrilla"], ["ESTIBADOR", "🧍 Estibador"], ["NADIE", "🚶 Se lo llevó él"]] as const).map(([k, t]) => (
+            <button key={k} type="button" role="radio" aria-checked={embarco === k} className={embarco === k ? "is-on" : ""} onClick={() => setEmbarcoElegido(k)}>{t}</button>
+          ))}
+        </div>
+        {embarco === "ESTIBADOR" && (
+          <label className="vdPago__monto">
+            <span>¿Qué estibador?</span>
+            <input list="vd-estibadores" value={estibador} onChange={(e) => setEstibador(e.target.value.toUpperCase())} placeholder="Nombre del estibador" />
+            <datalist id="vd-estibadores">{estibadores.map((n) => <option key={n} value={n} />)}</datalist>
+          </label>
+        )}
+        {embarco !== "NADIE" && qqEmbarque > 0 && (
+          <p className="vdPago__info">Se le paga la estibada a {embarco === "CUADRILLA" ? "la cuadrilla" : estibador || "el estibador"} por {qqEmbarque} QQ.{embarcoElegido ? "" : ` (Sugerido: desde ${QQ_CUADRILLA} QQ la cuadrilla; menos, el estibador.)`}</p>
+        )}
+      </div>
 
       {/* 📝 ¿Cómo paga? Fiado o una parte: lo que falta queda Por Cobrar del dueño del arroz, a nombre del cliente. */}
       <div className="vdPago">

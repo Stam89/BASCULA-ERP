@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { revertCuadrillaDespachoVentaEntry } from "./cuadrilla.js";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { pool } from "../../db/pool.js";
@@ -246,6 +247,7 @@ async function anularSinGaveta(client: PoolClient, r: Renglon, motivo: string): 
     await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0, description = description || $2 WHERE sale_id = $1 AND status <> 'CANCELLED'", [id, ` · ANULADO: ${motivo}`]);
     await client.query("DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT'", [id]);
     await client.query("UPDATE sales SET sale_status = 'CANCELLED' WHERE id = $1", [id]);
+    await revertCuadrillaDespachoVentaEntry(client, String(id)); // estibada de la venta detalle
   }
   if (!refs.length) throw new ApiError(409, "Ese renglón no dejó nada en la caja: se anula en el módulo donde quedó (Transporte o Cuentas).");
 }
