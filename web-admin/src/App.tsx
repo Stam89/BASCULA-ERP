@@ -7,6 +7,7 @@ import { SecadoPasadoModal } from "./components/SecadoPasadoModal";
 import { TarifaClientesSelectora } from "./components/TarifaClientesSelectora";
 import { PrestamoSelectora } from "./components/PrestamoSelectora";
 import { PagoDirectoTransporte } from "./components/PagoDirectoTransporte";
+import { PesoBascula, type PesajeSalida } from "./components/PesoBascula";
 import { SoloSecadoAServicioCompleto } from "./components/SoloSecadoAServicioCompleto";
 import { apiFetch, apiOk, apiGet, apiGetSRI, leerAvisoDeSesion, apiGetBasculaStatus, apiPatch, apiPost, apiPut, checkHealth, getActiveAccionistaId, setActiveAccionistaId, SIN_CONEXION } from "./api";
 import { useTablasEnTarjetasErp } from "./campo/tablasMovil";
@@ -1498,6 +1499,8 @@ type SalesOrder = {
   // Lo que el dueño tiene ALLÁ (selección/envejecido con informe) y lo que este pedido ya retiró allá.
   alla_dueno?: Array<{ product_id: string; bodega: string; qq: number }> | null;
   retirado_alla?: Array<{ product_id: string; bodega: string; qq: number }> | null;
+  /** ⚖️ Pesajes de salida del camión en la tablet de báscula (vacío al entrar, lleno al salir). */
+  bascula?: PesajeSalida[] | null;
 };
 
 /** Resultado de pasar un lote a otro accionista, con la deuda que genera. */
@@ -20506,6 +20509,7 @@ Motivo (obligatorio):`, ""));
                         ))}
                         {o.notes && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>📝 {o.notes}</div>}
                       </div>
+                      <PesoBascula pesajes={o.bascula} qqPedido={(o.items ?? []).reduce((s, it) => s + (Number(it.quantity) || 0), 0)} />
 
                       {/* Ubicación / Lote de picking: de qué bodega/lote de arroz blanco se extrae. */}
                       <div style={{ background: listo ? "#f0fdf4" : "#f8fafc", border: `1px solid ${listo ? "#bbf7d0" : "#e2e8f0"}`, borderRadius: 8, padding: "8px 12px" }}>
@@ -20910,6 +20914,7 @@ Motivo (obligatorio):`, ""));
                       {m.modo === "despacho" && m.metodo !== "YA_COBRADO" && <span><small>Total</small><strong>{money(Number(o.total_amount))}</strong></span>}
                       {!m.esDelActivo && m.modo === "despacho" && <span><small>Vende</small><strong>{o.accionista_name}</strong></span>}
                     </div>
+                    {m.modo === "despacho" && <PesoBascula pesajes={o.bascula} qqPedido={qq} />}
                     {m.modo === "despacho" && (
                       <label className="despachoModal__fecha">
                         <span>📅 ¿Qué día salió el camión?</span>

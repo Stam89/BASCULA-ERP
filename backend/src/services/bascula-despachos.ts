@@ -1,0 +1,120 @@
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+
+// 🚚 PESAJE DE SALIDA DE PEDIDOS (dueño 2026-12-04): el camión que viene a retirar un pedido se pesa VACÍO al entrar y
+// LLENO al salir, en la tablet de báscula. QQ = (lleno − vacío) × 2.2046 ÷ 100 (quintal de 100 libras, sin calificación).
+// Serie aparte en la tablet (S-000 001…) y no se mezcla con los tickets de entrada de arroz (mobile_synced_tickets).
+// En el ERP se compara con lo pedido.
+
+type Db = Pick<Pool | PoolClient, "query">;
+
+export const LIBRAS_POR_KG = 2.2046;
+export const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+/** QQ de un pesaje de salida: (lleno − vacío) × 2.2046 ÷ 100. Sin el lleno todavía, 0. */
+export function qqDeSalida(vacio: number, lleno: number): number {
+  if (!(lleno > 0) || !(vacio >= 0)) return 0;
+  return r2(((lleno - vacio) * LIBRAS_POR_KG) / 100);
+}
+
+let lista = false;
+export async function ensureBasculaDespachos(db: Db): Promise<void> {
+  if (lista) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS bascula_despachos (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      numero text NOT NULL UNIQUE,
+      device_id text,
+      sales_order_id uuid REFERENCES sales_orders(id) ON DELETE SET NULL,
+      order_number text,
+      cliente text,
+      placa text,
+      chofer text,
+      peso_vacio numeric(12,2) NOT NULL DEFAULT 0,
+      peso_lleno numeric(12,2) NOT NULL DEFAULT 0,
+      peso_neto numeric(12,2) NOT NULL DEFAULT 0,
+      qq numeric(12,2) NOT NULL DEFAULT 0,
+      estado text NOT NULL DEFAULT 'espera',
+      fecha text,
+      vacio_at timestamptz,
+      lleno_at timestamptz,
+      actualizado_en bigint NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+  await db.query("CREATE INDEX IF NOT EXISTS bascula_despachos_pedido_idx ON bascula_despachos (sales_order_id)");
+  lista = true;
+}
+
+/** Pedidos que la tablet puede elegir: los pendientes y los despachados en los últimos 3 días (el camión a veces sale
+ *  después de registrar el despacho en el ERP). */
+export async function pedidosParaTablet(db: Db) {
+  const r = await db.query(
+    `SELECT o.id, o.order_number, o.status, c.full_name AS cliente, a.name AS socio,
+            COALESCE(o.vehiculo_placa, '') AS placa, COALESCE(o.transportista_nombre, '') AS chofer,
+            to_char(o.delivery_date, 'DD/MM/YYYY') AS entrega,
+            COALESCE((SELECT SUM(i.quantity) FROM sales_order_items i WHERE i.order_id = o.id), 0)::float AS qq,
+            COALESCE((SELECT string_agg(rtrim(rtrim(i.quantity::numeric::text, '0'), '.') || ' QQ ' || p.name
+                                        || COALESCE(' (' || NULLIF(i.presentation_name, '') || ')', ''), ', ' ORDER BY p.name)
+                        FROM sales_order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = o.id), '') AS detalle,
+            COALESCE((SELECT SUM(d.qq) FROM bascula_despachos d WHERE d.sales_order_id = o.id AND d.estado = 'completo'), 0)::float AS ya_pesado
+       FROM sales_orders o
+       JOIN customers c ON c.id = o.customer_id
+       JOIN accionistas a ON a.id = o.accionista_id
+      WHERE o.anulado_at IS NULL
+        AND (o.status = 'PENDING' OR (o.status = 'DELIVERED' AND o.delivered_at > now() - interval '3 days'))
+      ORDER BY (o.status = 'PENDING') DESC, o.delivery_date NULLS LAST, o.created_at
+      LIMIT 200`
+  );
+  return r.rows;
+}
+
+export const despachoTabletSchema = z.object({
+  numero: z.string().trim().min(1).max(30),
+  pedidoId: z.string().uuid().nullable().optional(),
+  pedido: z.string().trim().max(60).optional().default(""),
+  cliente: z.string().trim().max(160).optional().default(""),
+  placa: z.string().trim().max(30).optional().default(""),
+  chofer: z.string().trim().max(120).optional().default(""),
+  pesoVacio: z.coerce.number().min(0).max(200000),
+  pesoLleno: z.coerce.number().min(0).max(200000).optional().default(0),
+  estado: z.enum(["espera", "completo", "anulado"]),
+  fecha: z.string().trim().max(40).optional().default(""),
+  vacioEn: z.coerce.number().int().nonnegative().optional().default(0),
+  llenoEn: z.coerce.number().int().nonnegative().optional().default(0),
+  actualizadoEn: z.coerce.number().int().nonnegative()
+});
+export type DespachoTablet = z.infer<typeof despachoTabletSchema>;
+
+/** Guarda (o actualiza) un pesaje de salida. Idempotente por número; una versión más vieja no pisa a una más nueva. */
+export async function guardarDespachoDeTablet(db: Db, d: DespachoTablet, deviceId: string | null) {
+  const lleno = d.estado === "espera" ? 0 : d.pesoLleno;
+  const neto = lleno > 0 ? r2(lleno - d.pesoVacio) : 0;
+  const qq = qqDeSalida(d.pesoVacio, lleno);
+  // Solo se enlaza a un pedido que exista (si lo borraron, queda el número escrito).
+  const pedidoId = d.pedidoId
+    ? ((await db.query("SELECT id FROM sales_orders WHERE id = $1", [d.pedidoId])).rows[0]?.id ?? null)
+    : null;
+  const ms = (v: number) => (v > 0 ? new Date(v) : null);
+  const r = await db.query(
+    `INSERT INTO bascula_despachos (numero, device_id, sales_order_id, order_number, cliente, placa, chofer,
+        peso_vacio, peso_lleno, peso_neto, qq, estado, fecha, vacio_at, lleno_at, actualizado_en)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+     ON CONFLICT (numero) DO UPDATE SET
+        device_id = EXCLUDED.device_id, sales_order_id = EXCLUDED.sales_order_id, order_number = EXCLUDED.order_number,
+        cliente = EXCLUDED.cliente, placa = EXCLUDED.placa, chofer = EXCLUDED.chofer,
+        peso_vacio = EXCLUDED.peso_vacio, peso_lleno = EXCLUDED.peso_lleno, peso_neto = EXCLUDED.peso_neto, qq = EXCLUDED.qq,
+        estado = EXCLUDED.estado, fecha = EXCLUDED.fecha, vacio_at = EXCLUDED.vacio_at, lleno_at = EXCLUDED.lleno_at,
+        actualizado_en = EXCLUDED.actualizado_en, updated_at = now()
+      WHERE bascula_despachos.actualizado_en <= EXCLUDED.actualizado_en
+     RETURNING id`,
+    [d.numero, deviceId, pedidoId, d.pedido || null, d.cliente || null, d.placa || null, d.chofer || null,
+      r2(d.pesoVacio), r2(lleno), neto, qq, d.estado, d.fecha || null, ms(d.vacioEn), ms(d.llenoEn), d.actualizadoEn]
+  );
+  return { numero: d.numero, guardado: (r.rowCount ?? 0) > 0, qq };
+}
+
+/** Pesajes de salida de un pedido (para verlos junto al pedido en el ERP). */
+export const SQL_BASCULA_DE_PEDIDO = `COALESCE((
+  SELECT json_agg(json_build_object('numero', d.numero, 'estado', d.estado, 'placa', d.placa, 'peso_vacio', d.peso_vacio::float,
+           'peso_lleno', d.peso_lleno::float, 'peso_neto', d.peso_neto::float, 'qq', d.qq::float, 'fecha', d.fecha) ORDER BY d.created_at)
+    FROM bascula_despachos d WHERE d.sales_order_id = o.id AND d.estado <> 'anulado'), '[]'::json)`;

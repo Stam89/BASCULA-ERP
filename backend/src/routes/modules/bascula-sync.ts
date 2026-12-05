@@ -11,6 +11,7 @@ import { dentroDelCorteSql, leerCorteBascula, numeroTicketSql } from "../../serv
 import { SERIE_EMERGENCIA } from "../../utils/manual-bascula-ticket.js";
 import { appPublicada } from "../../services/bascula-app.js";
 import { guardarFotoDeTablet, MAX_BYTES_FOTO } from "../../services/ticket-fotos.js";
+import { despachoTabletSchema, ensureBasculaDespachos, guardarDespachoDeTablet, pedidosParaTablet } from "../../services/bascula-despachos.js";
 import {
   createDeviceToken,
   hashDeviceToken,
@@ -168,6 +169,28 @@ basculaSyncRouter.get("/catalogo", asyncRoute(async (req, res) => {
   const { firma } = firmaQuerySchema.parse(req.query);
   const actual = await catalogoParaTablet(pool);
   res.json(actual.firma === firma ? { ok: true, igual: true, firma } : { ok: true, ...actual });
+}));
+
+// 🚚 GET /api/bascula/pedidos — pedidos que el camión viene a retirar (para el pesaje de salida).
+basculaSyncRouter.get("/pedidos", asyncRoute(async (req, res) => {
+  await requireDeviceCredential(req);
+  await ensureBasculaDespachos(pool);
+  res.json({ ok: true, serverTime: Date.now(), pedidos: await pedidosParaTablet(pool) });
+}));
+
+// 🚚 POST /api/bascula/despachos — pesajes de salida (vacío al entrar, lleno al salir). Idempotente por número.
+const despachosBodySchema = z.object({ despachos: z.array(despachoTabletSchema).min(1).max(200) });
+basculaSyncRouter.post("/despachos", asyncRoute(async (req, res) => {
+  await requireDeviceCredential(req);
+  await ensureBasculaDespachos(pool);
+  const { despachos } = despachosBodySchema.parse(req.body);
+  const deviceId = String(req.headers["x-device-id"] ?? "").slice(0, 160) || null;
+  const resultados = await inTransaction(async (client) => {
+    const out = [];
+    for (const d of despachos) out.push(await guardarDespachoDeTablet(client, d, deviceId));
+    return out;
+  });
+  res.json({ ok: true, serverTime: Date.now(), resultados });
 }));
 
 // POST /api/bascula/fotos?id=…&numero=…&tomadaEn=…   (cuerpo: la foto JPG)

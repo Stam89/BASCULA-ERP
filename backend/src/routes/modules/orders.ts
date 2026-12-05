@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { ensureBasculaDespachos, SQL_BASCULA_DE_PEDIDO } from "../../services/bascula-despachos.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
@@ -81,10 +82,11 @@ async function validarSacosPropiosDelPedido(
 
 ordersRouter.get("/", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  await ensureBasculaDespachos(pool);
   const result = await pool.query(
     `SELECT o.*, c.full_name AS customer_name, c.phone AS customer_phone,
             c.identification AS customer_identification, c.address AS customer_address,
-            s.sale_number,
+            s.sale_number, ${SQL_BASCULA_DE_PEDIDO} AS bascula,
             fa.nombre AS flete_activo_nombre,
             (SELECT GREATEST(0, cs.valor - COALESCE(v.saldo_pendiente, cs.valor))::float
                FROM campo_servicios cs LEFT JOIN campo_servicios_saldo v ON v.id = cs.id
@@ -126,8 +128,9 @@ ordersRouter.get("/", asyncRoute(async (req, res) => {
 ordersRouter.get("/cola-global", asyncRoute(async (req, res) => {
   const activo = (req as AuthenticatedRequest).accionistaId ?? null;
   const soloDe = activo && activo !== (await getMatrizId()) ? activo : null;
+  await ensureBasculaDespachos(pool);
   const result = await pool.query(
-    `SELECT o.*, c.full_name AS customer_name, c.phone AS customer_phone,
+    `SELECT o.*, c.full_name AS customer_name, c.phone AS customer_phone, ${SQL_BASCULA_DE_PEDIDO} AS bascula,
             c.identification AS customer_identification, c.address AS customer_address,
             a.name AS accionista_name, a.tipo AS accionista_tipo,
             COALESCE((
@@ -630,10 +633,11 @@ async function restaurarInventarioPreparacion(client: PoolClient, orderId: strin
 /** Detalle de un pedido, para verlo y prepararlo antes de despachar. */
 ordersRouter.get("/:id", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  await ensureBasculaDespachos(pool);
   const r = await pool.query(
     `SELECT o.*, c.full_name AS customer_name, c.phone AS customer_phone,
             c.identification AS customer_identification, c.address AS customer_address, s.sale_number,
-            ar.balance AS saldo_por_cobrar
+            ar.balance AS saldo_por_cobrar, ${SQL_BASCULA_DE_PEDIDO} AS bascula
      FROM sales_orders o
      JOIN customers c ON c.id = o.customer_id
      LEFT JOIN sales s ON s.id = o.sale_id
