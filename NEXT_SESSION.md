@@ -2,11 +2,11 @@
 
 Actualizado: 2026-12-04
 
-## ▶ 04/12 noche · 🚚 Salida de pedidos en la báscula (app v11.68 + ERP) — ERP PUBLICADO; APK v11.68 COMPILADA, falta el OK del dueño para subirla a la tablet
+## ▶ 04/12 noche · 🚚 Salida de pedidos en la báscula (app v11.68 + ERP) — ERP y APK v11.68 PUBLICADOS (app-tablet, misma firma)
 - Fórmula del dueño: el camión que retira un pedido se pesa VACÍO al entrar (queda en espera) y LLENO al salir. QQ = (lleno − vacío) × 2.2046 ÷ 100. Serie aparte `S-000 001…`; elige el pedido del ERP (o «Sin pedido»).
 - App: `SalidaPedidos.java` (guardado en prefs `salida_pedidos`, NO en Room ni en la nube) + pantallas en MainActivity (menú «🚚 Salida de pedidos») + rama `esSalida()` en las 4 impresoras y en la imagen de WhatsApp. Espejo `scratchpad/bascula-app` commit cd6306e; copiado a AndroidStudioProjects. Probado en emulador: 4500 → 6768 kg = 50.00 QQ, ticket e imagen bien.
 - ERP: tabla `bascula_despachos` (`services/bascula-despachos.ts`), `GET /api/bascula/pedidos`, `POST /api/bascula/despachos` (credencial del equipo, idempotente por número; una versión vieja no pisa). Pedidos traen `bascula` y la web muestra «⚖️ Báscula: X QQ · pedido Y · ✓ cuadra / sobran / faltan» (±0.5 QQ) en la cola y el modal de despacho (`PesoBascula.tsx`).
-- Pendiente: publicar APK (backend/app-tablet + bascula-update.json) solo con OK del dueño; probar envío real tablet→ERP.
+- Pendiente: ver la v11.68 instalada en la tablet real y el primer envío real tablet→ERP.
 
 ## ▶ 04/12 · Órdenes del dueño
 - **💵 Caja 04/12 CUADRADA con la hoja ($598.00) y semana pagada** (dueño: «haz todos los pagos y que la caja cuadre»; respaldo 1927, `pagos-0412.mjs`): anticipo TINTON $10 anulado (va dentro del pago de JOSE) con ajuste −$10 → TINTON neto $103.90; polvillo de la pilada 04/12 ($9.75) y bajada del ticket #900 001 ($1.73) quedan para la próxima semana; préstamo HUGO $20 como INGRESOS_VARIOS (sin cuenta: falta saber en qué sentido); fomento LEONEL $120 a ROVINSON URBANO LEONEL; quincena STALYN MARIN $140 + cobro por socio $46 de su CxC en OP STALYN (le quedan $2: venta $48 vs $46 de la hoja); JOSE cobró sin descontar su anticipo $3; redondeo $0.04 INGRESOS_VARIOS. **Correcciones del dueño** (respaldo 1944, `correc-0412.mjs`): anticipo JOSE $3 saldado sin caja (lo pagó por la cuadrilla); fomento LEONEL movido a MONO LEONEL; venta a STALYN MARIN a $46 (precio del día que compró) → su CxC en cero; HUGO $20 = pago de una deuda suya con CEYRO que no estaba en Por Cobrar.
