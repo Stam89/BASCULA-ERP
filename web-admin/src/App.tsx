@@ -3765,6 +3765,7 @@ export function App() {
   const [histFrom, setHistFrom] = useState(nomina60Ago);
   const [histTo, setHistTo] = useState(nominaToday);
   const [histRows, setHistRows] = useState<Array<{ worker_role: string; worker_name: string; week_start: string; cnt: number; qq: number; sacas: number; arrocillo: number; earned: number; advances_applied: number; paid_at: string }>>([]);
+  const [histBajadas, setHistBajadas] = useState<Array<{ paid_at: string; tickets: number; total: number; desde: string; hasta: string; trabajadores: string }>>([]);
 
   // ── Cuadrilla (nómina por actividad) ──────────────────────────────────────
   const [cuadFrom, setCuadFrom] = useState(nominaMonday);
@@ -6540,6 +6541,7 @@ export function App() {
     try {
       const data = await apiGet<{ rows: typeof histRows }>(`/labor/history?from=${histFrom}&to=${histTo}`);
       setHistRows(data.rows);
+      apiGet<typeof histBajadas>(`/cuadrilla/bajadas/pagos?from=${histFrom}&to=${histTo}`).then(setHistBajadas).catch(() => setHistBajadas([]));
     } catch (e) {
       addToast(`Error al cargar historial: ${e instanceof Error ? e.message : "desconocido"}`, "error");
     }
@@ -27729,6 +27731,31 @@ Motivo (obligatorio):`, ""));
                     <button type="button" className="primary" onClick={() => loadNominaHistory().catch(() => undefined)}>Ver</button>
                   </div>
                 </div>
+                {histBajadas.length > 0 && (
+                  <div className="tablePanel" style={{ marginBottom: 12 }}>
+                    <h3 style={{ margin: "4px 0 6px" }}>🚚 Bajada de carro pagada</h3>
+                    <div style={{ overflowX: "auto" }}>
+                      <table className="cajaTable">
+                        <thead><tr><th>Pagado</th><th>Tickets del</th><th>Trabajadores</th><th className="num">Tickets</th><th className="num">Pagado</th><th /></tr></thead>
+                        <tbody>
+                          {histBajadas.map((b) => (
+                            <tr key={b.paid_at}>
+                              <td>{new Date(b.paid_at).toLocaleString("es-EC", { dateStyle: "short", timeStyle: "short" })}</td>
+                              <td>{new Date(`${b.desde}T12:00:00`).toLocaleDateString("es-EC")} al {new Date(`${b.hasta}T12:00:00`).toLocaleDateString("es-EC")}</td>
+                              <td>{b.trabajadores}</td>
+                              <td className="num">{b.tickets}</td>
+                              <td className="num" style={{ fontWeight: 700 }}>{money(b.total)}</td>
+                              <td className="num"><button type="button" className="btnGhost" title="Reimprimir la hoja de la bajada"
+                                onClick={() => apiGet<BajadaResumen>(`/cuadrilla/bajadas/recibo?paid_at=${encodeURIComponent(b.paid_at)}`)
+                                  .then((r) => imprimirReciboBajada(r, true))
+                                  .catch((e: Error) => addToast(`No se pudo traer el recibo: ${e.message}`, "error"))}>🧾</button></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
                 {histRows.length === 0 ? (
                   <div className="emptyState"><div className="emptyIcon">📜</div><p>No hay pagos registrados en el período.</p></div>
                 ) : (

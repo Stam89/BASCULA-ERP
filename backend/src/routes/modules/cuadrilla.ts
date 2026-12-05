@@ -1808,6 +1808,22 @@ cuadrillaRouter.get("/bajadas/pendiente", asyncRoute(async (req, res) => {
   res.json(resumirBajadas(await detalleBajadas(pool, "e.paid_at IS NULL AND ($1::date IS NULL OR e.work_date <= $1::date)", [hasta ?? null])));
 }));
 
+// Pagos de bajada ya hechos en un rango (para reimprimir su recibo desde «Historial de pagos»; pedido del dueño 2026-12-05).
+cuadrillaRouter.get("/bajadas/pagos", asyncRoute(async (req, res) => {
+  const q = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.query);
+  const r = await pool.query(
+    `SELECT date_trunc('milliseconds', e.paid_at) AS paid_at, count(*)::int AS tickets, sum(e.subtotal)::float AS total,
+            min(e.work_date)::text AS desde, max(e.work_date)::text AS hasta,
+            string_agg(DISTINCT e.worker_name, ', ' ORDER BY e.worker_name) AS trabajadores
+       FROM cuadrilla_entries e
+      WHERE e.origen = 'BASCULA' AND e.paid_at IS NOT NULL
+        AND (e.paid_at AT TIME ZONE 'America/Guayaquil')::date BETWEEN $1::date AND $2::date
+      GROUP BY 1 ORDER BY 1 DESC`,
+    [q.from, q.to]
+  );
+  res.json(r.rows);
+}));
+
 // Recibo de un pago ya hecho (por la fecha/hora exacta del pago).
 cuadrillaRouter.get("/bajadas/recibo", asyncRoute(async (req, res) => {
   const q = z.object({ paid_at: z.string().min(10) }).parse(req.query);
