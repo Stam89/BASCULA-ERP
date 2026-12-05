@@ -73,7 +73,12 @@ export async function limpiarFotosViejas(db: Db = pool): Promise<number> {
   const base = carpetaFotos();
   await db.query(`DELETE FROM ticket_fotos WHERE created_at < now() - interval '${MESES_FOTOS} months'`);
   if (!fs.existsSync(base)) return 0;
-  const vivos = new Set((await db.query("SELECT archivo FROM ticket_fotos")).rows.map((x) => String(x.archivo)));
+  // También las fotos de las salidas de pedidos (bascula_despacho_fotos), si la tabla ya existe.
+  const salidas = (await db.query("SELECT to_regclass('bascula_despacho_fotos') IS NOT NULL AS hay")).rows[0]?.hay;
+  if (salidas) await db.query(`DELETE FROM bascula_despacho_fotos WHERE created_at < now() - interval '${MESES_FOTOS} months'`);
+  const vivos = new Set((await db.query(
+    salidas ? "SELECT archivo FROM ticket_fotos UNION ALL SELECT archivo FROM bascula_despacho_fotos" : "SELECT archivo FROM ticket_fotos"
+  )).rows.map((x) => String(x.archivo)));
   const ayer = Date.now() - 24 * 60 * 60 * 1000;
   let quitados = 0;
   for (const mes of await fs.promises.readdir(base)) {

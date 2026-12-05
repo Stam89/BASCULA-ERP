@@ -4,19 +4,23 @@ import { apiGet, apiOk } from "../api";
 
 type Foto = { id: string; tomada_en: string; bytes: number };
 
-export function FotosTicket({ ticketId, titulo, onCerrar }: { ticketId: string; titulo: string; onCerrar: () => void }) {
+export function FotosTicket({ ticketId, titulo, onCerrar, rutaLista, rutaFoto }: {
+  ticketId: string; titulo: string; onCerrar: () => void;
+  /** Para otras fotos (las de la salida de pedidos): de dónde sale la lista y cada archivo. */
+  rutaLista?: string; rutaFoto?: (id: string) => string;
+}) {
   const [fotos, setFotos] = useState<Array<Foto & { url?: string; error?: string }>>([]);
   const [error, setError] = useState("");
   useEffect(() => {
     let vivo = true;
     const urls: string[] = [];
     (async () => {
-      const lista = await apiGet<Foto[]>(`/tickets/${ticketId}/fotos`);
+      const lista = await apiGet<Foto[]>(rutaLista ?? `/tickets/${ticketId}/fotos`);
       if (!vivo) return;
       setFotos(lista);
-      if (!lista.length) setError("Este ticket ya no tiene fotos (se guardan 6 meses).");
+      if (!lista.length) setError(rutaLista ? "Todavía no llegan las fotos (o ya pasaron los 6 meses)." : "Este ticket ya no tiene fotos (se guardan 6 meses).");
       for (const f of lista) {
-        const puesta = await apiOk(`/tickets/fotos/${f.id}`).then((r) => r.blob()).then(
+        const puesta = await apiOk(rutaFoto ? rutaFoto(f.id) : `/tickets/fotos/${f.id}`).then((r) => r.blob()).then(
           (b) => { const url = URL.createObjectURL(b); urls.push(url); return { url }; },
           (e: Error) => ({ error: e.message })
         );
@@ -24,7 +28,8 @@ export function FotosTicket({ ticketId, titulo, onCerrar }: { ticketId: string; 
       }
     })().catch((e: Error) => { if (vivo) setError(e.message); });
     return () => { vivo = false; urls.forEach((u) => URL.revokeObjectURL(u)); };
-  }, [ticketId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticketId, rutaLista]);
   useEffect(() => {
     const salir = (e: KeyboardEvent) => { if (e.key === "Escape") onCerrar(); };
     window.addEventListener("keydown", salir);

@@ -1,5 +1,9 @@
+import fs from "fs";
+import path from "path";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { ApiError } from "../http/error-handler.js";
+import { esJpeg, rutaDeFoto } from "./ticket-fotos.js";
 
 // 🚚 PESAJE DE SALIDA DE PEDIDOS (dueño 2026-12-04): el camión que viene a retirar un pedido se pesa VACÍO al entrar y
 // LLENO al salir, en la tablet de báscula. QQ = (lleno − vacío) × 2.2046 ÷ 100 (quintal de 100 libras, sin calificación).
@@ -42,6 +46,19 @@ export async function ensureBasculaDespachos(db: Db): Promise<void> {
       updated_at timestamptz NOT NULL DEFAULT now()
     )`);
   await db.query("CREATE INDEX IF NOT EXISTS bascula_despachos_pedido_idx ON bascula_despachos (sales_order_id)");
+  // 📷 Fotos del camión de la salida (dueño 2026-12-04). El archivo va en la misma carpeta que las de los tickets
+  // (C:\BASCULA-Fotos, 6 meses); la limpieza diaria también cuenta estas.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS bascula_despacho_fotos (
+      id uuid PRIMARY KEY,
+      numero text NOT NULL,
+      archivo text NOT NULL,
+      bytes integer NOT NULL DEFAULT 0,
+      tomada_en timestamptz NOT NULL,
+      device_id text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`);
+  await db.query("CREATE INDEX IF NOT EXISTS bascula_despacho_fotos_numero_idx ON bascula_despacho_fotos (numero)");
   lista = true;
 }
 
@@ -113,8 +130,35 @@ export async function guardarDespachoDeTablet(db: Db, d: DespachoTablet, deviceI
   return { numero: d.numero, guardado: (r.rowCount ?? 0) > 0, qq };
 }
 
+export const MAX_FOTOS_SALIDA = 4;
+
+/** Guarda una foto del camión de una salida. Repetir el envío no la duplica; si la salida aún no llegó, 404 (la tablet reintenta). */
+export async function guardarFotoDeSalida(
+  db: Db,
+  f: { id: string; numero: string; tomadaEn: number; deviceId: string | null; contenido: Buffer }
+): Promise<{ estado: "guardada" | "repetida" }> {
+  if ((await db.query("SELECT 1 FROM bascula_despacho_fotos WHERE id = $1", [f.id])).rowCount) return { estado: "repetida" };
+  if (!esJpeg(f.contenido)) throw new ApiError(400, "Eso no es una foto JPG.");
+  if (!(await db.query("SELECT 1 FROM bascula_despachos WHERE numero = $1", [f.numero])).rowCount) {
+    throw new ApiError(404, "Esa salida aún no está en el ERP.");
+  }
+  const n = Number((await db.query("SELECT count(*)::int AS n FROM bascula_despacho_fotos WHERE numero = $1", [f.numero])).rows[0].n);
+  if (n >= MAX_FOTOS_SALIDA) throw new ApiError(409, `Esa salida ya tiene ${MAX_FOTOS_SALIDA} fotos.`);
+  const tomada = new Date(Math.min(Math.max(f.tomadaEn, Date.UTC(2026, 0, 1)), Date.now()));
+  const archivo = `${new Date().toISOString().slice(0, 7)}/${f.id}.jpg`;
+  const ruta = rutaDeFoto(archivo);
+  await fs.promises.mkdir(path.dirname(ruta), { recursive: true });
+  await fs.promises.writeFile(ruta, f.contenido);
+  await db.query(
+    "INSERT INTO bascula_despacho_fotos (id, numero, archivo, bytes, tomada_en, device_id) VALUES ($1, $2, $3, $4, $5, $6)",
+    [f.id, f.numero, archivo, f.contenido.length, tomada, f.deviceId]
+  );
+  return { estado: "guardada" };
+}
+
 /** Pesajes de salida de un pedido (para verlos junto al pedido en el ERP). */
 export const SQL_BASCULA_DE_PEDIDO = `COALESCE((
   SELECT json_agg(json_build_object('numero', d.numero, 'estado', d.estado, 'placa', d.placa, 'peso_vacio', d.peso_vacio::float,
-           'peso_lleno', d.peso_lleno::float, 'peso_neto', d.peso_neto::float, 'qq', d.qq::float, 'fecha', d.fecha) ORDER BY d.created_at)
+           'peso_lleno', d.peso_lleno::float, 'peso_neto', d.peso_neto::float, 'qq', d.qq::float, 'fecha', d.fecha,
+           'fotos', (SELECT count(*)::int FROM bascula_despacho_fotos f WHERE f.numero = d.numero)) ORDER BY d.created_at)
     FROM bascula_despachos d WHERE d.sales_order_id = o.id AND d.estado <> 'anulado'), '[]'::json)`;

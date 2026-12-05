@@ -11,7 +11,7 @@ import { dentroDelCorteSql, leerCorteBascula, numeroTicketSql } from "../../serv
 import { SERIE_EMERGENCIA } from "../../utils/manual-bascula-ticket.js";
 import { appPublicada } from "../../services/bascula-app.js";
 import { guardarFotoDeTablet, MAX_BYTES_FOTO } from "../../services/ticket-fotos.js";
-import { despachoTabletSchema, ensureBasculaDespachos, guardarDespachoDeTablet, pedidosParaTablet } from "../../services/bascula-despachos.js";
+import { despachoTabletSchema, ensureBasculaDespachos, guardarDespachoDeTablet, guardarFotoDeSalida, pedidosParaTablet } from "../../services/bascula-despachos.js";
 import {
   createDeviceToken,
   hashDeviceToken,
@@ -192,6 +192,27 @@ basculaSyncRouter.post("/despachos", asyncRoute(async (req, res) => {
   });
   res.json({ ok: true, serverTime: Date.now(), resultados });
 }));
+
+// POST /api/bascula/despachos/fotos?id=…&numero=S-000 001&tomadaEn=…   (cuerpo: la foto JPG)
+// Foto del camión de una salida de pedido. Si la salida aún no llegó responde 404 y la tablet la guarda para después.
+const fotoSalidaSchema = z.object({
+  id: z.string().uuid().transform((v) => v.toLowerCase()),
+  numero: z.string().trim().min(1).max(30),
+  tomadaEn: z.coerce.number().int().positive()
+});
+basculaSyncRouter.post("/despachos/fotos",
+  (req, _res, next) => { requireDeviceCredential(req).then(() => next(), next); },
+  express.raw({ type: ["image/jpeg", "application/octet-stream"], limit: MAX_BYTES_FOTO }),
+  asyncRoute(async (req, res) => {
+    const q = fotoSalidaSchema.parse(req.query);
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new ApiError(400, "Falta la foto.");
+    const contenido = req.body;
+    await ensureBasculaDespachos(pool);
+    const r = await inTransaction((client) => guardarFotoDeSalida(client, {
+      id: q.id, numero: q.numero, tomadaEn: q.tomadaEn, deviceId: String(req.headers["x-device-id"] ?? "").slice(0, 160) || null, contenido
+    }));
+    res.status(201).json({ ok: true, ...r });
+  }));
 
 // POST /api/bascula/fotos?id=…&numero=…&tomadaEn=…   (cuerpo: la foto JPG)
 // Foto del camión. Va aparte del pesaje: si el ticket aún no llegó responde 404 y la tablet la guarda para después.

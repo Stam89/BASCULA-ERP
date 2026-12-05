@@ -1,6 +1,9 @@
 /** Pesaje de salida de un pedido en la tablet de báscula (dueño 2026-12-04). */
+import { useState } from "react";
+import { FotosTicket } from "./FotosTicket";
+
 export type PesajeSalida = {
-  numero: string; estado: "espera" | "completo"; placa: string | null; peso_vacio: number; peso_lleno: number; peso_neto: number; qq: number; fecha: string | null;
+  numero: string; estado: "espera" | "completo"; placa: string | null; peso_vacio: number; peso_lleno: number; peso_neto: number; qq: number; fecha: string | null; fotos?: number;
 };
 
 const f2 = (n: number) => (Math.round(n * 100) / 100).toLocaleString("es-EC", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -11,8 +14,10 @@ const kg = (n: number) => `${Math.round(n).toLocaleString("es-EC")} kg`;
  * lo pedido. Si todavía está «en espera» (solo se pesó vacío), lo dice.
  */
 export function PesoBascula({ pesajes, qqPedido, compacto = false }: { pesajes?: PesajeSalida[] | null; qqPedido: number; compacto?: boolean }) {
+  const [verFotos, setVerFotos] = useState<string | null>(null);
   const lista = pesajes ?? [];
   if (!lista.length) return null;
+  const conFotos = lista.filter((p) => Number(p.fotos) > 0);
   const completos = lista.filter((p) => p.estado === "completo");
   const enEspera = lista.filter((p) => p.estado === "espera");
   const qq = Math.round(completos.reduce((s, p) => s + Number(p.qq || 0), 0) * 100) / 100;
@@ -42,6 +47,20 @@ export function PesoBascula({ pesajes, qqPedido, compacto = false }: { pesajes?:
         <small style={{ display: "block", color: "#64748b" }}>
           {enEspera.length === 1 ? `Ticket ${enEspera[0].numero}: pesado vacío (${kg(enEspera[0].peso_vacio)}), falta pesarlo lleno` : `${enEspera.length} camiones pesados vacíos, falta pesarlos llenos`}
         </small>
+      )}
+      {conFotos.length > 0 && (
+        <span style={{ display: "inline-flex", gap: 4, marginLeft: 6 }}>
+          {conFotos.map((p) => (
+            <button key={p.numero} type="button" className="btnGhost" style={{ padding: "0 6px", fontSize: 12 }}
+              title={`Fotos del camión · ${p.numero}`} onClick={(e) => { e.stopPropagation(); setVerFotos(p.numero); }}>
+              📷 {conFotos.length > 1 ? p.numero : ""}{Number(p.fotos) > 1 ? ` ×${p.fotos}` : ""}
+            </button>
+          ))}
+        </span>
+      )}
+      {verFotos && (
+        <FotosTicket ticketId={verFotos} titulo={`Salida ${verFotos}`} onCerrar={() => setVerFotos(null)}
+          rutaLista={`/orders/bascula-fotos/${encodeURIComponent(verFotos)}`} rutaFoto={(id) => `/orders/bascula-foto/${id}`} />
       )}
       {!compacto && completos.length > 0 && (
         <small style={{ display: "block", color: "#64748b" }}>

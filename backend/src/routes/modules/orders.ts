@@ -1,5 +1,7 @@
 import { Router } from "express";
+import fs from "fs";
 import { ensureBasculaDespachos, SQL_BASCULA_DE_PEDIDO } from "../../services/bascula-despachos.js";
+import { rutaDeFoto } from "../../services/ticket-fotos.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
@@ -125,6 +127,23 @@ ordersRouter.get("/", asyncRoute(async (req, res) => {
 // (para la pista de picking). Las acciones sobre un pedido se envían en nombre de
 // su dueño (X-Accionista-Id), así siguen validando permisos y caja de ese socio.
 // Desde 2026-10-21: TODOS solo en la MATRIZ (ahí trabaja bodega); en un socio, solo SUS pedidos.
+// 📷 Fotos del camión de una salida de pedido (las toma la tablet de báscula).
+ordersRouter.get("/bascula-fotos/:numero", asyncRoute(async (req, res) => {
+  const numero = z.string().trim().min(1).max(30).parse(req.params.numero);
+  await ensureBasculaDespachos(pool);
+  const r = await pool.query("SELECT id, tomada_en, bytes FROM bascula_despacho_fotos WHERE numero = $1 ORDER BY tomada_en", [numero]);
+  res.json(r.rows);
+}));
+ordersRouter.get("/bascula-foto/:fotoId", asyncRoute(async (req, res) => {
+  const id = z.string().uuid().parse(req.params.fotoId);
+  await ensureBasculaDespachos(pool);
+  const f = (await pool.query("SELECT archivo FROM bascula_despacho_fotos WHERE id = $1", [id])).rows[0];
+  if (!f) throw new ApiError(404, "Foto no encontrada");
+  const ruta = rutaDeFoto(f.archivo);
+  if (!fs.existsSync(ruta)) throw new ApiError(404, "El archivo de esa foto ya no está (se guardan 6 meses).");
+  res.sendFile(ruta, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" }, dotfiles: "allow" });
+}));
+
 ordersRouter.get("/cola-global", asyncRoute(async (req, res) => {
   const activo = (req as AuthenticatedRequest).accionistaId ?? null;
   const soloDe = activo && activo !== (await getMatrizId()) ? activo : null;
