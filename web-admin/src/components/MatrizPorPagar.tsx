@@ -99,7 +99,8 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   const [filas, setFilas] = useState<Fila[] | null>(null);
   const [agricultor, setAgricultor] = useState("");
   const [tipo, setTipo] = useState("");
-  const [estado, setEstado] = useState<"" | "debe" | "pagado">("");
+  // 👁 Por defecto solo lo que se debe (dueño 2026-12-04): los pagados se ven con «Pagados» o «Todos».
+  const [estado, setEstado] = useState<"" | "debe" | "pagado">("debe");
   const [abierta, setAbierta] = useState<string | null>(null);
   const [pagando, setPagando] = useState<Fila | null>(null);
   const [editando, setEditando] = useState<{ fila: Fila; inicial?: Partial<Record<Clave, number>> } | null>(null);
@@ -145,7 +146,7 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
     apiGet<Fila[]>(`/cash/payables/matriz-mensual?mes=${mes}`).then(setFilas).catch(() => undefined);
   }, [recarga]); // eslint-disable-line react-hooks/exhaustive-deps
   // Los filtros se quedan al cambiar de mes (como en el Excel); al cambiar de cuenta, empiezan de cero.
-  useEffect(() => { setAgricultor(""); setTipo(""); setEstado(""); setAbierta(null); }, [activoId]);
+  useEffect(() => { setAgricultor(""); setTipo(""); setEstado("debe"); setAbierta(null); }, [activoId]);
   useEffect(() => { setBorr({}); }, [activoId, mes]);
 
   // ── Valores de la fila con lo que se está escribiendo (vivo: neto, saldo, totales e indicadores) ──
@@ -252,6 +253,11 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
   const vista = useMemo(() => (filas ?? []).filter((f) =>
     (!agricultor || f.farmer_id === agricultor) && (!tipo || tipoDe(f) === tipo)
     && (!estado || (estado === "debe" ? f.saldo > 0.005 : f.saldo <= 0.005))), [filas, agricultor, tipo, estado]);
+  const conteo = useMemo(() => {
+    const base = (filas ?? []).filter((f) => (!agricultor || f.farmer_id === agricultor) && (!tipo || tipoDe(f) === tipo));
+    const debe = base.filter((f) => f.saldo > 0.005).length;
+    return { debe, pagado: base.length - debe, todos: base.length };
+  }, [filas, agricultor, tipo]);
   const suma = (g: (f: Fila) => number) => r2(vista.reduce((s, f) => s + g(f), 0));
   const tot = {
     qq: suma((f) => f.qq ?? 0), bruto: suma((f) => f.bruto ?? 0), flete: suma((f) => rub(f, "flete")), cosecha: suma((f) => rub(f, "cosecha")), bascula: suma((f) => rub(f, "bascula")),
@@ -334,7 +340,7 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
         {meses.map((x) => (
           <button key={x.mes} type="button" role="tab" aria-selected={x.mes === mes} className={x.mes === mes ? "is-on" : ""}
             title={`${NOMBRE_MES[Number(x.mes.slice(5)) - 1]} ${x.mes.slice(0, 4)} · ${x.filas} fila(s)${x.saldo > 0.005 ? ` · saldo ${money(x.saldo)}` : ""}`}
-            onClick={() => { setMes(x.mes); setAbierta(null); }}>
+            onClick={() => { setMes(x.mes); setAbierta(null); setEstado("debe"); }}>
             {etiquetaMes(x.mes)}
             {x.saldo > 0.005 ? <i className="mz__punto" aria-label="con saldo" /> : x.filas > 0 ? <small> ✓</small> : null}
           </button>
@@ -362,9 +368,9 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
           {tipos.map((t) => <button key={t} type="button" className={tipo === t ? "is-on" : ""} onClick={() => setTipo(tipo === t ? "" : t)}>{t}</button>)}
         </div>
         <div className="mz__seg" role="group" aria-label="Estado">
-          <button type="button" className={estado === "" ? "is-on" : ""} onClick={() => setEstado("")}>Todos</button>
-          <button type="button" className={estado === "debe" ? "is-on" : ""} onClick={() => setEstado("debe")}>Por pagar</button>
-          <button type="button" className={estado === "pagado" ? "is-on" : ""} onClick={() => setEstado("pagado")}>Pagados</button>
+          <button type="button" className={estado === "debe" ? "is-on" : ""} onClick={() => setEstado("debe")} title="Solo los que tienen saldo por pagar">Por pagar ({conteo.debe})</button>
+          <button type="button" className={estado === "pagado" ? "is-on" : ""} onClick={() => setEstado("pagado")} title="Solo los ya pagados">✓ Pagados ({conteo.pagado})</button>
+          <button type="button" className={estado === "" ? "is-on" : ""} onClick={() => setEstado("")} title="Pendientes y pagados">Todos ({conteo.todos})</button>
         </div>
       </div>
 
@@ -397,7 +403,13 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                 </tr>
               </thead>
               <tbody>
-                {vista.length === 0 && <tr><td colSpan={columnas} className="muted" style={{ textAlign: "center", padding: 14 }}>Nada con esos filtros en {titulo}.</td></tr>}
+                {vista.length === 0 && (
+                  <tr><td colSpan={columnas} className="muted" style={{ textAlign: "center", padding: 14 }}>
+                    {estado === "debe" && conteo.pagado > 0
+                      ? <>✓ Todo está pagado en {titulo}. <button type="button" className="vdTarifaLink" onClick={() => setEstado("pagado")}>Ver los {conteo.pagado} pagado(s)</button></>
+                      : <>Nada con esos filtros en {titulo}.</>}
+                  </td></tr>
+                )}
                 {vista.map((f) => {
                   const fl = rubroFlete(f), co = rubroCosecha(f), ba = rubroBascula(f, esMatriz);
                   const abierto = abierta === f.id;
@@ -426,18 +438,18 @@ export function MatrizPorPagar({ activoId, esMatriz = false, avisar, onVerDetall
                                 )}
                               </>
                             )}
+                            {f.saldo > 0.005
+                              ? <button type="button" className="primary mz__ico" aria-label={`Pagar o abonar a ${f.agricultor}`} onClick={() => (hojaUnica ? setLiquidando({ farmerId: f.farmer_id, agricultor: f.agricultor }) : setPagando(f))}
+                                  title={hojaUnica ? `Pagar / abonar · liquidación de ${f.agricultor}: todos sus lotes pendientes juntos, e imprimir` : `Pagar / abonar esta fila de ${f.agricultor} e imprimir con el saldo que queda`}>💵</button>
+                              : <button type="button" className="btnGhost mz__ico" aria-label={`Historial de ${f.agricultor}`} onClick={() => setPagando(f)} title={`Historial: abonos e impresión de ${f.agricultor}`}>📒</button>}
                             {hojaUnica && f.saldo > 0.005 ? (
-                              <button type="button" className="btnGhost mz__pagarFila" onClick={() => { void imprimirPendientes(f.farmer_id, f.agricultor); }}
+                              <button type="button" className="btnGhost mz__ico" aria-label={`Imprimir la liquidación de ${f.agricultor}`} onClick={() => { void imprimirPendientes(f.farmer_id, f.agricultor); }}
                                 title={`Imprimir la liquidación de ${f.agricultor} con TODOS sus lotes pendientes`}>🖨️</button>
                             ) : imprimirFila && (
-                              <button type="button" className="btnGhost mz__pagarFila" onClick={() => { void imprimirFila(f); }} title={`Imprimir la hoja de ${f.agricultor} con su saldo`}>🖨️</button>
+                              <button type="button" className="btnGhost mz__ico" aria-label={`Imprimir la hoja de ${f.agricultor}`} onClick={() => { void imprimirFila(f); }} title={`Imprimir la hoja de ${f.agricultor} con su saldo`}>🖨️</button>
                             )}
-                            {f.saldo > 0.005
-                              ? <button type="button" className="primary mz__pagarFila" onClick={() => (hojaUnica ? setLiquidando({ farmerId: f.farmer_id, agricultor: f.agricultor }) : setPagando(f))}
-                                  title={hojaUnica ? `Liquidación de ${f.agricultor}: todos sus lotes pendientes juntos, pagar o abonar e imprimir` : `Pagar o abonar esta fila de ${f.agricultor} e imprimir con el saldo que queda`}>💵 Pagar / abonar</button>
-                              : <button type="button" className="btnGhost mz__pagarFila" onClick={() => setPagando(f)} title={`Abonos e impresión de ${f.agricultor}`}>📒 Historial</button>}
                             {puedeCorregir && (f.liquidation_id || esExcel(f)) && (
-                              <button type="button" className="btnSecondary mz__pagarFila" onClick={() => setEditando({ fila: f })} title="Editar en ventana (para elegir a quién se le debe un flete o cosechadora nuevos)">✏️</button>
+                              <button type="button" className="btnGhost mz__ico" aria-label={`Editar a ${f.agricultor}`} onClick={() => setEditando({ fila: f })} title="Editar en ventana (para elegir a quién se le debe un flete o cosechadora nuevos)">✏️</button>
                             )}
                           </span>
                         </td>

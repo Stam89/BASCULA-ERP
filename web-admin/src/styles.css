@@ -7607,3 +7607,18 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
   .cjh-atajos__de > .cjh-atajos__titulo { margin-left: 0; padding-left: 0; flex-basis: 100%; margin-top: 2px; }
   .cjh-rap { padding: 7px 11px; font-size: 13px; }
 }
+
+/* ── 2026-12-04 · Por pagar mes a mes COMPACTO: nombre arriba, íconos pequeños en una línea debajo, filas delgadas ── */
+.mz__tabla th, .mz__tabla td { padding: 3px 8px; line-height: 1.25; }
+.mz__tabla td.mz__edit { padding: 2px 4px; }
+.mz__tabla td small { font-size: 10px; line-height: 1.1; margin-top: 0; }
+.mz__in { height: 24px; padding: 1px 5px; font-size: 12px; border-radius: 5px; }
+.mz__medio { height: 24px; padding: 0 3px; font-size: 11.5px; }
+.mz__tabla td .mz__accionesFila { display: flex; flex-wrap: nowrap; align-items: center; gap: 3px; margin-top: 1px; }
+.mz__tabla td .mz__accionesFila .mz__pagarFila { margin-top: 0; padding: 1px 7px; min-height: 24px; height: 24px; font-size: 11.5px; line-height: 1; }
+.mz__tabla td .mz__ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; margin: 0;
+  font-size: 13px; line-height: 1; border-radius: 6px;
+}
+.mz__tabla td .mz__ico.btnGhost { border: 1px solid var(--c-border); }
