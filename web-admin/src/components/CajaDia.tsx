@@ -42,7 +42,9 @@ const FLUJOS: Record<Bloque, Array<[Flujo, string]>> = {
 const ICONO: Record<string, string> = { venta: "🛒 venta", cobro: "📥 cobro", fomento: "🌾 fomento", fomento_dev: "🌾 devuelve fomento", banco: "🏦 banco", agricultor: "🌾 arroz", pago: "📤 pago", nomina: "🗓️ nómina",
   maquina: "🔧 máquina", transporte: "🚜 transporte", operador: "👷 operador", socio: "🤝 socio", fondo: "⏳ fondo", arqueo: "🧮 arqueo", prestamo: "💸 préstamo", anulacion: "↩ anulación" };
 const CAT_TRANSPORTE: Array<[string, string]> = [["DIESEL", "Diésel"], ["GASOLINA", "Gasolina"], ["VIATICOS", "Viáticos"], ["REPARACION_MANT", "Reparación / repuesto"], ["MATRICULACION", "Matriculación"], ["OTROS", "Otros"]];
-const FUERA: Record<string, string> = { banco: "🏦 por el banco", credito: "📝 a crédito", socio: "🤝 lo pagó un socio", cuenta: "📝 a cuenta" };
+// fiado y dueno: ventas detalle hechas en otra pantalla (Caja › Venta detalle) que no movieron la gaveta.
+const FUERA: Record<string, string> = { banco: "🏦 por el banco", credito: "📝 a crédito", socio: "🤝 lo pagó un socio", cuenta: "📝 a cuenta",
+  fiado: "📝 fiado", dueno: "💵 la plata la recibió el dueño en su caja" };
 const vacio = (): Borrador => ({ q: "", d: "", m: "", pago: "" });
 const larga = (f: string) => { const t = new Date(`${f}T12:00:00`).toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long" }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const corta = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;

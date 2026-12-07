@@ -10,7 +10,32 @@ import { REF_PAGADO_CON_BANCO } from "./pagado-con-banco.js";
 
 type Db = { query: PoolClient["query"] };
 export type Bloque = "INGRESO" | "EGRESO" | "TRANSPORTE";
-export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta";
+/** fiado y dueno solo los usan las ventas detalle hechas en otra pantalla (un renglón escrito aquí usa los demás). */
+export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta" | "fiado" | "dueno";
+
+/** 📝 Venta detalle anotada en esta caja que no movió la gaveta: FIADO (lo que quedó debiendo), POR_ASIGNAR (fiada de
+ *  «decidir después», aún sin dueño), DUENO (la plata la recibió el dueño del arroz en su caja), AGRICULTOR o FOMENTO
+ *  (a su cuenta). Pedido del dueño 2026-12-07: que se vean en la hoja como las que se escriben aquí. */
+export type VentaSinPlata = {
+  id: string; tipo: string; cliente: string | null; dueno: string | null;
+  /** El arroz es de esta misma caja (no hace falta decir de quién es). */
+  propia: boolean;
+  productos: string | null; monto: number; pagado: number; created_at: Date;
+};
+
+const dinero = (n: number) => `$${round2(n).toFixed(2)}`;
+
+/** Qué se hizo, en palabras de la hoja. Lógica pura. */
+export function detalleVentaSinPlata(v: VentaSinPlata): string {
+  const que = (v.productos ?? "").trim() || "venta detalle";
+  const de = v.dueno && !v.propia ? ` (de ${v.dueno})` : "";
+  if (v.tipo === "FIADO") return `${que}${de}${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
+  if (v.tipo === "POR_ASIGNAR") return `${que} · de quién es el arroz se decide después${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
+  if (v.tipo === "DUENO") return `${que}${de}`;
+  return `${que}${de} · ${v.tipo === "AGRICULTOR" ? "a su cuenta de agricultor" : "a su fomento"}`;
+}
+
+const sinGavetaDeVenta = (tipo: string): SinGaveta => (tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : "cuenta");
 
 export type FilaDia = {
   k: string;
@@ -140,7 +165,7 @@ type RenglonFila = {
 };
 
 /** Arma las filas de un día con lo que hay en la base. Lógica pura (probada aparte). */
-export function armarFilas(fecha: string, movs: Mov[], renglones: RenglonFila[]): { filas: FilaDia[]; anulados: FilaDia[] } {
+export function armarFilas(fecha: string, movs: Mov[], renglones: RenglonFila[], ventas: VentaSinPlata[] = []): { filas: FilaDia[]; anulados: FilaDia[] } {
   const filas: FilaDia[] = [];
   const anulados: FilaDia[] = [];
   const usados = new Set<string>();
@@ -188,8 +213,50 @@ export function armarFilas(fecha: string, movs: Mov[], renglones: RenglonFila[])
       movimientos: m.reversal_of || m.reversed_at ? [] : [m.id], maquina: maquinaDe(m) || null, socio: m.socio
     });
   }
-  const porRegistro = (a: FilaDia, b: FilaDia) => a.registro - b.registro || (a.hora < b.hora ? -1 : a.hora > b.hora ? 1 : 0);
+
+  // 3 · Ventas detalle que no movieron la gaveta: se ven, no suman. No tienen número de registro: van justo después de lo
+  // último que se registró antes de su hora (contra lo de los pasos 1 y 2, para no saltar unas sobre otras).
+  const conHora = [...filas];
+  for (const v of ventas) {
+    const hora = v.created_at.toISOString();
+    const previo = conHora.filter((f) => f.hora <= hora).reduce((n, f) => Math.max(n, f.registro), 0);
+    filas.push({
+      k: `v:${v.id}`, origen: "otro", bloque: "INGRESO", quien: (v.cliente ?? "").trim(), detalle: detalleVentaSinPlata(v), monto: round2(v.monto),
+      efecto: 0, sin_gaveta: sinGavetaDeVenta(v.tipo), flujo: "venta", categoria: null, datos: {}, reportar: null, reportado_at: null, reportado_nota: null,
+      anulado: false, anulado_motivo: null, hora, registro: previo + 0.5, por: null, movimientos: [], maquina: null, socio: null
+    });
+  }
+  const porRegistro =(a: FilaDia, b: FilaDia) => a.registro - b.registro || (a.hora < b.hora ? -1 : a.hora > b.hora ? 1 : 0);
   return { filas: filas.sort(porRegistro), anulados: anulados.sort(porRegistro) };
+}
+
+/** Ventas detalle de este día anotadas en esta caja que no movieron la gaveta (las mismas que ve la hoja de la sesión en
+ *  GET /cash/registers/:id/sin-caja). Las que se escribieron en esta hoja ya son su renglón (refs): no se repiten. */
+async function ventasSinPlata(db: Db, caja: CajaHoja, fecha: string): Promise<VentaSinPlata[]> {
+  const yaEscritas = new Set((await db.query(
+    `SELECT DISTINCT e->>'id' AS id FROM caja_renglones r
+       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.datos->'refs') = 'array' THEN r.datos->'refs' ELSE '[]'::jsonb END) e
+      WHERE r.cash_register_id = $1 AND e->>'t' IN ('sales', 'por_asignar')`,
+    [caja.id]
+  )).rows.map((x) => String(x.id)));
+  const ventas = (await db.query(
+    `SELECT s.id, COALESCE(s.venta_a_cuenta, 'FOMENTO') AS tipo, c.full_name AS cliente, a.name AS dueno, s.accionista_id = $3 AS propia,
+            (SELECT string_agg(DISTINCT p.name, ' + ') FROM sale_items si JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
+            (CASE WHEN s.venta_a_cuenta = 'FIADO' THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS monto,
+            COALESCE(s.pagado_al_vender, 0)::float AS pagado, s.created_at,
+            (SELECT v.id FROM ventas_detalle_por_asignar v WHERE v.sale_id = s.id LIMIT 1) AS por_asignar_id
+       FROM sales s JOIN accionistas a ON a.id = s.accionista_id LEFT JOIN customers c ON c.id = s.customer_id
+      WHERE s.caja_origen_id = $1 AND s.sale_status <> 'CANCELLED' AND ${DIA("s.created_at")} = $2::date
+     UNION ALL
+     SELECT v.id, 'POR_ASIGNAR', v.customer_name, NULL, true, v.product_name, GREATEST(0, v.total - COALESCE(v.pagado, 0))::float,
+            COALESCE(v.pagado, 0)::float, v.created_at, v.id
+       FROM ventas_detalle_por_asignar v LEFT JOIN cash_movements m ON m.id = v.cash_movement_id
+      WHERE v.cash_register_id = $1 AND v.asignado_at IS NULL AND v.anulado_at IS NULL AND (m.id IS NULL OR m.reversed_at IS NULL)
+        AND v.pagado IS NOT NULL AND v.pagado < v.total - 0.005 AND ${DIA("v.created_at")} = $2::date
+      ORDER BY created_at`,
+    [caja.id, fecha, caja.accionista_id]
+  )).rows as Array<VentaSinPlata & { por_asignar_id: string | null }>;
+  return ventas.filter((v) => v.monto > 0.005 && !yaEscritas.has(v.id) && !(v.por_asignar_id && yaEscritas.has(v.por_asignar_id)));
 }
 
 export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
@@ -215,7 +282,7 @@ export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
       WHERE r.cash_register_id = $1 AND r.fecha = $2::date ORDER BY r.created_at, r.id`,
     [caja.id, fecha]
   )).rows as RenglonFila[];
-  const { filas, anulados } = armarFilas(fecha, movs, renglones);
+  const { filas, anulados } = armarFilas(fecha, movs, renglones, await ventasSinPlata(db, caja, fecha));
   const suma = (b: Bloque, signo: 1 | -1) => round2(filas.filter((f) => f.bloque === b && f.efecto * signo > 0).reduce((s, f) => s + Math.abs(f.efecto), 0));
   const entro = round2(filas.filter((f) => f.efecto > 0).reduce((s, f) => s + f.efecto, 0));
   const salio = round2(filas.filter((f) => f.efecto < 0).reduce((s, f) => s - f.efecto, 0));
