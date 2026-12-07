@@ -20,9 +20,21 @@ export function qqDeSalida(vacio: number, lleno: number): number {
   return r2(((lleno - vacio) * LIBRAS_POR_KG) / 100);
 }
 
-let lista = false;
-export async function ensureBasculaDespachos(db: Db): Promise<void> {
-  if (lista) return;
+// Una sola preparación por proceso, COMPARTIDA: la web pide /orders y /orders/cola-global a la vez y dos
+// CREATE TABLE IF NOT EXISTS simultáneos chocan en Postgres («llave duplicada … pg_type_typname_nsp_index»;
+// pasó el 07/12 a las 9:36 y la cola de pedidos dio error). Si falla, la próxima petición vuelve a intentar.
+let preparacion: Promise<void> | null = null;
+export function ensureBasculaDespachos(db: Db): Promise<void> {
+  if (!preparacion) {
+    preparacion = crearTablasDespachos(db).catch((e) => {
+      preparacion = null;
+      throw e;
+    });
+  }
+  return preparacion;
+}
+
+async function crearTablasDespachos(db: Db): Promise<void> {
   await db.query(`
     CREATE TABLE IF NOT EXISTS bascula_despachos (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -59,7 +71,6 @@ export async function ensureBasculaDespachos(db: Db): Promise<void> {
       created_at timestamptz NOT NULL DEFAULT now()
     )`);
   await db.query("CREATE INDEX IF NOT EXISTS bascula_despacho_fotos_numero_idx ON bascula_despacho_fotos (numero)");
-  lista = true;
 }
 
 /** Pedidos que la tablet puede elegir: los pendientes y los despachados en los últimos 3 días (el camión a veces sale
