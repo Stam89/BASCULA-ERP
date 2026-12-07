@@ -9,7 +9,8 @@ Actualizado: 2026-12-07
 - Al escribir un nombre que no está en la lista, avisa «¿Es LENIN?» (`parecidos`), para no crear otro repetido.
 - Probado en la copia (`$S/prueba-corregir-a/b/c.mjs`, usuarios inventados qa_fiado/qa_cajero y clave de corregir de prueba solo en la copia): cajero sin clave 403; LENI→LENIN; nombre nuevo y de vuelta (se quita el sobrante); monto en venta 409; egreso 400; otra caja 404. 302 pruebas OK.
 - Dato real, orden del dueño: venta VEN-20261207182756-SCGB y su CxC de $5 pasadas de LENI a LENIN (ahora debe $15 a STALYN) y LENI quitado del directorio (`$S/unir-leni-lenin.mjs`, respaldo 1512, bitácora «Claude (orden del dueño)»).
-- Pendiente posible: lo mismo en la 📒 Hoja del día y en egresos (solo se pidió ingresos); el formulario de Venta detalle no avisa «¿Es…?» todavía.
+- Después, a pedido del dueño — PUBLICADO (b205086): el formulario de 🛒 Venta Detalle también avisa «⚠️ «LENI» no está en la lista. ¿Es LENIN?» (un toque lo elige; `components/nombresParecidos.ts`, compartido con ✏️ Corregir). Y la última columna de la Hoja de siempre ya no se sale («se sobresale la parte marcada»: con la clave abierta o Efectivo/Banco, «Anular»/«Guardar» quedaban afuera con barra de lado; el tema sube los botones a 14 px): columna 164 px y los botones bajan de línea dentro de la celda. Medido en la copia a 1366 y 900 px: sin desborde.
+- Pendiente posible: ✏️ Corregir en la 📒 Hoja del día y en egresos (solo se pidió ingresos).
 
 ## ▶ 07/12 tarde · 📝 Ventas detalle FIADAS en la «Hoja de movimientos de la sesión» — PUBLICADO (ce3862a)
 - Dueño: «no me aparecen los movimientos de las ventas a detalle». Eran LENIN $10 (polvillo) y LENI $5 (0.11), fiadas desde la caja de CEYRO con arroz de STALYN: una fiada sin abono no deja movimiento de caja y nada la ligaba a la sesión (solo las «a cuenta» de fomento/agricultor tenían `sales.caja_origen_id`).
