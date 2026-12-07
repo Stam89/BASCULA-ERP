@@ -19,6 +19,19 @@ function baseFalsa(fallarLaPrimera = false) {
 }
 const tablasCreadas = (s: string[]) => s.filter((x) => x === "CREATE TABLE").length;
 
+describe("lo pesado contra lo pedido (aviso de la salida del camión)", () => {
+  it("medio quintal de tolerancia, igual que la web", async () => {
+    const { comparacionConPedido } = await import("./bascula-despachos.js");
+    expect(comparacionConPedido(50, 50)).toBe("✓ cuadra");
+    expect(comparacionConPedido(50.5, 50)).toBe("✓ cuadra");
+    expect(comparacionConPedido(49.5, 50)).toBe("✓ cuadra");
+    expect(comparacionConPedido(50.7, 50)).toBe("sobran 0.70 QQ");
+    expect(comparacionConPedido(48.8, 50)).toBe("faltan 1.20 QQ");
+    // Primer camión de un pedido grande: dice cuánto falta todavía.
+    expect(comparacionConPedido(150, 300)).toBe("faltan 150.00 QQ");
+  });
+});
+
 describe("tablas de la salida de pedidos (ensureBasculaDespachos)", () => {
   // Cada prueba con el módulo recién cargado: la preparación se recuerda por proceso.
   beforeEach(() => vi.resetModules());

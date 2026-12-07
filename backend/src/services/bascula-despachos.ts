@@ -3,6 +3,8 @@ import path from "path";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { ApiError } from "../http/error-handler.js";
+import { getMatrizId } from "./matriz.js";
+import { notificar } from "./notificaciones.js";
 import { esJpeg, rutaDeFoto } from "./ticket-fotos.js";
 
 // 🚚 PESAJE DE SALIDA DE PEDIDOS (dueño 2026-12-04): el camión que viene a retirar un pedido se pesa VACÍO al entrar y
@@ -18,6 +20,15 @@ export const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 export function qqDeSalida(vacio: number, lleno: number): number {
   if (!(lleno > 0) || !(vacio >= 0)) return 0;
   return r2(((lleno - vacio) * LIBRAS_POR_KG) / 100);
+}
+
+/** Medio quintal: los sacos y la báscula no cuadran al gramo (la web usa la misma en PesoBascula). */
+export const TOLERANCIA_QQ_SALIDA = 0.5;
+/** Lo pesado (todos los camiones del pedido) contra lo pedido: «✓ cuadra», «sobran 0.70 QQ» o «faltan 1.20 QQ». */
+export function comparacionConPedido(qqPesado: number, qqPedido: number): string {
+  const dif = r2(qqPesado - qqPedido);
+  if (Math.abs(dif) <= TOLERANCIA_QQ_SALIDA) return "✓ cuadra";
+  return `${dif > 0 ? "sobran" : "faltan"} ${Math.abs(dif).toFixed(2)} QQ`;
 }
 
 // Una sola preparación por proceso, COMPARTIDA: la web pide /orders y /orders/cola-global a la vez y dos
@@ -123,6 +134,8 @@ export async function guardarDespachoDeTablet(db: Db, d: DespachoTablet, deviceI
     ? ((await db.query("SELECT id FROM sales_orders WHERE id = $1", [d.pedidoId])).rows[0]?.id ?? null)
     : null;
   const ms = (v: number) => (v > 0 ? new Date(v) : null);
+  // ¿Ya había salido lleno? El aviso va solo la PRIMERA vez que llega completo: reenvíos y correcciones no avisan otra vez.
+  const antes = (await db.query("SELECT estado FROM bascula_despachos WHERE numero = $1 FOR UPDATE", [d.numero])).rows[0]?.estado ?? null;
   const r = await db.query(
     `INSERT INTO bascula_despachos (numero, device_id, sales_order_id, order_number, cliente, placa, chofer,
         peso_vacio, peso_lleno, peso_neto, qq, estado, fecha, vacio_at, lleno_at, actualizado_en)
@@ -138,7 +151,55 @@ export async function guardarDespachoDeTablet(db: Db, d: DespachoTablet, deviceI
     [d.numero, deviceId, pedidoId, d.pedido || null, d.cliente || null, d.placa || null, d.chofer || null,
       r2(d.pesoVacio), r2(lleno), neto, qq, d.estado, d.fecha || null, ms(d.vacioEn), ms(d.llenoEn), d.actualizadoEn]
   );
-  return { numero: d.numero, guardado: (r.rowCount ?? 0) > 0, qq };
+  const guardado = (r.rowCount ?? 0) > 0;
+  if (guardado && d.estado === "completo" && antes !== "completo") {
+    await avisarSalidaDelCamion(db, { numero: d.numero, pedidoId, pedido: d.pedido, cliente: d.cliente, placa: d.placa, qq });
+  }
+  return { numero: d.numero, guardado, qq };
+}
+
+/**
+ * 🔔 El camión salió lleno (dueño 2026-12-07) → aviso en la campanita de la MATRIZ (ahí está la Cola de Despachos) y del
+ * socio dueño del pedido. Al tocarlo abre la Cola. Un camión que sale SIN pedido también avisa a la Matriz.
+ */
+async function avisarSalidaDelCamion(
+  db: Db,
+  s: { numero: string; pedidoId: string | null; pedido: string; cliente: string; placa: string; qq: number }
+): Promise<void> {
+  const matrizId = await getMatrizId(db);
+  const placa = s.placa ? ` · placa ${s.placa}` : "";
+  const qq = `${s.qq.toFixed(2)} QQ`;
+  if (!s.pedidoId) {
+    await notificar(db, {
+      accionistaId: matrizId,
+      tipo: "SALIDA",
+      titulo: `🚚 Salió un camión SIN pedido · ${qq}`,
+      mensaje: `${s.cliente || "Sin cliente"}${placa}: ${qq} en la báscula (ticket ${s.numero}).`
+        + (s.pedido ? ` Decía el pedido ${s.pedido}, que ya no está en el ERP.` : " No se eligió ningún pedido del ERP.")
+    });
+    return;
+  }
+  const p = (await db.query(
+    `SELECT o.order_number, o.accionista_id, c.full_name AS cliente,
+            COALESCE((SELECT SUM(i.quantity) FROM sales_order_items i WHERE i.order_id = o.id), 0)::float AS qq_pedido,
+            COALESCE((SELECT SUM(d.qq) FROM bascula_despachos d WHERE d.sales_order_id = o.id AND d.estado = 'completo'), 0)::float AS qq_pesado,
+            (SELECT count(*)::int FROM bascula_despachos d WHERE d.sales_order_id = o.id AND d.estado = 'completo') AS camiones
+       FROM sales_orders o JOIN customers c ON c.id = o.customer_id
+      WHERE o.id = $1`,
+    [s.pedidoId]
+  )).rows[0] as { order_number: string; accionista_id: string | null; cliente: string; qq_pedido: number; qq_pesado: number; camiones: number } | undefined;
+  if (!p) return;
+  const comparacion = comparacionConPedido(p.qq_pesado, p.qq_pedido);
+  const varios = p.camiones > 1 ? ` Con los ${p.camiones} camiones van ${p.qq_pesado.toFixed(2)} QQ.` : "";
+  const aviso = {
+    tipo: "SALIDA",
+    titulo: `🚚 Salió el camión del pedido ${p.order_number} · ${qq} · ${comparacion}`,
+    mensaje: `${p.cliente}${placa}: ${qq} en la báscula (ticket ${s.numero}).${varios} Pedido ${p.qq_pedido.toFixed(2)} QQ: ${comparacion}.`,
+    referenciaTipo: "sales_orders",
+    referenciaId: s.pedidoId
+  };
+  await notificar(db, { accionistaId: matrizId, ...aviso });
+  if (p.accionista_id && p.accionista_id !== matrizId) await notificar(db, { accionistaId: p.accionista_id, ...aviso });
 }
 
 export const MAX_FOTOS_SALIDA = 4;

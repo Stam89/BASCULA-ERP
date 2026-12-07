@@ -6,7 +6,7 @@ import type { PoolClient } from "pg";
  * un aviso de algo que no ocurrió.
  */
 export async function notificar(
-  client: PoolClient,
+  client: Pick<PoolClient, "query">,
   n: {
     accionistaId: string | null | undefined;
     titulo: string;
