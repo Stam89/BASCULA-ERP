@@ -28,6 +28,29 @@ import { getMatrizId } from "../../services/matriz.js";
 import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { fechaDespachoValida, fecharDespachoEn } from "../../services/fecha-despacho.js";
 
+/**
+ * 📦 Bultos YA LLENOS de las marcas del pedido (Flor, Oso…), por peso de saco, del dueño del pedido, en producto
+ * terminado o allá (las mismas bodegas que mira bultosLlenosDisponibles). Al preparar salen PRIMERO
+ * (services/empacado.ts) y solo el resto sale del arroz base; la cola los cuenta igual, para no decir
+ * «faltan producir» cuando el arroz ya está empacado (07/12: Flor de STALYN en bultos de 25/100 lb no se contaba).
+ */
+const SQL_LLENOS_DEL_DUENO = `COALESCE((
+              SELECT json_agg(json_build_object('product_id', x.product_id, 'peso', x.peso, 'qq', x.qq) ORDER BY x.peso)
+                FROM (
+                SELECT m.product_id, m.sack_weight_lb::float AS peso, SUM(m.quantity)::float AS qq
+                  FROM inventory_movements m
+                  JOIN warehouses w ON w.id = m.warehouse_id AND w.type IN ('FINISHED_GOODS', 'EXTERNO')
+                 WHERE m.accionista_id = o.accionista_id AND m.ownership = 'OWNED' AND m.sack_weight_lb IS NOT NULL
+                   AND m.product_id IN (SELECT i.product_id FROM sales_order_items i WHERE i.order_id = o.id)
+                 GROUP BY m.product_id, m.sack_weight_lb
+                HAVING SUM(m.quantity) > 0.0005
+              ) x
+            ), '[]'::json)`;
+
+/** Datos de cada renglón que la cola necesita para contar los bultos llenos (tipo de producto y peso del saco). */
+const SQL_RENGLON_EMPAQUE = `'product_type', p.product_type,
+                       'peso_saco', (SELECT pp.weight_lb::float FROM product_presentations pp WHERE pp.id = i.presentation_id),`;
+
 // 📅 Fecha del pedido (pedido del dueño 2026-11-10): un pedido de un día anterior que se ingresa después queda con su fecha.
 // Hasta 90 días atrás y nunca en el futuro. Devuelve la fecha a aplicar, o null si es hoy o no vino.
 function fechaDelPedido(fecha: string | undefined): string | null {
@@ -98,6 +121,7 @@ ordersRouter.get("/", asyncRoute(async (req, res) => {
                        'id', i.id,
                        'product_id', i.product_id,
                        'inventory_product_id', i.inventory_product_id,
+                       ${SQL_RENGLON_EMPAQUE}
                        'presentation_name', i.presentation_name,
                        'sobrante_saco_lb', i.sobrante_saco_lb,
                        'quantity', i.quantity,
@@ -108,7 +132,8 @@ ordersRouter.get("/", asyncRoute(async (req, res) => {
               FROM sales_order_items i
               JOIN products p ON p.id = i.product_id
               WHERE i.order_id = o.id
-            ), '[]'::json) AS items
+            ), '[]'::json) AS items,
+            ${SQL_LLENOS_DEL_DUENO} AS llenos_dueno
      FROM sales_orders o
      JOIN customers c ON c.id = o.customer_id
      LEFT JOIN sales s ON s.id = o.sale_id
@@ -157,6 +182,7 @@ ordersRouter.get("/cola-global", asyncRoute(async (req, res) => {
                        'id', i.id,
                        'product_id', i.product_id,
                        'inventory_product_id', i.inventory_product_id,
+                       ${SQL_RENGLON_EMPAQUE}
                        'presentation_name', i.presentation_name,
                        'sobrante_saco_lb', i.sobrante_saco_lb,
                        'quantity', i.quantity,
@@ -179,6 +205,7 @@ ordersRouter.get("/cola-global", asyncRoute(async (req, res) => {
                  GROUP BY m.product_id
               ) x
             ), '{}'::json) AS stock_dueno,
+            ${SQL_LLENOS_DEL_DUENO} AS llenos_dueno,
             COALESCE((
               SELECT json_agg(json_build_object('product_id', x.product_id, 'bodega', x.bodega, 'qq', x.qq) ORDER BY x.bodega)
                 FROM (

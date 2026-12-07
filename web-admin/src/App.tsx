@@ -1481,7 +1481,14 @@ type SalesOrder = {
   picking_location?: string | null;
   /** Saldo de un despacho parcial: ya se cobró con su pedido original (solo falta entregarlo). */
   ya_cobrado?: boolean | null;
-  items: Array<{ id?: string; product_name: string; inventory_product_id?: string | null; presentation_name: string | null; quantity: string | number; unit_price: string | number; total: string | number }>;
+  items: Array<{
+    id?: string; product_id?: string; product_name: string; inventory_product_id?: string | null;
+    /** PACKAGED_GOOD = marca (Flor, Oso…): puede salir de bultos ya llenos de su peso de saco. */
+    product_type?: string | null; peso_saco?: number | null;
+    presentation_name: string | null; quantity: string | number; unit_price: string | number; total: string | number;
+  }>;
+  /** 📦 Bultos ya llenos del dueño de las marcas del pedido, por peso de saco (QQ): al preparar salen primero. */
+  llenos_dueno?: Array<{ product_id: string; peso: number; qq: number }> | null;
   // Guía de remisión (se completan al emitirla).
   transportista_nombre?: string | null;
   transportista_cedula?: string | null;
@@ -2375,6 +2382,17 @@ const PRES_SACO_PROVEEDOR = "__saco_proveedor__:";
 function sackWeightLbOf(presentation: string): number | undefined {
   const lb = Number(String(presentation).replace(/[^\d.]/g, ""));
   return Number.isFinite(lb) && lb > 0 ? lb : undefined;
+}
+
+/**
+ * Peso del saco de un renglón del pedido SOLO si nombra la presentación, igual que pesoExplicito del servidor
+ * (services/empacado.ts): primero el peso guardado de la presentación y si no, el primer número del nombre.
+ */
+function pesoSacoDeLinea(pesoGuardado: number | null | undefined, presentation: string | null | undefined): number | null {
+  if (Number(pesoGuardado) > 0) return Number(pesoGuardado);
+  const m = String(presentation ?? "").match(/(\d+(?:[.,]\d+)?)/);
+  const lb = m ? Number(m[1].replace(",", ".")) : NaN;
+  return lb > 0 ? lb : null;
 }
 
 // Factor de conversión BULTOS por QUINTAL según la presentación (1 QQ = 100 LB).
@@ -20406,12 +20424,35 @@ Motivo (obligatorio):`, ""));
                     // La forma de pago es del pedido (la pone Ventas); preparación y despacho no la ven ni la cambian.
                     // Stock disponible (QQ) en bodega de los productos del pedido: pista de
                     // picking junto a la ubicación. Sin modelo por fila, es a nivel bodega.
+                    // 📦 Igual que al preparar (servidor): los bultos YA LLENOS de la marca con el peso pedido (Flor 25 lb,
+                    // Flor 100 lb…) salen primero y solo el resto se pide al arroz base (0.11 / Corriente).
+                    const llenosLibres = new Map<string, number>();
+                    for (const x of o.llenos_dueno ?? []) llenosLibres.set(`${x.product_id}|${Number(x.peso)}`, Number(x.qq));
+                    const llenosUsados: Array<{ marca: string; peso: number; qq: number }> = [];
+                    const faltaPorLinea = new Map<string, Array<{ marca: string; peso: number | null; qq: number }>>();
                     const demandaPorProducto = new Map<string, number>();
+                    const invIdsPedido = new Set<string>();
                     o.items.forEach((it) => {
+                      let qq = round2(Number(it.quantity) || 0);
+                      const peso = it.product_type === "PACKAGED_GOOD" && it.product_id ? pesoSacoDeLinea(it.peso_saco, it.presentation_name) : null;
+                      if (peso) {
+                        const k = `${it.product_id}|${peso}`;
+                        const toma = round2(Math.min(qq, llenosLibres.get(k) ?? 0));
+                        if (toma > 0.001) {
+                          llenosLibres.set(k, round2((llenosLibres.get(k) ?? 0) - toma));
+                          llenosUsados.push({ marca: it.product_name, peso, qq: toma });
+                          qq = round2(qq - toma);
+                        }
+                      }
                       const id = it.inventory_product_id || getInventoryProductForBrand(it.product_name);
-                      if (id) demandaPorProducto.set(id, round2((demandaPorProducto.get(id) ?? 0) + Number(it.quantity)));
+                      if (!id) return;
+                      invIdsPedido.add(id);
+                      if (qq <= 0.001) return;
+                      demandaPorProducto.set(id, round2((demandaPorProducto.get(id) ?? 0) + qq));
+                      const lineas = faltaPorLinea.get(id) ?? [];
+                      lineas.push({ marca: it.product_name, peso, qq });
+                      faltaPorLinea.set(id, lineas);
                     });
-                    const invIdsPedido = new Set(demandaPorProducto.keys());
                     // Stock propio del DUEÑO del pedido (cola global); si no viene, el del activo.
                     const stockDueno = (id: string) => o.stock_dueno
                       ? Number(o.stock_dueno[id] ?? 0)
@@ -20437,10 +20478,23 @@ Motivo (obligatorio):`, ""));
                     const retiroAlla = (o.prepared_at
                       ? (o.retirado_alla ?? []).map((x) => ({ producto: products.find((p) => p.id === x.product_id)?.name ?? "producto", bodega: x.bodega, qq: Number(x.qq) }))
                       : retiroAllaPrevisto).filter((x) => x.qq > 0.001);
-                    const dispUbicQq = round2([...invIdsPedido].reduce((s, id) => s + stockDueno(id), 0));
-                    const faltanteTerminadoQq = round2([...demandaPorProducto.entries()].reduce((total, [id, requerido]) =>
-                      total + Math.max(0, requerido - round2(stockDueno(id)))
-                    , 0));
+                    const llenosPedidoQq = round2((o.llenos_dueno ?? []).reduce((s, x) => {
+                      const pedido = o.items.some((it) => it.product_id === x.product_id && pesoSacoDeLinea(it.peso_saco, it.presentation_name) === Number(x.peso));
+                      return pedido ? s + Number(x.qq) : s;
+                    }, 0));
+                    const dispUbicQq = round2([...invIdsPedido].reduce((s, id) => s + stockDueno(id), 0) + llenosPedidoQq);
+                    // Lo que de verdad falta: por arroz base, con los renglones (marca · peso) que no alcanzaron a cubrirse.
+                    const faltantes = [...demandaPorProducto.entries()].map(([id, requerido]) => ({
+                      id, producto: products.find((p) => p.id === id)?.name ?? "arroz",
+                      hay: round2(Math.max(0, stockDueno(id))), falta: round2(Math.max(0, requerido - round2(stockDueno(id)))),
+                      lineas: faltaPorLinea.get(id) ?? []
+                    })).filter((f) => f.falta > 0.001);
+                    const faltanteTerminadoQq = round2(faltantes.reduce((total, f) => total + f.falta, 0));
+                    // Bultos llenos de las mismas marcas que sobran (otro peso de saco): pista para cambiar el pedido.
+                    const llenosSobrantes = (o.llenos_dueno ?? []).map((x) => ({
+                      marca: o.items.find((it) => it.product_id === x.product_id)?.product_name ?? "marca", peso: Number(x.peso),
+                      qq: round2(llenosLibres.get(`${x.product_id}|${Number(x.peso)}`) ?? 0)
+                    })).filter((x) => x.qq > 0.001);
                     const operable = puedeOperarPedido(o);
                     const listoParaPreparar = faltanteTerminadoQq <= 0.001;
                     const enfocado = focusOrderId === o.id;
@@ -20597,9 +20651,26 @@ Motivo (obligatorio):`, ""));
                         );
                       })()}
 
+                      {!listo && llenosUsados.length > 0 && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          📦 Sale de bultos ya llenos: {llenosUsados.map((x) => `${x.qq.enReal()} QQ ${x.marca} ${x.peso} lb`).join(" · ")}
+                        </div>
+                      )}
+
                       {!listo && !listoParaPreparar && (
-                        <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 8, padding: "8px 12px", color: "#92400e", fontSize: 12.5, fontWeight: 700 }}>
-                          🌾 Pedido aceptado con respaldo de cáscara. Faltan producir {faltanteTerminadoQq.enReal()} QQ antes de preparar y despachar.
+                        <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 8, padding: "8px 12px", color: "#92400e", fontSize: 12.5, fontWeight: 700, display: "grid", gap: 4 }}>
+                          <div>🌾 Faltan {faltanteTerminadoQq.enReal()} QQ para preparar y despachar este pedido.</div>
+                          {faltantes.map((f) => (
+                            <div key={f.id} style={{ fontWeight: 600 }}>
+                              • {f.lineas.map((l) => `${l.marca}${l.peso ? ` ${l.peso} lb` : ""}`).join(", ")}: {llenosUsados.length > 0 ? "lo que no está en bultos llenos sale" : "sale"} de {f.producto} suelto; hay {f.hay.enReal()} QQ y faltan {f.falta.enReal()} QQ.
+                            </div>
+                          ))}
+                          {llenosSobrantes.length > 0 && (
+                            <div style={{ fontWeight: 600 }}>
+                              💡 Sobran bultos llenos: {llenosSobrantes.map((x) => `${x.qq.enReal()} QQ ${x.marca} ${x.peso} lb`).join(" · ")}. Si el cliente acepta otro saco, cambia el pedido con ✎ Editar.
+                            </div>
+                          )}
+                          <div style={{ fontWeight: 600 }}>O registra la producción de lo que falta y vuelve a abrir el pedido.</div>
                         </div>
                       )}
 
@@ -20611,7 +20682,7 @@ Motivo (obligatorio):`, ""));
                         <div className="colaSoloLectura">👁️ Solo lectura: no tienes acceso a {o.accionista_name ?? "este socio"} para preparar o despachar su pedido.</div>
                       ) : !listo ? (
                         // PASO 1: confirmar preparación. Aún NO se puede despachar.
-                        <button type="button" className="primary" disabled={!listoParaPreparar} title={!listoParaPreparar ? "Primero produzca el arroz respaldado por cáscara" : "Confirmar preparación"} style={{ padding: "10px 12px", fontWeight: 800, marginTop: "auto", opacity: listoParaPreparar ? 1 : 0.55, cursor: listoParaPreparar ? "pointer" : "not-allowed" }} onClick={() => prepararPedido(o, true).catch((e) => addToast(e.message, "error"))}>
+                        <button type="button" className="primary" disabled={!listoParaPreparar} title={!listoParaPreparar ? `Faltan ${faltanteTerminadoQq.enReal()} QQ: registra la producción o cambia el pedido` : "Confirmar preparación"} style={{ padding: "10px 12px", fontWeight: 800, marginTop: "auto", opacity: listoParaPreparar ? 1 : 0.55, cursor: listoParaPreparar ? "pointer" : "not-allowed" }} onClick={() => prepararPedido(o, true).catch((e) => addToast(e.message, "error"))}>
                           {listoParaPreparar ? "📦 Confirmar Preparación" : "⏳ Pendiente de producción"}
                         </button>
                       ) : (
