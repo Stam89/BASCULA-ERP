@@ -10,7 +10,7 @@ import { asyncRoute } from "../../http/async-route.js";
 import { inTransaction } from "../../db/transaction.js";
 import { ApiError, AvisoConfirmable } from "../../http/error-handler.js";
 import { confirmado } from "../../http/confirmaciones.js";
-import { avisarSobregiro, exigirCajaAbiertaDelAccionista, medioParaCaja } from "../../services/caja.js";
+import { avisarSobregiro, exigirCajaAbiertaDelAccionista, fecharMovimientosDeCaja, fechaValidaDeCaja, medioParaCaja } from "../../services/caja.js";
 import { requirePermiso, type AuthenticatedRequest } from "../../auth/require-auth.js";
 import { nombreNormalSql } from "../../services/agricultor-nombres.js";
 import { calcularLimiteFomento } from "../../services/fomento-limite.js";
@@ -1126,9 +1126,13 @@ fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
       }
     }
     let tipoCaja: string | null = null;
+    // 📅 Fomento que se dio OTRO DÍA (pedido del dueño 2026-12-07): la entrega corre gasto adm. desde ese día y su salida
+    // de caja queda en ese día, con las reglas de todo movimiento (desde que se abrió la caja, nunca futuro ni mes cerrado).
+    let fechaMov: string | null = null;
     if (data.cash_register_id && !data.es_saldo_anterior) {
       const caja = await exigirCajaAbiertaDelAccionista(client, data.cash_register_id, accionistaId);
       tipoCaja = caja.tipo;
+      fechaMov = await fechaValidaDeCaja(client, data.cash_register_id, data.fecha?.slice(0, 10));
     }
     const transferencia = !!data.pagado_con_banco && tipoCaja !== null;
     // Caja de efectivo: el banco no se lleva en el ERP, así que la gaveta no cambia. Caja mixta: sale de su lado de banco.
@@ -1173,13 +1177,14 @@ fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
           userId: (req as AuthenticatedRequest).user?.id ?? null
         });
       }
-      if (socio) {
-        const cruce = await cruzarGastoPorSocio(client, {
+      const cruce = socio
+        ? await cruzarGastoPorSocio(client, {
           movimientoId: mov.rows[0].id, pagadorId: accionistaId, socio, monto: data.valor,
           concepto: `fomento entregado a ${agricultor}`, tipo: "fomento"
-        });
-        return { ...entrega.rows[0], entregado_por_matriz: { socio: socio.name, ...cruce } };
-      }
+        })
+        : null;
+      if (fechaMov) await fecharMovimientosDeCaja(client, data.cash_register_id, fechaMov);
+      if (socio && cruce) return { ...entrega.rows[0], entregado_por_matriz: { socio: socio.name, ...cruce } };
     }
     return entrega.rows[0];
   });
@@ -1263,9 +1268,12 @@ fomentosRouter.post("/:id/pagos", asyncRoute(async (req, res) => {
     }
 
     let tipoCaja: string | null = null;
+    // 📅 Abono recibido otro día: queda con esa fecha en el fomento y en la caja (mismas reglas que la entrega).
+    let fechaMov: string | null = null;
     if (data.cash_register_id) {
       const caja = await exigirCajaAbiertaDelAccionista(client, data.cash_register_id, accionistaId);
       tipoCaja = caja.tipo;
+      fechaMov = await fechaValidaDeCaja(client, data.cash_register_id, data.fecha.slice(0, 10));
     }
     const transferencia = !!data.pagado_con_banco && tipoCaja !== null;
     const conceptoPago = [data.concepto?.trim(), transferencia ? "Transferencia" : null].filter(Boolean).join(" · ") || null;
@@ -1312,6 +1320,7 @@ fomentosRouter.post("/:id/pagos", asyncRoute(async (req, res) => {
           userId: (req as AuthenticatedRequest).user?.id ?? null
         });
       }
+      if (fechaMov) await fecharMovimientosDeCaja(client, data.cash_register_id, fechaMov);
     }
     return pago.rows[0];
   });

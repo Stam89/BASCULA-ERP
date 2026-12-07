@@ -4377,6 +4377,8 @@ export function App() {
   const [cajaFomentoAccion, setCajaFomentoAccion] = useState<"entrega"|"pago">("entrega");
   const [cajaFomentoMonto, setCajaFomentoMonto] = useState("");
   const [cajaFomentoConcepto, setCajaFomentoConcepto] = useState("");
+  // 📅 Día en que se dio la plata (o se recibió el pago); "" = hoy. Pedido del dueño 2026-12-07.
+  const [cajaFomentoFecha, setCajaFomentoFecha] = useState("");
   // Entrega por transferencia: a quién llegó el dinero si no fue al agricultor (p. ej. quien hizo la fangueada).
   const [fomentoTransferidoA, setFomentoTransferidoA] = useState("");
   const [cajaFomentosCargando, setCajaFomentosCargando] = useState(false);
@@ -10977,8 +10979,9 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const porTransferencia = esEntrega && fomentoPorTransferencia();
     setCajaFomentoGuardando(true);
     try {
+      const otroDia = cajaFomentoFecha !== "" && cajaFomentoFecha !== fechaLocalIso();
       const r = await apiPost<{ entregado_por_matriz?: { socio: string; descontado: number; por_cobrar: number } }>(endpoint, {
-        fecha: fechaLocalIso(),
+        fecha: otroDia ? cajaFomentoFecha : fechaLocalIso(),
         valor,
         concepto: cajaFomentoConcepto.trim() || (porTransferencia ? undefined : esEntrega ? "Entrega de insumos" : "Pago de fomento"),
         cash_register_id: registerId,
@@ -10987,14 +10990,16 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       const aviso = porTransferencia ? avisoTransferenciaFomento() : !esEntrega ? avisoPagoFomento() : null;
       setCajaFomentoMonto("");
       setCajaFomentoConcepto("");
+      setCajaFomentoFecha("");
       setFomentoTransferidoA("");
       reiniciarMedio();
       const porSocio = r?.entregado_por_matriz;
-      addToast(porSocio
+      const delDia = otroDia ? ` Quedó con fecha ${cajaFomentoFecha.split("-").reverse().join("/")}.` : "";
+      addToast((porSocio
         ? `Entregado ${money(valor)} del fomento de ${porSocio.socio} (${seleccionado.farmer_name}) con esta caja.` +
           (porSocio.descontado > 0.005 ? ` Se descontó ${money(porSocio.descontado)} de lo que se le debía a ${porSocio.socio}.` : "") +
           (porSocio.por_cobrar > 0.005 ? ` ${porSocio.socio} queda debiendo ${money(porSocio.por_cobrar)} (Por Cobrar).` : "")
-        : aviso ?? (esEntrega ? "Entrega registrada en caja" : "Pago registrado en caja"), "success");
+        : aviso ?? (esEntrega ? "Entrega registrada en caja" : "Pago registrado en caja")) + delDia, "success");
       if (porSocio) setCajaFomentoId("");
       await Promise.all([
         refreshCajaFomentos().catch((error) => addToast(`La operación se registró, pero no se pudo actualizar Fomentos: ${error instanceof Error ? error.message : "error"}`, "error")),
@@ -23590,6 +23595,35 @@ Motivo (obligatorio):`, ""));
                           placeholder={cajaFomentoAccion === "entrega" ? "Entrega de insumos / semilla / etc." : "Abono / pago parcial / etc."} />
                       </label>
 
+                      {/* 📅 Fomento que se dio OTRO DÍA (pedido del dueño 2026-12-07): el gasto adm. corre desde ese día y en la caja
+                          queda ese día. Desde que se abrió esta caja hasta hoy (lo mismo que valida el servidor). */}
+                      {(() => {
+                        const hoy = fechaLocalIso();
+                        const abierta = dashboard.current_cash_register?.opened_at;
+                        const desde = abierta ? new Date(abierta).toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" }) : undefined;
+                        const otroDia = cajaFomentoFecha !== "" && cajaFomentoFecha !== hoy;
+                        const corto = (f: string) => f.split("-").reverse().join("/");
+                        return (
+                          <div className={`vdFecha ${otroDia ? "is-otro" : ""}`} style={{ margin: "0 0 12px" }}>
+                            <label style={{ fontSize: 12, fontWeight: 600 }}>
+                              📅 {cajaFomentoAccion === "entrega" ? "¿Qué día se le dio la plata?" : "¿Qué día pagó?"}
+                              <input type="date" value={cajaFomentoFecha || hoy} max={hoy} min={desde}
+                                onChange={(e) => setCajaFomentoFecha(e.target.value === hoy ? "" : e.target.value)}
+                                style={{ display: "block", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 3 }} />
+                            </label>
+                            {otroDia ? (
+                              <small>
+                                Queda con fecha <b>{corto(cajaFomentoFecha)}</b>{cajaFomentoAccion === "entrega" ? ": el gasto adm. corre desde ese día" : ""} y en la caja
+                                sale ese día (solo esta; la próxima vuelve a hoy).
+                                <button type="button" className="btnGhost" onClick={() => setCajaFomentoFecha("")}>Volver a hoy</button>
+                              </small>
+                            ) : (
+                              <small>Hoy. Si fue otro día, cámbialo aquí{desde && desde !== hoy ? ` (desde el ${corto(desde)}, cuando se abrió esta caja)` : ""}.</small>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {cajaFomentoAccion === "entrega" && cajaAdmiteTransferencia && (
                         <EntregaFomentoMedio medio={medioMostrado} onMedio={elegirMedio} mixta={cajaEsMixta}
                           transferidoA={fomentoTransferidoA} onTransferidoA={setFomentoTransferidoA}
@@ -23604,6 +23638,7 @@ Motivo (obligatorio):`, ""));
                           background: cajaFomentoAccion === "entrega" ? "var(--c-brand)" : "#16a34a", color: "#fff" }}>
                         {cajaFomentoGuardando ? "Guardando…" : cajaFomentoAccion === "pago" ? (fomentoPorTransferencia() ? `🏦 Registrar Pago${cajaEsMixta ? " (entra al banco)" : " (no entra a la gaveta)"}` : "⬆ Registrar Pago (entra a caja)")
                           : fomentoPorTransferencia() ? `🏦 Registrar Transferencia${cajaEsMixta ? "" : " (no sale de la gaveta)"}` : "⬇ Registrar Entrega (sale de caja)"}
+                        {!cajaFomentoGuardando && cajaFomentoFecha && cajaFomentoFecha !== fechaLocalIso() ? ` · del ${cajaFomentoFecha.split("-").reverse().join("/")}` : ""}
                       </button>
                     </form>
 
