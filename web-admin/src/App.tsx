@@ -82,6 +82,7 @@ import { EstadoSistema } from "./components/EstadoSistema";
 import { FotosTicket } from "./components/FotosTicket";
 import { CajaDia } from "./components/CajaDia";
 import { anuladosDeLaSesion, CajaHoja, claveMaq, neutrosDeLaSesion, traspasosDeLaSesion, type HojaCredito, type HojaDestino, type HojaNueva } from "./components/CajaHoja";
+import { notaVentaSinCaja, type VentaSinCaja } from "./components/ventaSinCaja";
 import { CajaResumenGlobal } from "./components/CajaResumenGlobal";
 
 // Módulos bajo demanda: si la pestaña quedó con una versión anterior y el
@@ -3180,8 +3181,8 @@ export function App() {
     || !!movProveedor.trim() || movModalidad === "CREDITO" || !!movVence;
   const [proveedoresCaja, setProveedoresCaja] = useState<Array<{ id: string; name: string }>>([]);
   const [cajaCreditos, setCajaCreditos] = useState<CajaCredito[]>([]);
-  // 🌱 Ventas detalle a cuenta (fomento / agricultor) de esta caja: se ven en la hoja sin mover el saldo.
-  const [ventasSinCaja, setVentasSinCaja] = useState<Array<{ id: string; sale_number: string; amount: number; created_at: string; dueno: string; cliente: string | null; productos: string | null; a_cuenta: string; fomento_de: string | null }>>([]);
+  // 🌱📝 Ventas detalle de esta caja sin plata (a cuenta, fiadas, las cobró el dueño): se ven en la hoja sin mover el saldo.
+  const [ventasSinCaja, setVentasSinCaja] = useState<VentaSinCaja[]>([]);
   const [subcategoriasGastos, setSubcategoriasGastos] = useState<string[]>([]);
   // Subcategorías CON su categoría: el buscador de «Nuevo movimiento» sugiere «Llantas montacarga → Montacarga».
   const [subcatsConCategoria, setSubcatsConCategoria] = useState<Array<{ nombre: string; categoria: string | null }>>([]);
@@ -22049,7 +22050,7 @@ Motivo (obligatorio):`, ""));
                   <div className="cajaMovimientosPanel cj-card cj-col-list" style={{ padding: 0, overflow: "hidden" }}>
                     <div className="cj-panel-head">
                       <span>{cajaDelDia ? "📒 Hoja del día" : "📋 Hoja de movimientos de la sesión"}</span>
-                      {!cajaDelDia && <span className="cj-count" title="Sin contar lo anulado; cada traspaso es una fila">{cashMovements.length - anuladosDeLaSesion(cashMovements).size - traspasosDeLaSesion(cashMovements).size + cajaCreditos.filter((c) => c.status !== "CANCELLED").length}</span>}
+                      {!cajaDelDia && <span className="cj-count" title="Sin contar lo anulado; cada traspaso es una fila">{cashMovements.length - anuladosDeLaSesion(cashMovements).size - traspasosDeLaSesion(cashMovements).size + cajaCreditos.filter((c) => c.status !== "CANCELLED").length + ventasSinCaja.length}</span>}
                       {esMatrizActiva && (
                         <span className="cjd-vistas" style={{ marginLeft: "auto" }}>
                           <button type="button" aria-pressed={cajaDelDia} onClick={() => setCajaVista("dia")}>📒 Hoja del día</button>
@@ -22137,9 +22138,7 @@ Motivo (obligatorio):`, ""));
                           creditos={[...cajaCreditos, ...creditosTransporte, ...ventasSinCaja.map((v) => ({
                             id: v.id, amount: v.amount, balance: 0, status: "CONFIRMED", created_at: v.created_at,
                             description: `Venta detalle ${v.productos ?? ""} · ${v.cliente ?? "—"}`,
-                            sinCaja: v.a_cuenta === "AGRICULTOR"
-                              ? `🌾 A su cuenta de agricultor (arroz de ${v.dueno}) · no entra plata`
-                              : `🌱 Al fomento${v.fomento_de ? ` de ${v.fomento_de}` : ""} (arroz de ${v.dueno}) · no entra plata`
+                            sinCaja: notaVentaSinCaja(v)
                           }))]}
                           verOtros
                           origenExterno={origenExternoCaja}

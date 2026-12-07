@@ -27,7 +27,8 @@ export type HojaCredito = {
   description?: string | null; categoria?: string | null; proveedor_nombre?: string | null;
   /** Lo registró Transporte: no es de esta caja y se anula allá. */
   transporte?: boolean;
-  /** 🌱 Venta detalle a cuenta (fomento / agricultor) hecha desde esta caja: no entra plata, solo se muestra. */
+  /** 🌱📝 Venta detalle hecha desde esta caja cuya plata no entra a ella (a cuenta, fiada, la cobró el dueño): solo se
+   *  muestra, con esta nota de por qué. */
   sinCaja?: string;
 };
 export type HojaCategoria = { codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" };
@@ -547,7 +548,7 @@ export function CajaHoja({
       if (!t) return true;
       const monto = Number(f.k === "mov" ? f.m.amount : f.c.amount);
       if (Number.isFinite(soloMonto) && Math.abs(monto - soloMonto) < 0.005) return true;
-      const campos = f.k === "mov" ? [f.m.description, nombreCat.get(f.m.category), f.m.subcategoria, f.m.proveedor_nombre, f.m.responsable, f.m.maq_activo] : [f.c.description, f.c.proveedor_nombre];
+      const campos = f.k === "mov" ? [f.m.description, nombreCat.get(f.m.category), f.m.subcategoria, f.m.proveedor_nombre, f.m.responsable, f.m.maq_activo] : [f.c.description, f.c.proveedor_nombre, f.c.sinCaja];
       return sinTilde([...campos, fechaCorta(f.t)].filter(Boolean).join(" ")).includes(t);
     });
   }, [filas, busca, ver, nombreCat]);

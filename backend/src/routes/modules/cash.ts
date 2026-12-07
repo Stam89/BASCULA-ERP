@@ -673,22 +673,39 @@ cashRouter.get("/registers/:id/creditos", asyncRoute(async (req, res) => {
   res.json(r.rows);
 }));
 
-// 🌱 Ventas detalle A CUENTA (fomento / agricultor) hechas desde esta caja: no mueven el saldo, solo se muestran en la hoja.
+// 🌱📝 Ventas detalle hechas desde esta caja cuya plata no entra (toda) a ella: a cuenta (fomento / agricultor), FIADAS
+// (lo que quedó debiendo; lo que pagó al llevarla ya es otra fila) o las que cobró el dueño del arroz en su caja; y las
+// «Decidir después» fiadas que aún no tienen dueño. No mueven el saldo, solo se muestran en la hoja.
 cashRouter.get("/registers/:id/sin-caja", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
   const r = await pool.query(
-    `SELECT s.id, s.sale_number, s.total_amount::float AS amount, s.created_at, a.name AS dueno, c.full_name AS cliente,
-            (SELECT string_agg(DISTINCT COALESCE(p.name, ''), ' + ') FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
-            COALESCE(s.venta_a_cuenta, 'FOMENTO') AS a_cuenta,
-            (SELECT fo.farmer_name || ' con ' || sa.name FROM fomento_entregas fe
-               JOIN fomentos fo ON fo.id = fe.fomento_id JOIN accionistas sa ON sa.id = fo.accionista_id
-              WHERE fe.concepto LIKE '%(venta ' || s.sale_number || ')%' LIMIT 1) AS fomento_de
-       FROM sales s
-       JOIN cash_registers cr ON cr.id = s.caja_origen_id AND cr.accionista_id = $2
-       JOIN accionistas a ON a.id = s.accionista_id
-       LEFT JOIN customers c ON c.id = s.customer_id
-      WHERE s.caja_origen_id = $1 AND s.sale_status <> 'CANCELLED'
-      ORDER BY s.created_at DESC`,
+    `SELECT * FROM (
+       SELECT s.id, s.sale_number, s.total_amount::float AS total,
+              (CASE WHEN s.venta_a_cuenta = 'FIADO' THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS amount,
+              COALESCE(s.pagado_al_vender, 0)::float AS pagado,
+              (SELECT COALESCE(sum(ar.balance), 0) FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.status <> 'CANCELLED')::float AS saldo,
+              s.created_at, a.name AS dueno, c.full_name AS cliente,
+              (SELECT string_agg(DISTINCT COALESCE(p.name, ''), ' + ') FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
+              COALESCE(s.venta_a_cuenta, 'FOMENTO') AS a_cuenta,
+              (SELECT fo.farmer_name || ' con ' || sa.name FROM fomento_entregas fe
+                 JOIN fomentos fo ON fo.id = fe.fomento_id JOIN accionistas sa ON sa.id = fo.accionista_id
+                WHERE fe.concepto LIKE '%(venta ' || s.sale_number || ')%' LIMIT 1) AS fomento_de
+         FROM sales s
+         JOIN cash_registers cr ON cr.id = s.caja_origen_id AND cr.accionista_id = $2
+         JOIN accionistas a ON a.id = s.accionista_id
+         LEFT JOIN customers c ON c.id = s.customer_id
+        WHERE s.caja_origen_id = $1 AND s.sale_status <> 'CANCELLED'
+       UNION ALL
+       SELECT v.id, NULL, v.total::float, GREATEST(0, v.total - COALESCE(v.pagado, 0))::float, COALESCE(v.pagado, 0)::float,
+              GREATEST(0, v.total - COALESCE(v.pagado, 0))::float, v.created_at, NULL, v.customer_name, v.product_name, 'POR_ASIGNAR', NULL
+         FROM ventas_detalle_por_asignar v
+         JOIN cash_registers cr ON cr.id = v.cash_register_id AND cr.accionista_id = $2
+         LEFT JOIN cash_movements m ON m.id = v.cash_movement_id
+        WHERE v.cash_register_id = $1 AND v.asignado_at IS NULL AND v.anulado_at IS NULL AND (m.id IS NULL OR m.reversed_at IS NULL)
+          AND v.pagado IS NOT NULL AND v.pagado < v.total - 0.005
+     ) x
+     WHERE x.amount > 0.005
+     ORDER BY x.created_at DESC`,
     [req.params.id, accionistaId]
   );
   res.json(r.rows);

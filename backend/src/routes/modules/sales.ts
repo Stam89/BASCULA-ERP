@@ -160,6 +160,17 @@ function lineasDeVenta(body: RetailBody): LineaDetalle[] {
 const nombresDe = (ls: LineaDetalle[]) => ls.map((l) => l.product_name).join(" + ");
 const itemsDe = (ls: LineaDetalle[]) => ls.map((l) => ({ product_id: l.product_id, warehouse_id: l.warehouse_id, quantity: l.quantity_qq, unit_price: l.unit_price_qq }));
 
+// 📋 Venta detalle cuya plata no entra (toda) a la caja donde se anotó: fiada (lo que pagó al llevarla ya es otra fila),
+// a su cuenta, o la cobró el dueño del arroz. Igual se ve en la hoja de esa sesión, sin mover el saldo
+// (GET /cash/registers/:id/sin-caja). Pedido del dueño 2026-12-07: «no me aparecen los movimientos de las ventas a detalle».
+type VentaEnHoja = "FIADO" | "DUENO" | "AGRICULTOR" | "FOMENTO";
+async function verEnHojaDeCaja(client: PoolClient, saleId: string, cajaId: string, tipo: VentaEnHoja, pagadoAlVender: number | null = null) {
+  await client.query(
+    "UPDATE sales SET caja_origen_id = $2, venta_a_cuenta = $3, pagado_al_vender = $4 WHERE id = $1",
+    [saleId, cajaId, tipo, pagadoAlVender]
+  );
+}
+
 // 🌾 Venta detalle A CUENTA de la persona (sin caja): la venta es del dueño del arroz y queda pagada; el valor se
 // carga a la persona en las cuentas de ese dueño: AGRICULTOR → anticipo que se descuenta de lo que se le debe (o de
 // su próxima liquidación); FOMENTO → entrega de su fomento.
@@ -214,7 +225,7 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
   }, { permitirNegativo: true }); // venta detalle: el arroz ya se entregó aunque el informe de producción no esté (pedido del dueño 2026-12-03)
   const total = round2(Number(venta.total_amount));
   // 🌱 Sin caja, pero se ve en la hoja de la sesión donde se hizo (pedido del dueño 2026-12-04).
-  await client.query("UPDATE sales SET caja_origen_id = $2, venta_a_cuenta = $3 WHERE id = $1", [venta.id, body.cash_register_id, body.a_cuenta ?? null]);
+  await verEnHojaDeCaja(client, venta.id, body.cash_register_id, body.a_cuenta === "AGRICULTOR" ? "AGRICULTOR" : "FOMENTO");
   const concepto = `Arroz ${nombres} (venta ${venta.sale_number})`;
   if (farmerId) {
     const { aplicado } = await registrarAnticipo(client, {
@@ -284,6 +295,7 @@ async function ventaDetalleFiada(
   }, { permitirNegativo: true });
   const total = round2(Number(venta.total_amount));
   const pagado = round2(Math.min(Number(body.pagado ?? 0), total));
+  await verEnHojaDeCaja(client, venta.id, body.cash_register_id, "FIADO", pagado);
   if (pagado > 0.005) {
     // Efectivo o banco del abono (el disparador de caja lo toma de aquí).
     if (body.medio) await client.query("SELECT set_config('app.medio_pago', $1, true)", [body.medio]);
@@ -439,6 +451,8 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
       const monto = esFiada ? round2(Number(v.pagado)) : round2(Number(v.total));
       if (esFiada) {
         fiado = round2(fiado + Number(v.total) - monto);
+        // Lo que quedó debiendo se sigue viendo en la hoja de la caja donde se anotó.
+        await verEnHojaDeCaja(client, venta.id, v.cash_register_id, "FIADO", monto);
         if (monto > 0.005 && v.cash_movement_id) {
           // El abono ya entró a la caja: se aplica a la cuenta nueva como un cobro de Por Cobrar (con su desglose,
           // así anularlo en Caja la devuelve a deber).
@@ -621,6 +635,8 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
         description: `Venta detalle ${nombres} · ${cliente.full_name} (la plata la recibió ${socio?.name ?? "el dueño"}; la anotó ${cajero})`,
         items: itemsDe(lineas)
       }, { permitirNegativo: true });
+      // En la hoja de esta caja también, sin plata: entró a la caja del dueño.
+      await verEnHojaDeCaja(client, venta.id, body.cash_register_id, "DUENO");
       await notificar(client, {
         accionistaId: dueno, tipo: "PAGO",
         titulo: `${cajero} anotó una venta tuya`,
