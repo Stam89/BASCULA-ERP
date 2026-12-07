@@ -30,7 +30,12 @@ export type HojaCredito = {
   /** 🌱📝 Venta detalle hecha desde esta caja cuya plata no entra a ella (a cuenta, fiada, la cobró el dueño): solo se
    *  muestra, con esta nota de por qué. */
   sinCaja?: string;
+  /** ✏️ Esa venta sin plata se puede corregir (su cliente): fiada o la que cobró el dueño. */
+  corregible?: boolean;
 };
+
+/** Ingresos que no se corrigen con ✏️: líneas que acompañan a otra, cuadres y anulaciones. */
+const SIN_CORREGIR = new Set(["pagado_con_banco", "arqueo", "reversal", "traspaso_interno"]);
 export type HojaCategoria = { codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" };
 /** 🧭 «¿De quién?» (pedido del dueño 2026-10-30): de esta caja, de Transporte (una máquina o general), un anticipo a
  *  un operador de Transporte, o un gasto de un socio. Cada uno sigue su flujo (cruces, vale, deuda), no un egreso suelto. */
@@ -160,6 +165,7 @@ type FilaEnCola = { id: number; fila: HojaNueva; campos: Campos; estado: "espera
 export function CajaHoja({
   movimientos, creditos, verOtros, origenExterno, saldoInicial, categorias, sugerencias, mixto, puedeAnular,
   esCompleja, onGuardar, onFormularioCompleto, onAnular, onAnularCredito, onRepetir, onLiquidarFondo, onGastoReal,
+  onCorregirMov, onCorregirVenta,
   destinos = [], puedeBanco = false, abiertaEl = null, retiroBanco = false, bancoDisponible = null,
   productos = [], actividades = [], clientes = [], descuentoQq = DESCUENTO_QQ_DEFECTO, socios = [], memoria = [], reglas = [], onRefrescar, onError, onFomentos
 }: {
@@ -212,6 +218,10 @@ export function CajaHoja({
   onLiquidarFondo: (m: HojaMov) => void;
   /** ✏️ Corregir este mismo egreso a lo que de verdad se gastó (sin crear otro). */
   onGastoReal?: (m: HojaMov) => void;
+  /** ✏️ Corregir un ingreso (cliente, detalle o monto) sin anularlo. Con la clave para corregir. */
+  onCorregirMov?: (m: HojaMov) => void;
+  /** ✏️ Corregir el cliente de una venta detalle que no movió esta caja (fiada, la cobró el dueño). */
+  onCorregirVenta?: (id: string) => void;
 }) {
   // Como las columnas CLIENTE y CONCEPTO del Excel: quién o qué máquina, y qué se hizo. Se leen juntos.
   const [sujeto, setSujeto] = useState("");
@@ -1186,7 +1196,11 @@ export function CajaHoja({
                     <td className="num cjh-sin">{money(Number(c.amount))}<small>no entra a caja</small></td>
                     <td />
                     <td className="num">{money(f.saldo)}</td>
-                    <td className="cjh-acc" />
+                    <td className="cjh-acc">
+                      {puedeAnular && c.corregible && onCorregirVenta && (
+                        <button type="button" title="Corregir el cliente de esta venta (sin anularla)" onClick={() => onCorregirVenta(c.id)}>✏️ Corregir</button>
+                      )}
+                    </td>
                   </tr>
                 );
                 return (
@@ -1284,6 +1298,9 @@ export function CajaHoja({
                     )}
                     {!m.reference_type && !anulado && !esAnulacion && !m.es_fondo && (
                       <button type="button" title="Registrar OTRO movimiento igual (crea uno nuevo)" onClick={() => onRepetir(m)}>🔁</button>
+                    )}
+                    {puedeAnular && onCorregirMov && entra && !anulado && !esAnulacion && !SIN_CORREGIR.has(m.reference_type ?? "") && (
+                      <button type="button" title="Corregir el cliente, el detalle o el monto de este ingreso (sin anularlo)" onClick={() => onCorregirMov(m)}>✏️ Corregir</button>
                     )}
                     {puedeAnular && !anulado && !esAnulacion && <button type="button" onClick={() => onAnular(m)}>Anular</button>}
                   </td>

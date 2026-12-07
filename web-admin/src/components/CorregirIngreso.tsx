@@ -1,0 +1,161 @@
+import { Fragment, useMemo, useState, type FormEvent } from "react";
+import { apiPost } from "../api";
+import { money } from "../format";
+import type { HojaMov } from "./CajaHoja";
+import type { PersonaVentaDetalle } from "./VentaDetalleCard";
+import type { VentaSinCaja } from "./ventaSinCaja";
+
+// ✏️ Corregir un ingreso mal hecho sin anularlo (pedido del dueño 2026-12-07: «en los movimientos de la caja ¿se podría
+// ser editable por algún ingreso mal hecho?», a raíz de LENI y LENIN). Con la clave para corregir, como «Anular»:
+//   · el cliente de una venta detalle (cobrada, fiada o la que cobró el dueño): la venta y lo que debe pasan a esa persona;
+//   · el detalle de cualquier ingreso;
+//   · el monto de un ingreso suelto (no de una venta ni de un cobro) mientras la caja sigue abierta.
+
+export type ACorregir = { tipo: "mov"; mov: HojaMov } | { tipo: "venta"; venta: VentaSinCaja };
+
+const normal = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+
+/** El cliente que nombra el texto de una venta detalle: «Venta detalle 0.11 · LENI (fiado)» → LENI. Lógica pura. */
+export function clienteDelTexto(texto: string | null | undefined): string | null {
+  const t = String(texto ?? "");
+  const i = t.lastIndexOf(" · ");
+  if (i < 0) return null;
+  const nombre = t.slice(i + 3).replace(/\s*\(.*$/, "").trim();
+  return nombre.length >= 2 ? nombre : null;
+}
+
+/** Personas del directorio cuyo nombre se parece a lo escrito (una palabra empieza con lo escrito o al revés): para no
+ *  crear otro «LENI» cuando ya está «LENIN». Lógica pura. */
+export function parecidos(texto: string, personas: PersonaVentaDetalle[], max = 3): PersonaVentaDetalle[] {
+  const t = normal(texto);
+  if (t.length < 3) return [];
+  return personas.filter((p) => {
+    const n = normal(p.full_name);
+    return n !== t && (n.startsWith(t) || t.startsWith(n) || n.split(" ").some((w) => w.length >= 3 && (w.startsWith(t) || t.startsWith(w))));
+  }).slice(0, max);
+}
+
+export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
+  item: ACorregir;
+  personas: PersonaVentaDetalle[];
+  onCerrar: () => void;
+  /** Se guardó algo: refrescar la hoja y avisar. `tipo` warn = se guardó solo una parte. */
+  onListo: (mensaje: string, tipo: "success" | "warn") => void;
+}) {
+  const mov = item.tipo === "mov" ? item.mov : null;
+  const venta = item.tipo === "venta" ? item.venta : null;
+  const saleId = venta ? venta.id : mov?.reference_type === "sales" ? mov.reference_id ?? null : null;
+  const clienteAhora = venta ? venta.cliente : clienteDelTexto(mov?.description);
+  const montoEditable = !!mov && !mov.reference_type;
+  const [cliente, setCliente] = useState("");
+  const [detalle, setDetalle] = useState(mov?.description ?? "");
+  const [monto, setMonto] = useState(mov ? String(Number(mov.amount)) : "");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const persona = personas.find((p) => normal(p.full_name) === normal(cliente)) ?? null;
+  const similares = useMemo(() => (persona ? [] : parecidos(cliente, personas)), [cliente, persona, personas]);
+
+  async function guardar(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    const nuevoCliente = cliente.trim().replace(/\s+/g, " ");
+    const cambiaCliente = !!saleId && nuevoCliente.length >= 2 && normal(nuevoCliente) !== normal(clienteAhora ?? "");
+    const cambios: { descripcion?: string; monto?: number } = {};
+    if (mov) {
+      const d = detalle.trim().replace(/\s+/g, " ");
+      if (d !== (mov.description ?? "").trim().replace(/\s+/g, " ")) cambios.descripcion = d;
+      const n = Number(monto.replace(",", "."));
+      if (montoEditable && monto.trim() !== "" && (!Number.isFinite(n) || n <= 0)) {
+        setError("El monto tiene que ser mayor que cero. Si el ingreso no va, anúlalo.");
+        return;
+      }
+      if (montoEditable && Math.abs(n - Number(mov.amount)) >= 0.005) cambios.monto = Math.round(n * 100) / 100;
+    }
+    if (cambios.descripcion !== undefined && cambios.descripcion.length < 2) { setError("Escribe el detalle del ingreso."); return; }
+    if (!cambiaCliente && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
+    setGuardando(true);
+    const hecho: string[] = [];
+    try {
+      // Primero el detalle y el monto; después el cliente, que también cambia su nombre en el detalle.
+      if (mov && (cambios.descripcion !== undefined || cambios.monto !== undefined)) {
+        await apiPost(`/cash/movements/${mov.id}/corregir`, cambios);
+        if (cambios.monto !== undefined) hecho.push(`monto ${money(Number(mov.amount))} → ${money(cambios.monto)}`);
+        if (cambios.descripcion !== undefined) hecho.push("detalle");
+      }
+      if (cambiaCliente && saleId) {
+        const comprador = persona
+          ? {
+            full_name: persona.full_name,
+            ...(persona.customer_id ? { customer_id: persona.customer_id } : {}),
+            ...(persona.farmer_id ? { farmer_id: persona.farmer_id } : {}),
+            ...(persona.staff_id ? { staff_id: persona.staff_id } : {}),
+            ...(persona.worker_key ? { worker_key: persona.worker_key } : {})
+          }
+          : { full_name: nuevoCliente };
+        const r = await apiPost<{ antes: string | null; ahora: string; quitado_del_directorio: boolean }>(`/sales/${saleId}/cambiar-cliente`, { comprador });
+        hecho.push(`cliente ${r.antes ?? "—"} → ${r.ahora}${r.quitado_del_directorio ? ` (${r.antes} ya no sale en la lista)` : ""}`);
+      }
+      onListo(`✏️ Corregido: ${hecho.join(" · ")}`, "success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "No se pudo corregir";
+      if (hecho.length) onListo(`✏️ Se corrigió ${hecho.join(" · ")}, pero el cliente no: ${msg}`, "warn");
+      else setError(msg);
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  return (
+    <div className="modalOverlay" onClick={guardando ? undefined : onCerrar}>
+      <form className="modalCard formPanel" onClick={(e) => e.stopPropagation()} onSubmit={guardar} style={{ maxWidth: 460 }}>
+        <h3 style={{ marginTop: 0 }}>✏️ Corregir ingreso</h3>
+        <p className="muted" style={{ marginTop: 0 }}>
+          {venta
+            ? `Venta detalle ${venta.productos ?? ""} · ${money(Number(venta.total))}${venta.a_cuenta === "FIADO" ? " · fiado" : ""}`
+            : `${mov?.description ?? ""} · ${money(Number(mov?.amount ?? 0))}`}
+        </p>
+        {saleId && (
+          <label>
+            <span>👤 Cliente correcto <small className="muted" style={{ fontWeight: 400 }}>(ahora: {clienteAhora ?? "—"})</small></span>
+            <input name="cliente" list="corregir-ingreso-personas" value={cliente} autoComplete="off" autoFocus
+              placeholder="Busca a la persona en la lista" onChange={(e) => setCliente(e.target.value)} />
+            <datalist id="corregir-ingreso-personas">
+              {personas.map((p) => <option key={p.key} value={p.full_name} label={p.roles.join(" · ")} />)}
+            </datalist>
+          </label>
+        )}
+        {saleId && persona && <p className="vdPersona">{persona.roles.join(" · ")}{persona.phone ? ` · ${persona.phone}` : ""}</p>}
+        {saleId && !persona && cliente.trim().length >= 2 && (
+          <p className="vdCard__aviso">
+            🆕 «{cliente.trim().toUpperCase()}» no está en la lista: se agregará como cliente nuevo.
+            {similares.length > 0 && (
+              <> ¿Es {similares.map((p, i) => (
+                <Fragment key={p.key}>{i ? " o " : ""}<button type="button" className="linkBtn" onClick={() => setCliente(p.full_name)}>{p.full_name}</button></Fragment>
+              ))}?</>
+            )}
+          </p>
+        )}
+        {mov && (
+          <label>
+            <span>📝 Detalle</span>
+            <textarea name="detalle" rows={3} maxLength={300} value={detalle} autoFocus={!saleId} onChange={(e) => setDetalle(e.target.value)} />
+          </label>
+        )}
+        {mov && montoEditable && (
+          <label>
+            <span>💵 Monto <small className="muted" style={{ fontWeight: 400 }}>(solo mientras la caja está abierta)</small></span>
+            <input name="monto" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} />
+          </label>
+        )}
+        {mov && !montoEditable && (
+          <p className="muted" style={{ fontSize: 12 }}>El monto de una venta o de un cobro no se cambia aquí: si está mal, anúlalo y hazlo de nuevo.</p>
+        )}
+        {error && <p className="vdCard__aviso" role="alert">{error}</p>}
+        <div className="buttonRow">
+          <button className="primary" disabled={guardando}>{guardando ? "Guardando…" : "Guardar corrección"}</button>
+          <button type="button" onClick={onCerrar} disabled={guardando}>Cancelar</button>
+        </div>
+      </form>
+    </div>
+  );
+}

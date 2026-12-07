@@ -16,6 +16,7 @@ import { resolverClienteVentaDetalle } from "../../services/venta-detalle-person
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { cobrarCuentasEnGrupo } from "./receivable.js";
 import { buscarCuentaHermana } from "../../services/cuentas-vinculadas.js";
+import { cambiarClienteDeVenta } from "../../services/corregir-ingreso.js";
 import { registrarAnticipo } from "../../services/anticipo.js";
 import { resolveGlobalFarmer } from "./fomentos.js";
 import { upsertEstibadaVentaDetalle } from "./cuadrilla.js";
@@ -1047,6 +1048,28 @@ salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(as
     }
     return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: delta, cuenta };
   });
+  res.json(out);
+}));
+
+// ✏️ CAMBIAR EL CLIENTE de una venta detalle (pedido del dueño 2026-12-07: LENI y LENIN eran la misma persona). Con la
+// clave para corregir: la venta, lo que debe y los textos que lo nombran pasan a la persona correcta (services/corregir-ingreso.ts).
+salesRouter.post("/:id/cambiar-cliente", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const auth = req as AuthenticatedRequest;
+  const saleId = z.string().uuid().parse(req.params.id);
+  const body = z.object({
+    comprador: z.object({
+      full_name: z.string().trim().min(2).max(180),
+      customer_id: z.string().uuid().optional(),
+      farmer_id: z.string().uuid().optional(),
+      staff_id: z.string().uuid().optional(),
+      worker_key: z.string().trim().min(2).max(180).optional()
+    })
+  }).parse(req.body);
+  const out = await inTransaction((client) => cambiarClienteDeVenta(client, {
+    saleId, comprador: body.comprador,
+    quien: { userId: auth.user?.id ?? null, esAdmin: auth.user?.role_name === "ADMINISTRADOR", accionistaId: auth.accionistaId }
+  }));
+  res.locals.auditResumen = `Cambió el cliente de la venta ${out.venta}: ${out.antes ?? "—"} → ${out.ahora}${out.quitado_del_directorio ? ` (${out.antes} se quitó del directorio)` : ""}`;
   res.json(out);
 }));
 

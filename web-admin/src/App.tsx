@@ -66,6 +66,7 @@ import { armarTiles } from "./inicio/tiles";
 import type { Destino as DestinoAsistente } from "./asistente/pasos";
 import { AccesoRemoto } from "./components/AccesoRemoto";
 import { CambiarClaveModal } from "./components/CambiarClave";
+import { CorregirIngreso, type ACorregir } from "./components/CorregirIngreso";
 import { EliminarFomentosModal } from "./components/EliminarFomentos";
 import { HoyPanel, type TareaHoy } from "./components/HoyPanel";
 import { destinoDeHallazgo, type HallazgoBase } from "./components/integridadDestino";
@@ -3183,6 +3184,8 @@ export function App() {
   const [cajaCreditos, setCajaCreditos] = useState<CajaCredito[]>([]);
   // 🌱📝 Ventas detalle de esta caja sin plata (a cuenta, fiadas, las cobró el dueño): se ven en la hoja sin mover el saldo.
   const [ventasSinCaja, setVentasSinCaja] = useState<VentaSinCaja[]>([]);
+  // ✏️ Ingreso de la hoja que se está corrigiendo (cliente, detalle o monto) sin anularlo.
+  const [corregirIngreso, setCorregirIngreso] = useState<ACorregir | null>(null);
   const [subcategoriasGastos, setSubcategoriasGastos] = useState<string[]>([]);
   // Subcategorías CON su categoría: el buscador de «Nuevo movimiento» sugiere «Llantas montacarga → Montacarga».
   const [subcatsConCategoria, setSubcatsConCategoria] = useState<Array<{ nombre: string; categoria: string | null }>>([]);
@@ -22133,12 +22136,14 @@ Motivo (obligatorio):`, ""));
                         fondoHoja, ...cobrosHoja, ...pagosHoja, ...agricultoresHoja
                       ];
                       return (
+                        <>
                         <CajaHoja
                           movimientos={cashMovements}
                           creditos={[...cajaCreditos, ...creditosTransporte, ...ventasSinCaja.map((v) => ({
                             id: v.id, amount: v.amount, balance: 0, status: "CONFIRMED", created_at: v.created_at,
                             description: `Venta detalle ${v.productos ?? ""} · ${v.cliente ?? "—"}`,
-                            sinCaja: notaVentaSinCaja(v)
+                            sinCaja: notaVentaSinCaja(v),
+                            corregible: v.a_cuenta === "FIADO" || v.a_cuenta === "DUENO"
                           }))]}
                           verOtros
                           origenExterno={origenExternoCaja}
@@ -22172,7 +22177,25 @@ Motivo (obligatorio):`, ""));
                           onRepetir={(m) => repetirMovimientoCaja(m as CashMovement)}
                           onLiquidarFondo={(m) => { setLiquidarFondo({ mov: m as CashMovement, gasto_real: "", description: "", repuestos: [], repAbierto: false }); if (esMatrizActiva) cargarRepCatalogo(); }}
                           onGastoReal={(m) => setLiquidarFondo({ mov: m as CashMovement, gasto_real: "", description: "", repuestos: [], repAbierto: false, corregir: true })}
+                          onCorregirMov={(m) => setCorregirIngreso({ tipo: "mov", mov: m })}
+                          onCorregirVenta={(id) => { const v = ventasSinCaja.find((x) => x.id === id); if (v) setCorregirIngreso({ tipo: "venta", venta: v }); }}
                         />
+                        {corregirIngreso && (
+                          <CorregirIngreso
+                            item={corregirIngreso}
+                            personas={personasVentaDetalle}
+                            onCerrar={() => setCorregirIngreso(null)}
+                            onListo={async (mensaje, tipo) => {
+                              setCorregirIngreso(null);
+                              addToast(mensaje, tipo);
+                              const id = dashboard.current_cash_register?.id;
+                              if (id) await refreshCaja(id).catch(() => undefined);
+                              await refreshReceivables().catch(() => undefined);
+                              apiGet<PersonaVentaDetalle[]>("/customers/directorio-venta-detalle").then(setPersonasVentaDetalle).catch(() => undefined);
+                            }}
+                          />
+                        )}
+                        </>
                       );
                     })()}
                   </div>

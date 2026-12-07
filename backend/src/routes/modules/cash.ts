@@ -27,7 +27,8 @@ import { anularPagoConBanco, registrarPagoConBanco, REF_PAGADO_CON_BANCO } from 
 import { revertirMovimientoDePrestamo } from "./prestamos.js";
 import { getMatrizId } from "../../services/matriz.js";
 import { anularDescuentoPrestamo, consultarPrestamo, descontarPrestamo, exigirFondoSinDescuentos } from "../../services/prestamo-selectora.js";
-import { fechaEc } from "../../utils/fechas.js";
+import { fechaEc, hoyEc } from "../../utils/fechas.js";
+import { corregirIngresoDeCaja } from "../../services/corregir-ingreso.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
 import type { PoolClient } from "pg";
 
@@ -1138,6 +1139,22 @@ cashRouter.post("/movements/:id/reverse", requirePermiso("ANULAR"), asyncRoute(a
   }));
 
   res.status(201).json(result);
+}));
+
+// ✏️ Corregir un ingreso mal hecho sin anularlo (dueño 2026-12-07): su detalle y, si es suelto y la caja sigue abierta,
+// su monto. Con la clave para corregir, como anular. El cliente de una venta se cambia en /sales/:id/cambiar-cliente.
+cashRouter.post("/movements/:id/corregir", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    descripcion: z.string().trim().min(2).max(300).optional(),
+    monto: z.number().positive().max(100000000).optional()
+  }).refine((b) => b.descripcion !== undefined || b.monto !== undefined, "No cambiaste nada.").parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => corregirIngresoDeCaja(client, {
+    id: String(req.params.id), accionistaId: auth.accionistaId, descripcion: body.descripcion, monto: body.monto, hoy: hoyEc()
+  }));
+  res.locals.auditResumen = `Corrigió un ingreso de caja: «${out.antes.descripcion ?? ""}» ${dinero(out.antes.monto)}` +
+    ` → «${out.ahora.descripcion}» ${dinero(out.ahora.monto)}`;
+  res.json(out);
 }));
 
 // ── Registrar movimiento manual (ingreso o egreso) ───────────────────────────
