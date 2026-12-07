@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-04
 
+## ▶ 05/12 · Caja del sábado cargada el 07/12 (`caja-0512.mjs`) — gaveta CEYRO $544.00 = hoja
+- Ventas «por asignar» (orden del dueño): polvillo 14 lb a $0.50/lb $7, 5 QQ polvillo $70, conejo 40 lb a $0.25/lb $10 → falta adjudicarlas a quien tenga stock (CEYRO solo tiene 2.4 QQ de polvillo; conejo solo STALYN).
+- Egresos: cinta+amarras $10 (GASTO_OPERATIVO), reflector/foco $15 (Planta · PILADORA/OTROS), comida $14 y merienda $12.50 (ALIMENTACION), internet $33.50 (SERVICIOS_BASICOS), bajada de carro JONATHAN $6 que faltaba (lo recibió VICTOR; PAGO_MANO_OBRA por SQL porque la categoría está desactivada para movimientos sueltos), fomento HARRY PLUAS $50 de ROVINSON (pasó el límite, confirmado).
+
 ## ▶ 04/12 noche · 🚚 Salida de pedidos en la báscula (app v11.68 + ERP) — ERP y APK v11.68 PUBLICADOS (app-tablet, misma firma)
 - Fórmula del dueño: el camión que retira un pedido se pesa VACÍO al entrar (queda en espera) y LLENO al salir. QQ = (lleno − vacío) × 2.2046 ÷ 100. Serie aparte `S-000 001…`; elige el pedido del ERP (o «Sin pedido»).
 - App: `SalidaPedidos.java` (guardado en prefs `salida_pedidos`, NO en Room ni en la nube) + pantallas en MainActivity (menú «🚚 Salida de pedidos») + rama `esSalida()` en las 4 impresoras y en la imagen de WhatsApp. Espejo `scratchpad/bascula-app` commit cd6306e; copiado a AndroidStudioProjects. Probado en emulador: 4500 → 6768 kg = 50.00 QQ, ticket e imagen bien.
