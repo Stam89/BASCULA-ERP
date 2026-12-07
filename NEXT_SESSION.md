@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-07
 
+## ▶ 07/12 tarde · 📝 Ventas detalle FIADAS en la «Hoja de movimientos de la sesión» — PUBLICADO (ce3862a)
+- Dueño: «no me aparecen los movimientos de las ventas a detalle». Eran LENIN $10 (polvillo) y LENI $5 (0.11), fiadas desde la caja de CEYRO con arroz de STALYN: una fiada sin abono no deja movimiento de caja y nada la ligaba a la sesión (solo las «a cuenta» de fomento/agricultor tenían `sales.caja_origen_id`).
+- Ahora `verEnHojaDeCaja` (sales.ts) liga a la caja donde se anotó: fiada (`venta_a_cuenta` FIADO + `pagado_al_vender`), «La recibió el dueño» (DUENO) y la «Decidir después» fiada al asignarla. `GET /cash/registers/:id/sin-caja` las devuelve (fiada = lo que quedó debiendo; su abono sigue siendo su propia fila) y también las «Decidir después» fiadas sin dueño todavía (POR_ASIGNAR). La hoja las muestra sin mover el saldo con la nota de `components/ventaSinCaja.ts` («📝 Fiado: quedó debiendo $X a Y · no entra plata», «ya pagó todo» / «hoy debe»); el buscador de la hoja encuentra «fiado».
+- Migración 20261166 (respaldo 1350): ligó las 5 fiadas que ya había — LENIN, LENI, JACOBO MACIAS $79.25 y MORA $45 (02/12, cargadas por script: se ligaron por el aviso «CEYRO vendió arroz tuyo fiado») en la caja de CEYRO; STALYN MARIN $46 (04/12) en la de STALYN. Probado en la copia por API y en pantalla (`$S/prueba-fiado-hoja-*.mjs`, usuario inventado qa_fiado solo en la copia).
+- No cubierto: la «📒 Hoja del día» (`caja-dia.ts`) solo lee movimientos de caja y renglones: una fiada hecha desde Caja › Venta detalle tampoco se ve allí (las escritas en la Hoja del día sí, como renglón).
+
 ## ▶ 07/12 · Revisión de la app de báscula (590 tickets) y 3 mejoras pedidas por el dueño
 - Revisión con datos reales: Bajada X completa desde el corte #577; nombres = ERP en 56/68 tickets desde 15/11 (el resto los enlaza el ERP); placas de la flota propia exactas (GGR-149 72, GHK-553 95); 18 placas sin guion y 21 pares con una letra cambiada; calificación NO se autollena (59% de acierto con el mismo cliente y afecta el pago). Scripts `$S/uso-tablet*.mjs` (solo lectura).
 - ARREGLADO y PUBLICADO (e48fd2f): `ensureBasculaDespachos` era bandera booleana → dos peticiones juntas (/orders y /orders/cola-global) chocaban en CREATE TABLE (23505 pg_type, 07/12 9:36, la cola dio error). Ahora promesa compartida por proceso que se reintenta si falla (prueba con base de mentira).
