@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { money } from "../format";
 import { apiGet } from "../api";
+import { normalizarNombre, parecidos } from "./nombresParecidos";
 import {
   calcularVentaDetalle, formatoCantidad, formatoPrecio, DESCUENTO_QQ_DEFECTO,
   type ModoVentaDetalle, type VentaDetalleCalculo
@@ -68,7 +69,6 @@ const MODOS: Array<{ modo: ModoVentaDetalle; label: string }> = [
   { modo: "QQ", label: "Por QQ" }
 ];
 
-const normalizarNombre = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 
 type FormaPago = "todo" | "fiado" | "parte" | "cuenta" | "fomento";
 
@@ -145,6 +145,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const enDolares = modo === "DOLARES";
   const unidad = enQQ ? "QQ" : enDolares ? "$" : "lb";
   const persona = personas.find((p) => normalizarNombre(p.full_name) === normalizarNombre(compradorTexto)) ?? null;
+  // 👥 Nombre que no está pero se parece a uno de la lista («LENI» → ¿Es LENIN?): dueño 2026-12-07.
+  const similares = useMemo(() => (persona ? [] : parecidos(compradorTexto, personas)), [persona, compradorTexto, personas]);
   const descCliente = persona?.descuento_qq;
   const tieneFomento = Boolean(persona?.roles.some((r) => /fomento/i.test(r)));
   const puedeAbrirFomento = compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto);
@@ -300,9 +302,16 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         </datalist>
       </label>
       {persona && <p className="vdPersona">{persona.roles.join(" · ")}{persona.phone ? ` · ${persona.phone}` : ""}</p>}
-      {!persona && compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto) && (
+      {!persona && compradorTexto.trim().length >= 2 && !/consumidor\s*final/i.test(compradorTexto) && (similares.length > 0 ? (
+        <p className="vdCard__aviso">
+          ⚠️ «{compradorTexto.trim().toUpperCase()}» no está en la lista. ¿Es {similares.map((p, i) => (
+            <Fragment key={p.key}>{i ? " o " : ""}<button type="button" className="linkBtn"
+              onClick={() => { setCompradorTexto(p.full_name); setDescuentoTxt(""); }}>{p.full_name}</button></Fragment>
+          ))}? Si es otra persona, siga: se guardará como cliente nuevo.
+        </p>
+      ) : (
         <p className="vdCard__precio">Nombre nuevo: se guardará en el directorio al registrar la venta.</p>
-      )}
+      ))}
 
 
       <div className="vdModo" role="radiogroup" aria-label="Unidad de venta" onKeyDown={onKeyDownModo}>

@@ -6950,6 +6950,11 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .cjh-acc { white-space: nowrap; text-align: right; width: 1%; }
 .cjh-acc button { padding: 2px 8px; font-size: 11.5px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #475569; cursor: pointer; margin-left: 4px; }
 .cjh-acc select { padding: 3px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 12px; }
+/* Los botones de la última columna bajan a otra línea en vez de salirse de la tabla (dueño 2026-12-07: «se sobresale
+   la parte marcada»: con la clave abierta o con Efectivo/Banco, «Anular» y «Guardar» quedaban afuera, con barra de lado). */
+.cjh-tabla td.cjh-acc { white-space: normal; }
+.cjh-tabla td.cjh-acc button, .cjh-tabla td.cjh-acc select { white-space: nowrap; margin-top: 2px; margin-bottom: 2px; vertical-align: middle; }
+.cjh-tabla td.cjh-acc select { margin-left: 4px; }
 /* 🧭 «¿De quién?» y 💳 «No es efectivo» de la caja hoja (2026-10-30) */
 .cjh-quien { font-size: 12px; color: #475569; white-space: nowrap; }
 /* Caja simplificada (2026-11-03): una fila de acciones; categoría y «¿De quién?» como etiquetas bajo el concepto;
@@ -6973,7 +6978,7 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .partesMarca label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
 .partesMarca input { width: 18px; height: 18px; min-width: 0; flex: none; margin: 0; padding: 0; }
 .partesMarca span, .partesTodos { display: none; }
-.cjh-tabla th:nth-child(1) { width: 124px; } .cjh-tabla th:nth-child(3), .cjh-tabla th:nth-child(4) { width: 104px; } .cjh-tabla th:nth-child(5) { width: 112px; } .cjh-tabla th:nth-child(6) { width: 150px; }
+.cjh-tabla th:nth-child(1) { width: 124px; } .cjh-tabla th:nth-child(3), .cjh-tabla th:nth-child(4) { width: 104px; } .cjh-tabla th:nth-child(5) { width: 112px; } .cjh-tabla th:nth-child(6) { width: 164px; }
 @media (min-width: 701px) and (max-width: 1000px) {
   /* Tablet: con el ancho de la PC, «Anular» quedaba escondido a la derecha. Sin el !important la regla global de
      ≤ 860 px la vuelve bloque y estos anchos no se aplican. */

@@ -4,6 +4,7 @@ import { money } from "../format";
 import type { HojaMov } from "./CajaHoja";
 import type { PersonaVentaDetalle } from "./VentaDetalleCard";
 import type { VentaSinCaja } from "./ventaSinCaja";
+import { normalizarNombre, parecidos } from "./nombresParecidos";
 
 // ✏️ Corregir un ingreso mal hecho sin anularlo (pedido del dueño 2026-12-07: «en los movimientos de la caja ¿se podría
 // ser editable por algún ingreso mal hecho?», a raíz de LENI y LENIN). Con la clave para corregir, como «Anular»:
@@ -13,7 +14,7 @@ import type { VentaSinCaja } from "./ventaSinCaja";
 
 export type ACorregir = { tipo: "mov"; mov: HojaMov } | { tipo: "venta"; venta: VentaSinCaja };
 
-const normal = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+const normal = normalizarNombre;
 
 /** El cliente que nombra el texto de una venta detalle: «Venta detalle 0.11 · LENI (fiado)» → LENI. Lógica pura. */
 export function clienteDelTexto(texto: string | null | undefined): string | null {
@@ -22,17 +23,6 @@ export function clienteDelTexto(texto: string | null | undefined): string | null
   if (i < 0) return null;
   const nombre = t.slice(i + 3).replace(/\s*\(.*$/, "").trim();
   return nombre.length >= 2 ? nombre : null;
-}
-
-/** Personas del directorio cuyo nombre se parece a lo escrito (una palabra empieza con lo escrito o al revés): para no
- *  crear otro «LENI» cuando ya está «LENIN». Lógica pura. */
-export function parecidos(texto: string, personas: PersonaVentaDetalle[], max = 3): PersonaVentaDetalle[] {
-  const t = normal(texto);
-  if (t.length < 3) return [];
-  return personas.filter((p) => {
-    const n = normal(p.full_name);
-    return n !== t && (n.startsWith(t) || t.startsWith(n) || n.split(" ").some((w) => w.length >= 3 && (w.startsWith(t) || t.startsWith(w))));
-  }).slice(0, max);
 }
 
 export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
