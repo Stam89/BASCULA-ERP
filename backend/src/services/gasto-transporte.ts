@@ -16,7 +16,13 @@ const CRUCE = "CRUCE PILADORA";
 const hoyEc = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
 
 /** Cliente de la Matriz en el directorio de Transporte (como el flete de venta o de envejecido). */
-async function clienteCampoDe(db: Db, nombre: string): Promise<string> {
+async function clienteCampoDe(db: Db, nombre: string, esMatriz = true): Promise<string> {
+  // Un socio (2026-12-08, su caja igual a la de CEYRO): se usa su cliente de Transporte tal como está (no se le cambia el tipo).
+  if (!esMatriz) {
+    const ya = (await db.query("SELECT id FROM campo_clientes WHERE lower(trim(nombre)) = lower(trim($1)) LIMIT 1", [nombre])).rows[0];
+    if (ya) return ya.id;
+    return (await db.query("INSERT INTO campo_clientes (nombre, tipo) VALUES ($1, 'piladora') RETURNING id", [nombre])).rows[0].id;
+  }
   return (await db.query(
     `INSERT INTO campo_clientes (nombre, tipo) VALUES ($1, 'piladora')
      ON CONFLICT (lower(trim(nombre))) DO UPDATE SET tipo = 'piladora' RETURNING id`, [nombre]
@@ -74,7 +80,8 @@ export async function registrarGastoTransporte(client: PoolClient, i: GastoTrans
   if (!operador && !i.activoId && !i.categoria) throw new ApiError(400, "Elige la máquina o la categoría del gasto de Transporte.");
 
   const matriz = (await client.query("SELECT id, name, tipo FROM accionistas WHERE id = $1", [i.matrizId])).rows[0];
-  if (matriz?.tipo !== "MATRIZ") throw new ApiError(403, "Solo la caja de la Matriz paga gastos de Transporte.");
+  // La Matriz o un socio (dueño 2026-12-08: la caja de ROVINSON igual a la de CEYRO): Transporte le queda debiendo a quien pagó.
+  if (matriz?.tipo !== "MATRIZ" && matriz?.tipo !== "SOCIO") throw new ApiError(403, "Solo la caja de la Matriz o de un socio paga gastos de Transporte.");
   const caja = (await client.query("SELECT id, status FROM cash_registers WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [i.cashRegisterId, i.matrizId])).rows[0];
   if (!caja) throw new ApiError(404, "Caja no disponible para la Matriz.");
   if (caja.status !== "OPEN") throw new ApiError(409, "La caja no está abierta.");
@@ -84,7 +91,7 @@ export async function registrarGastoTransporte(client: PoolClient, i: GastoTrans
   if (i.activoId && !activo) throw new ApiError(404, "Esa máquina de Transporte no existe o está inactiva.");
 
   const fecha = i.fecha ?? hoyEc();
-  const clienteId = await clienteCampoDe(client, matriz.name);
+  const clienteId = await clienteCampoDe(client, matriz.name, matriz.tipo === "MATRIZ");
   const nombreCategoria = operador ? "ANTICIPO OPERADOR" : (i.categoria ?? "").trim().toUpperCase() || "REPARACION_MANT";
   const categoria = operador ? null : (await client.query("SELECT id FROM campo_categorias_gasto WHERE nombre = $1 LIMIT 1", [nombreCategoria])).rows[0]?.id ?? null;
   if (!operador && !categoria && !activo) throw new ApiError(400, `No existe la categoría «${nombreCategoria}» en Transporte y Cosechadora.`);

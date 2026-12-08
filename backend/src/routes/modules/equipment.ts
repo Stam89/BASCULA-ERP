@@ -425,7 +425,8 @@ equipmentRouter.get("/transporte/cuentas-matriz", asyncRoute(async (req, res) =>
   res.json(await cuentasMatrizTransporte(pool, (req as AuthenticatedRequest).accionistaId!));
 }));
 equipmentRouter.post("/transporte/gasto", asyncRoute(async (req, res) => {
-  await exigirMatriz(req);
+  // La Matriz o un socio (2026-12-08): registrarGastoTransporte valida el tipo y que la caja sea del accionista activo.
+  if (!(req as AuthenticatedRequest).accionistaId) throw new ApiError(400, "Selecciona un accionista antes de continuar.");
   const body = z.object({
     cash_register_id: z.string().uuid(),
     // Sin máquina = gasto general de Transporte (diésel, viáticos…) con su `categoria` (pedido del dueño 2026-10-22).

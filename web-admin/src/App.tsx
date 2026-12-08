@@ -5789,7 +5789,8 @@ export function App() {
   // 📒 Caja de la Matriz: «Hoja del día» (nueva) o la hoja de siempre. Se recuerda en cada equipo.
   const [cajaVista, setCajaVistaState] = useState<"dia" | "hoja">(() => { try { return localStorage.getItem("bascula-erp:caja-vista") === "hoja" ? "hoja" : "dia"; } catch { return "dia"; } });
   const setCajaVista = (v: "dia" | "hoja") => { setCajaVistaState(v); try { localStorage.setItem("bascula-erp:caja-vista", v); } catch { /* sin almacenamiento */ } };
-  const cajaDelDia = esMatrizActiva && cajaVista === "dia";
+  // Desde 2026-12-08 también en la caja de cada socio (dueño: «la caja de ROVINSON igual a la de CEYRO»).
+  const cajaDelDia = cajaVista === "dia";
   // 🧭 Caja hoja › «¿De quién?»: operadores y máquinas de Transporte (si la carga del inicio falló —p. ej. la pestaña
   // se abrió antes de iniciar sesión—, se vuelven a pedir al entrar a la Caja de la Matriz).
   useEffect(() => {
@@ -22484,7 +22485,7 @@ Motivo (obligatorio):`, ""));
                     <div className="cj-panel-head">
                       <span>{cajaDelDia ? "📒 Hoja del día" : "📋 Hoja de movimientos de la sesión"}</span>
                       {!cajaDelDia && <span className="cj-count" title="Sin contar lo anulado; cada traspaso es una fila">{cashMovements.length - anuladosDeLaSesion(cashMovements).size - traspasosDeLaSesion(cashMovements).size + cajaCreditos.filter((c) => c.status !== "CANCELLED").length + ventasSinCaja.length}</span>}
-                      {esMatrizActiva && (
+                      {(
                         <span className="cjd-vistas" style={{ marginLeft: "auto" }}>
                           <button type="button" aria-pressed={cajaDelDia} onClick={() => setCajaVista("dia")}>📒 Hoja del día</button>
                           <button type="button" aria-pressed={!cajaDelDia} onClick={() => setCajaVista("hoja")}>📋 Hoja de siempre</button>
@@ -22502,11 +22503,12 @@ Motivo (obligatorio):`, ""));
                         && !["PAGO_AGRICULTOR", "FOMENTOS", "PAGO_SERVICIO_PILADO"].includes(c.codigo)
                         && (esSocioH ? (c.aplicable_a === "SOCIO" || c.aplicable_a === "AMBOS" || (c.codigo === "COMPRA_SACOS" && manejaSacosPropios))
                           : (c.aplicable_a === "MATRIZ" || c.aplicable_a === "AMBOS")));
-                      if (cajaDelDia && dashboard.current_cash_register && matrizAccionista) return (
+                      const duenoCaja = accionistas.find((a) => a.id === activeAccionistaId);
+                      if (cajaDelDia && dashboard.current_cash_register && duenoCaja) return (
                         <CajaDia
                           version={recargasSolas}
                           cajaId={dashboard.current_cash_register.id}
-                          matriz={{ id: matrizAccionista.id, nombre: matrizName }}
+                          matriz={{ id: duenoCaja.id, nombre: duenoCaja.name }}
                           productos={productosVentaDetalle()}
                           bodegaId={finishedWarehouse?.id ?? null}
                           categorias={categoriasHoja.filter((c) => !["REPUESTOS", "MANTENIMIENTO_EQUIPO", CATEGORIA_MATERIALES, "COMPRA_ACTIVO_FIJO", "RETIRO_BANCO", "FALTANTE_CAJA", "SOBRANTE_CAJA", "GASTO_POR_SOCIO", "GASTO_DE_TRANSPORTE", "PRESTAMO_TERCERO", "DEVOLUCION_FOMENTO", "VENTA_DETALLE", "VENTA_MAYOR"].includes(c.codigo) && !esCategoriaSacos(c.codigo))}

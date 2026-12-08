@@ -11,7 +11,11 @@ export type Pago = "" | "BANCO" | "CREDITO" | "FIADO" | `SOCIO:${string}`;
 export type Borrador = {
   q: string; d: string; m: string; pago: Pago; flujo?: Flujo; personaId?: string; cuentaIds?: string[]; socioId?: string; maquinaId?: string; clase?: string; activoId?: string;
   catTransporte?: string; operador?: string; categoria?: string; fechaTrabajo?: string;
+  /** 💵/🏦 elegido arriba de la fila (caja mixta); vacío = 💵 efectivo de la gaveta. */
+  medio?: "" | "BANCO";
 };
+/** Lo que solo hace la caja de la Matriz (la planta): nómina, máquinas y gastos de otro socio. */
+export const SOLO_MATRIZ: Flujo[] = ["nomina", "maquina", "socio"];
 type Deudor = { nombre: string; accionista_id: string; socio: string; tipo: string; farmer_id: string | null; saldo: number; cuentas: CuentaLeida[] };
 type Ultimo = { f: string; t: string; v: number };
 export type ContextoDia = {
@@ -23,7 +27,7 @@ export type ContextoDia = {
   operadores: string[]; frecuentes: Array<{ bloque: Bloque; quien: string; detalle: string; veces: number; ultimo: number }>;
 };
 export type ApoyoDia = {
-  ctx: ContextoDia; caja: { id: string; tipo: string }; matriz: { id: string; nombre: string }; bodegaId: string | null; lector: CtxLector;
+  ctx: ContextoDia; caja: { id: string; tipo: string; es_matriz?: boolean }; matriz: { id: string; nombre: string }; bodegaId: string | null; lector: CtxLector;
   categorias: Array<{ codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" }>; productoPorClave: Map<string, ProductoHoja>;
   categoriaDe: (q: string, d: string, porDefecto: string | null) => string | null;
 };
@@ -56,7 +60,9 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
   const txt = [b.q, b.d].filter(Boolean).join(" ");
   const operador = bloque === "TRANSPORTE" && /\banticipo\b/.test(norm(txt)) ? ctx.operadores.find((o) => pals(o).some((w) => w.length >= 4 && pals(txt).includes(w))) : undefined;
   const alBanco = bloque === "EGRESO" && /^(banco|deposito)\b/.test(norm(b.q || b.d)) && !/compra|comision|prestamo|cuota/.test(norm(txt));
-  const flujo: Flujo = b.flujo ?? (alBanco ? "banco" : operador ? "operador" : A_FLUJO[l.flujo] ?? (CATEGORIA[l.flujo] ? "otro" : "pregunta"));
+  const leido: Flujo = b.flujo ?? (alBanco ? "banco" : operador ? "operador" : A_FLUJO[l.flujo] ?? (CATEGORIA[l.flujo] ? "otro" : "pregunta"));
+  // En la caja de un socio no hay nómina, máquinas de la planta ni gastos de otro socio: queda como otro gasto.
+  const flujo: Flujo = a.caja.es_matriz === false && SOLO_MATRIZ.includes(leido) ? (bloque === "INGRESO" ? "pregunta" : "otro") : leido;
   const p: Plan = { flujo, chips: [], falta: null, pide: [], personas: [], cuentas: [], pagos: [{ v: "", t: "💵 Efectivo de la gaveta" }], pago: "", catTransporte: "OTROS", reportar: l.reportar ?? null, lectura: l };
   const chip = (t: string, tono?: string) => { p.chips.push({ t, tono }); };
   const falta = (t: string) => { p.falta ??= t; };
@@ -73,7 +79,7 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
         if (!a.productoPorClave.has(i.p)) falta(`No hay «${i.p}» en los productos que se venden al detalle.`);
         chip(`🛒 ${i.nota ?? (i.qq >= 1 ? `${Math.round(i.qq * 100) / 100} QQ` : `${Math.round(i.qq * 10000) / 100} lb`)} de ${i.p}${v.items.length > 1 ? ` · ${money(i.total)}` : ""}`, "ve");
       }
-      chip("de quién es el arroz se decide después");
+      chip(a.caja.es_matriz === false ? `arroz de ${a.matriz.nombre}: sale de su inventario` : "de quién es el arroz se decide después");
       if (v.cuadra === false) chip(`⚠ a la tarifa serían ${money(v.esperado)}`, "av");
       if (!a.bodegaId) falta("No está configurada la bodega de producto terminado.");
       p.pagos.push(...banco, { v: "FIADO", t: "📝 Fiado: queda debiendo" });
@@ -211,7 +217,10 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
       else if (l.flujo === "flete") falta("Un flete: elige si es pago de una cuenta, gasto de un socio u otro gasto.");
       else falta("Elige qué es.");
   }
-  p.pago = p.pagos.some((x) => x.v === b.pago) ? b.pago : "";
+  // 💵/🏦 de arriba: sin «fiado / a crédito / lo pagó un socio», el medio elegido decide.
+  const pedido: Pago = b.pago || (b.medio === "BANCO" ? "BANCO" : "");
+  p.pago = p.pagos.some((x) => x.v === pedido) ? pedido : "";
+  if (b.medio === "BANCO" && !b.pago && p.pago !== "BANCO" && flujo !== "banco") falta(mixta ? "Esto solo sale de la gaveta: cambia a 💵 Efectivo." : "Esta caja no lleva banco.");
   if (p.reportar) chip(`⏳ por reportar · ${p.reportar}`, "av");
   return p;
 }
@@ -239,7 +248,7 @@ export async function guardarRenglon({ id, fecha, bloque, b, plan, apoyo }: { id
       await enviar("/sales/retail", {
         cash_register_id: caja.id, ...u.linea, total_amount: monto, price_per_pound: u.pr.precioLibra > 0 ? u.pr.precioLibra : Math.max(0.0001, u.i.total / (u.i.qq * 100)),
         mode: "QQ", input_amount: u.i.qq, medio: banco ? "BANCO" : "EFECTIVO", items: items.length > 1 ? items.map((x) => x.linea) : undefined,
-        buyer: { full_name: q.length >= 2 ? q : "CONSUMIDOR FINAL" }, por_asignar: true, pagado: plan.pago === "FIADO" ? 0 : undefined
+        buyer: { full_name: q.length >= 2 ? q : "CONSUMIDOR FINAL" }, por_asignar: caja.es_matriz === false ? undefined : true, pagado: plan.pago === "FIADO" ? 0 : undefined
       });
       return;
     }

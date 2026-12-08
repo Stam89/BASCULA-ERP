@@ -111,15 +111,16 @@ cajaDiaRouter.get("/:cajaId/contexto", asyncRoute(async (req, res) => {
                  ORDER BY 1 DESC LIMIT 12) u), '[]'::json) AS ultimos
          FROM maintenance_categories c WHERE c.kind = 'SECTION' AND c.activo ORDER BY c.area, c.nombre`
     )).rows;
-    transporte = (await pool.query(
-      `SELECT a.id, a.nombre, a.tipo,
-              COALESCE((SELECT json_agg(u) FROM (
-                SELECT m.fecha::text AS f, left(m.detalle, 90) AS t, COALESCE(m.costo, 0)::float AS v FROM campo_mantenimientos m
-                 WHERE m.activo_id = a.id AND m.anulado_at IS NULL ORDER BY m.fecha DESC LIMIT 12) u), '[]'::json) AS ultimos
-         FROM campo_activos a WHERE a.activo ORDER BY a.nombre`
-    )).rows;
-    operadores = (await pool.query("SELECT nombre FROM campo_operadores WHERE activo ORDER BY nombre")).rows.map((x) => x.nombre);
   }
+  // 🚜 Transporte también en la caja de un socio (dueño 2026-12-08): Transporte le queda debiendo a quien pagó.
+  transporte = (await pool.query(
+    `SELECT a.id, a.nombre, a.tipo,
+            COALESCE((SELECT json_agg(u) FROM (
+              SELECT m.fecha::text AS f, left(m.detalle, 90) AS t, COALESCE(m.costo, 0)::float AS v FROM campo_mantenimientos m
+               WHERE m.activo_id = a.id AND m.anulado_at IS NULL ORDER BY m.fecha DESC LIMIT 12) u), '[]'::json) AS ultimos
+       FROM campo_activos a WHERE a.activo ORDER BY a.nombre`
+  )).rows;
+  operadores = (await pool.query("SELECT nombre FROM campo_operadores WHERE activo ORDER BY nombre")).rows.map((x) => x.nombre);
   // Lo que más se repite en el último mes: un toque lo deja escrito.
   const frecuentes = (await pool.query(
     `SELECT bloque, quien, detalle, count(*)::int AS veces, (array_agg(monto::float ORDER BY created_at DESC))[1] AS ultimo

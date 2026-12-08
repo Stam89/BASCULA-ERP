@@ -93,3 +93,12 @@
  .cjd-plan__op select,.cjd-plan__op .cjd-elegir{max-width:100%;flex:1 1 100%}.cjd-btn{width:100%}
  .cjd-hoja h3{flex-wrap:wrap}.cjd-hoja h3 small{order:3;flex-basis:100%}
 }
+/* 💵 Caja efectivo · 🏦 Banco · 📊 Todo (dueño 2026-12-08) y selector 💵/🏦 al anotar */
+.cjd-medios{display:flex;gap:6px;flex-wrap:wrap;padding:8px 0 4px}
+.cjd-medios button{border:1px solid #d7dfd9;border-radius:10px;background:#fff;color:#16211a;padding:7px 14px;min-height:38px;font:inherit;font-weight:700;cursor:pointer}
+.cjd-medios button[aria-selected=true]{background:#07130b;color:#39ff14;border-color:#07130b}
+.cjd-medio{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:0 0 6px}
+.cjd-medio button{border:1px solid #d7dfd9;border-radius:999px;background:#fff;color:#3f4d44;padding:4px 12px;min-height:32px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.cjd-medio button[aria-pressed=true]{background:#e0f2fe;border-color:#0369a1;color:#0c4a6e}
+.cjd-medio small{color:#66756b;font-size:12px}
+.cjd-tipos button[aria-checked=true].b-TRASLADO{background:#e0f2fe;border-color:#0369a1;color:#0c4a6e}

@@ -57,3 +57,22 @@ describe("Hoja del día · ventas detalle sin plata", () => {
     expect(detalleVentaSinPlata(venta("x", h, { productos: null }))).toBe("venta detalle (de OPERACION STALYN)");
   });
 });
+
+// 🔄 Traslado efectivo ↔ banco (dueño 2026-12-08): una sola fila con lo que movió la gaveta y lo que movió el banco.
+describe("Hoja del día · traslado efectivo ↔ banco", () => {
+  const pata = (id: string, movement: string, medio: string, reference_id: string | null) => ({
+    ...mov(id, 200, "2026-12-07T20:00:00Z", 300), movement, medio, category: "TRASPASO_INTERNO", reference_type: "traspaso_interno", reference_id,
+    description: "Depósito del efectivo al banco"
+  });
+  it("el depósito es una fila: −300 en la gaveta y +300 en el banco, marcada como traslado", () => {
+    const movs = [pata("SALE", "EXPENSE", "EFECTIVO", null), pata("ENTRA", "INCOME", "BANCO", "SALE")] as unknown as Movs;
+    const { filas } = armarFilas(DIA, movs, []);
+    expect(filas).toHaveLength(1);
+    expect(filas[0]).toMatchObject({ k: "m:SALE", efecto: -300, banco: 300, traslado: true, sin_gaveta: "" });
+  });
+  it("un pago por el banco no mueve la gaveta pero sí el banco", () => {
+    const m = { ...mov("TRANSF", 300, "2026-12-07T21:00:00Z", 50), medio: "BANCO" };
+    const { filas } = armarFilas(DIA, [m] as unknown as Movs, []);
+    expect(filas[0]).toMatchObject({ efecto: 0, banco: 50, traslado: false, sin_gaveta: "banco" });
+  });
+});
