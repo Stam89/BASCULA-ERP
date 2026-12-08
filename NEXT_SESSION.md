@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · ⚙️ «Preparar igual (se está pilando)» cuando falta arroz — PUBLICADO
+- Dueño (marcó «Despachar igual (EG03)»): si a un pedido le falta arroz pero ya se está pilando, que deje seguir. En la cola, la tarjeta muestra ahora el botón naranja «⚙️ Preparar igual (se está pilando)» en vez de «⏳ Pendiente de producción» bloqueado; pide confirmar («¿Preparar … aunque falten X QQ?», con hay/faltan por arroz base y de quién queda en negativo) y llama `PATCH /orders/:id/prepare` con `desde_piladora: true`, lo mismo que «⚙️ Sale de aquí» para lo de allá (2026-11-12). El servidor no cambió.
+- Qué hace: primero salen los bultos llenos; del arroz base sale lo que hay y el resto queda NEGATIVO sin lote («Sin stock suficiente: queda en negativo (X QQ)») hasta registrar la producción; los sacos bajan como siempre; después «🚚 Despachar y entregar» como siempre. `prepararPedido(order, prepared, igual?)`: con `igual` no manda «ya llegó de allá».
+- Probado en la copia con EG03 (usuario inventado qa_despacho): 50 QQ de 25 lb + 52.32 de 100 lb de llenos, 38.10 de Producto 0.11 y −9.58 en negativo; saldo del dueño −9.58. El EG03 real no se tocó. 302 pruebas OK.
+
 ## ▶ 08/12 06:19 · 📷 App v11.70: foto del camión con la cámara DENTRO de la app — PUBLICADA (OK explícito del dueño)
 - Dueño: «tomo la foto del pedido y se me congela la app» (v11.69). Causa: la app de cámara de la CCIT TabS9+ (poca memoria) hace que Android cierre la báscula; al volver arranca de cero y se pierde lo escrito.
 - Arreglo: `CamaraEnPantalla.java` (CameraX 1.4.2, ventana encima del panel, foto 4:3 guardada en un hilo aparte, Cancelar/ATRÁS, a los 10 s sin imagen ofrece «Usar la app de la cámara»), permiso CAMERA con aviso y «ABRIR AJUSTES». Va con lo de placas/nombre (a5f0486, 6f36cd9). Espejo `$S/bascula-app` **bb7add9**; los 8 archivos copiados a AndroidStudioProjects\BASCULA (respaldo de los de antes en `$S/respaldo-as-v11.69-1637`).

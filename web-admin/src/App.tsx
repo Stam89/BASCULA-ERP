@@ -14403,10 +14403,12 @@ Motivo (obligatorio):`, ""));
   // Confirmar preparación (picking): el bodeguero alista los sacos y marca el
   // pedido como "Listo para cargar", guardando de qué bodega/lote salen. No mueve
   // inventario ni plata; solo habilita el despacho. `prepared:false` lo revierte.
-  async function prepararPedido(order: SalesOrder, prepared: boolean) {
+  // `igual` (2026-12-08, pedido del dueño): falta arroz pero ya se está pilando → sale de la piladora igual y el
+  // inventario del dueño queda en negativo hasta registrar la producción (lo mismo que «⚙️ Sale de aquí»).
+  async function prepararPedido(order: SalesOrder, prepared: boolean, igual?: { faltantes: Array<{ producto: string; falta: number }> }) {
     const location = (orderPickLocation[order.id] ?? order.picking_location ?? "").trim() || ubicacionSugerida;
     // «🏭 Ya está en la piladora»: viaje de regreso no registrado (+ flete opcional).
-    const al = prepared ? orderAllaLlego[order.id] : undefined;
+    const al = prepared && !igual ? orderAllaLlego[order.id] : undefined;
     let allaYaLlego: { flete?: { tipo: "propia" | "tercero"; monto: number; activo_id?: string; prestador?: string } } | undefined;
     if (al?.llego) {
       allaYaLlego = {};
@@ -14428,7 +14430,7 @@ Motivo (obligatorio):`, ""));
       traidos_alla?: Array<{ producto: string; bodega: string; qq: number }>;
     }>(`/orders/${order.id}/prepare`, {
       alla_ya_llego: allaYaLlego,
-      desde_piladora: al?.aqui ? true : undefined,
+      desde_piladora: igual || al?.aqui ? true : undefined,
       prepared,
       picking_location: location || undefined,
       prepared_by: authUser?.id,
@@ -14445,6 +14447,9 @@ Motivo (obligatorio):`, ""));
         : `Pedido ${order.order_number} devuelto a Pendiente por cargar · Stock y sacos restaurados`,
       "success"
     );
+    if (prepared && igual?.faltantes.length) {
+      addToast(`⚙️ Sale de lo que se está pilando: ${igual.faltantes.map((f) => `${f.falta.enReal()} QQ de ${f.producto}`).join(", ")} quedan en negativo hasta que registres la producción.`, "warn");
+    }
     if (prepared && prep.traidos_alla?.length) {
       addToast(`🏭 Se registró el viaje de regreso: ${prep.traidos_alla.map((r) => `${r.qq.enReal()} QQ de ${r.producto} desde ${r.bodega.replace(/^Allá: /, "")}`).join(", ")}${allaYaLlego?.flete ? ` · flete ${money(allaYaLlego.flete.monto)}` : ""}. Sale de la piladora (la cuadrilla lo embarca).`, "success");
       setOrderAllaLlego((cur) => { const n = { ...cur }; delete n[order.id]; return n; });
@@ -20675,7 +20680,7 @@ Motivo (obligatorio):`, ""));
                               💡 Sobran bultos llenos: {llenosSobrantes.map((x) => `${x.qq.enReal()} QQ ${x.marca} ${x.peso} lb`).join(" · ")}. Si el cliente acepta otro saco, cambia el pedido con ✎ Editar.
                             </div>
                           )}
-                          <div style={{ fontWeight: 600 }}>O registra la producción de lo que falta y vuelve a abrir el pedido.</div>
+                          <div style={{ fontWeight: 600 }}>O registra la producción de lo que falta y vuelve a abrir el pedido. Si ya se está pilando, toca «⚙️ Preparar igual»: el inventario queda en negativo hasta registrar la producción.</div>
                         </div>
                       )}
 
@@ -20685,6 +20690,26 @@ Motivo (obligatorio):`, ""));
 
                       {!operable ? (
                         <div className="colaSoloLectura">👁️ Solo lectura: no tienes acceso a {o.accionista_name ?? "este socio"} para preparar o despachar su pedido.</div>
+                      ) : !listo && !listoParaPreparar ? (
+                        // Falta arroz: se puede preparar igual si ya se está pilando (2026-12-08, pedido del dueño).
+                        <button type="button" className="primary" title={`Faltan ${faltanteTerminadoQq.enReal()} QQ: sale de lo que se está pilando`} style={{ padding: "10px 12px", fontWeight: 800, marginTop: "auto", background: "#b45309", borderColor: "#b45309" }}
+                          onClick={async () => {
+                            try {
+                              const lista = faltantes.map((f) => `• ${f.producto}: hay ${f.hay.enReal()} QQ y faltan ${f.falta.enReal()} QQ`).join("\n");
+                              const ok = await confirmar({
+                                titulo: `¿Preparar ${o.order_number} aunque falten ${faltanteTerminadoQq.enReal()} QQ?`,
+                                mensaje: `Sale de lo que se está pilando:\n${lista}\n\nEl inventario de ${o.accionista_name ?? "este socio"} queda en negativo hasta que registres la producción. Después se despacha como siempre.`,
+                                confirmar: "⚙️ Sí, preparar igual",
+                                cancelar: "No",
+                                tono: "aviso"
+                              });
+                              if (ok) await prepararPedido(o, true, { faltantes });
+                            } catch (e) {
+                              addToast(e instanceof Error ? e.message : String(e), "error");
+                            }
+                          }}>
+                          ⚙️ Preparar igual (se está pilando)
+                        </button>
                       ) : !listo ? (
                         // PASO 1: confirmar preparación. Aún NO se puede despachar.
                         <button type="button" className="primary" disabled={!listoParaPreparar} title={!listoParaPreparar ? `Faltan ${faltanteTerminadoQq.enReal()} QQ: registra la producción o cambia el pedido` : "Confirmar preparación"} style={{ padding: "10px 12px", fontWeight: 800, marginTop: "auto", opacity: listoParaPreparar ? 1 : 0.55, cursor: listoParaPreparar ? "pointer" : "not-allowed" }} onClick={() => prepararPedido(o, true).catch((e) => addToast(e.message, "error"))}>
