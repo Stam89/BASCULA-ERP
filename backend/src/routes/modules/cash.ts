@@ -1162,9 +1162,10 @@ cashRouter.post("/movements/:id/corregir", requirePermiso("ANULAR"), asyncRoute(
 cashRouter.post("/movements/:id/corregir-venta", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
   const body = z.object({
     monto: z.number().positive().max(100000000).optional(),
-    medio: z.enum(["EFECTIVO", "BANCO"]).optional()
+    medio: z.enum(["EFECTIVO", "BANCO", "FIADO"]).optional()
   }).refine((b) => b.monto !== undefined || b.medio !== undefined, "No cambiaste nada.").parse(req.body);
-  const out = await inTransaction((client) => corregirCobroDeVenta(client, { id: String(req.params.id), accionistaId: (req as AuthenticatedRequest).accionistaId, ...body }));
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => corregirCobroDeVenta(client, { id: String(req.params.id), accionistaId: auth.accionistaId, userId: auth.user?.id ?? null, ...body }));
   res.locals.auditResumen = `Corrigió el cobro «${out.descripcion}»: ${out.resumen}`;
   res.json(out);
 }));

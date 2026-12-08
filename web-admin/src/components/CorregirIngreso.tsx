@@ -40,7 +40,7 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
   // 2026-12-08: el cobro de una venta detalle de contado también cambia de valor y de 💵/🏦 (el servidor dice si no se puede).
   const cobroVenta = !!mov && mov.reference_type === "sales" && mov.movement === "INCOME";
   const medioAntes: "EFECTIVO" | "BANCO" = mov?.medio === "BANCO" ? "BANCO" : "EFECTIVO";
-  const [medio, setMedio] = useState<"EFECTIVO" | "BANCO">(medioAntes);
+  const [medio, setMedio] = useState<"EFECTIVO" | "BANCO" | "FIADO">(medioAntes);
   const [cliente, setCliente] = useState("");
   const [detalle, setDetalle] = useState(mov?.description ?? "");
   const [monto, setMonto] = useState(mov ? String(Number(mov.amount)) : "");
@@ -55,7 +55,7 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
     const nuevoCliente = cliente.trim().replace(/\s+/g, " ");
     const cambiaCliente = !!saleId && nuevoCliente.length >= 2 && normal(nuevoCliente) !== normal(clienteAhora ?? "");
     const cambios: { descripcion?: string; monto?: number } = {};
-    const venta2: { monto?: number; medio?: "EFECTIVO" | "BANCO" } = {};
+    const venta2: { monto?: number; medio?: "EFECTIVO" | "BANCO" | "FIADO" } = {};
     if (mov && cobroVenta) {
       const n = Number(monto.replace(",", "."));
       if (!Number.isFinite(n) || n <= 0) { setError("El valor tiene que ser mayor que cero. Si la venta no va, anúlala."); return; }
@@ -84,10 +84,6 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
         if (cambios.monto !== undefined) hecho.push(`monto ${money(Number(mov.amount))} → ${money(cambios.monto)}`);
         if (cambios.descripcion !== undefined) hecho.push("detalle");
       }
-      if (mov && cambiaVenta) {
-        const r = await apiPost<{ resumen: string }>(`/cash/movements/${mov.id}/corregir-venta`, venta2);
-        hecho.push(r.resumen);
-      }
       if (cambiaCliente && saleId) {
         const comprador = persona
           ? {
@@ -100,6 +96,11 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
           : { full_name: nuevoCliente };
         const r = await apiPost<{ antes: string | null; ahora: string; quitado_del_directorio: boolean }>(`/sales/${saleId}/cambiar-cliente`, { comprador });
         hecho.push(`cliente ${r.antes ?? "—"} → ${r.ahora}${r.quitado_del_directorio ? ` (${r.antes} ya no sale en la lista)` : ""}`);
+      }
+      // Después del cliente: para dejarla fiada hace falta saber quién quedó debiendo.
+      if (mov && cambiaVenta) {
+        const r = await apiPost<{ resumen: string }>(`/cash/movements/${mov.id}/corregir-venta`, venta2);
+        hecho.push(r.resumen);
       }
       onListo(`✏️ Corregido: ${hecho.join(" · ")}`, "success");
     } catch (err) {
@@ -164,7 +165,15 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
               <div className="buttonRow" style={{ marginTop: 4 }}>
                 <button type="button" className={medio === "EFECTIVO" ? "primary" : ""} onClick={() => setMedio("EFECTIVO")}>💵 Efectivo</button>
                 <button type="button" className={medio === "BANCO" ? "primary" : ""} onClick={() => setMedio("BANCO")}>🏦 Transferencia</button>
+                <button type="button" className={medio === "FIADO" ? "primary" : ""} onClick={() => setMedio("FIADO")}>📝 Fiado (no pagó)</button>
               </div>
+              {medio === "FIADO" && (
+                <p className="vdCard__aviso" style={{ marginTop: 6 }}>
+                  📝 La plata no entró: el cobro se anula en esta caja{mov?.category === "COBRO_POR_SOCIO" ? ", ya no se le debe al socio por este cobro" : ""} y
+                  {" "}<b>el cliente queda debiendo {money(Number(monto.replace(",", ".")) || 0)}</b> al dueño del arroz (Por Cobrar). El arroz sí salió.
+                  {(clienteAhora ?? "").match(/consumidor\s*final/i) && !cliente.trim() ? <> Escribe arriba el nombre de quien quedó debiendo.</> : null}
+                </p>
+              )}
             </div>
           </>
         )}
