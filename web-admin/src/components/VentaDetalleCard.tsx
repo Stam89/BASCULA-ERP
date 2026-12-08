@@ -466,19 +466,31 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             const socio = duenos.find((a) => a.id === dueno)?.name ?? "el socio";
             const puede = formaPago === "todo";
             const suyo = cobraDueno && puede;
+            // 📝 Fiado (dueño 2026-12-08): nadie recibió plata; el cliente le queda debiendo al dueño del arroz.
+            const sinPlata = formaPago === "fiado" || formaPago === "cuenta" || formaPago === "fomento";
             return (
               <>
                 <span className="cj-dequien__tit">¿Quién recibió la plata?</span>
                 <div className="cj-dequien__ops">
-                  <button type="button" className={`cj-dequien__op ${!suyo ? "is-on" : ""}`} onClick={() => setCobraDueno(false)}>💵 Entró a esta caja ({duenoPropio})</button>
-                  <button type="button" className={`cj-dequien__op ${suyo ? "is-on" : ""}`} disabled={!puede}
-                    title={puede ? undefined : "Solo cuando paga todo de contado"} onClick={() => setCobraDueno(true)}>💵 La recibió {socio}</button>
+                  <button type="button" className={`cj-dequien__op ${!suyo && !sinPlata ? "is-on" : ""}`}
+                    onClick={() => { setCobraDueno(false); if (sinPlata) setFormaPago("todo"); }}>💵 Entró a esta caja ({duenoPropio})</button>
+                  <button type="button" className={`cj-dequien__op ${suyo ? "is-on" : ""}`}
+                    title={formaPago === "parte" ? "Solo cuando paga todo de contado" : undefined}
+                    onClick={() => { if (formaPago === "parte") { onAviso("«La recibió el socio» es solo cuando paga todo de contado."); return; } setFormaPago("todo"); setCobraDueno(true); }}>💵 La recibió {socio}</button>
+                  <button type="button" className={`cj-dequien__op ${sinPlata ? "is-on" : ""}`}
+                    onClick={() => { setCobraDueno(false); if (!sinPlata) setFormaPago("fiado"); }}>📝 Nadie: quedó fiado</button>
                 </div>
                 <small className="cj-dequien__info">
-                  {suyo
-                    ? <>El arroz sale del inventario de <b>{socio}</b> y la plata entra a <b>la caja de {socio}</b>, como venta suya. {duenoPropio} no cobra ni le debe nada.</>
-                    : <>El arroz sale del inventario de <b>{socio}</b> y la venta es suya. Lo que pague entra a esta caja y
-                      {" "}{duenoPropio} se lo queda debiendo (Por Cobrar de {socio}).</>}
+                  {sinPlata
+                    ? formaPago === "fiado"
+                      ? <>No entra plata a ninguna caja. El arroz sale del inventario de <b>{socio}</b> y el cliente <b>le queda debiendo a {socio}</b> (Por Cobrar de {socio}). Escribe abajo el nombre de quien queda debiendo.</>
+                      : <>No entra plata a ninguna caja. El arroz sale del inventario de <b>{socio}</b> y se carga {formaPago === "fomento" ? "a su fomento" : "a su cuenta de agricultor"}.</>
+                    : suyo
+                      ? <>El arroz sale del inventario de <b>{socio}</b> y la plata entra a <b>la caja de {socio}</b>, como venta suya. {duenoPropio} no cobra ni le debe nada.</>
+                      : formaPago === "parte"
+                        ? <>El arroz sale del inventario de <b>{socio}</b>. Lo que pagó entra a esta caja y {duenoPropio} se lo queda debiendo a {socio}; lo que falta, el cliente <b>le queda debiendo a {socio}</b>.</>
+                        : <>El arroz sale del inventario de <b>{socio}</b> y la venta es suya. Lo que pague entra a esta caja y
+                          {" "}{duenoPropio} se lo queda debiendo (Por Cobrar de {socio}).</>}
                 </small>
               </>
             );
