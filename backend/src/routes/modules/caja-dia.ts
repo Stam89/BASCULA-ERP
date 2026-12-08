@@ -10,6 +10,7 @@ import { requirePermiso, type AuthenticatedRequest } from "../../auth/require-au
 import { round2 } from "../../utils/rice-formulas.js";
 import { hoyEc } from "../../utils/fechas.js";
 import { REF_PAGADO_CON_BANCO } from "../../services/pagado-con-banco.js";
+import { editarFilaDeLaHoja } from "../../services/editar-caja-dia.js";
 import { cajaDeLaHoja, cuentaLinea, leerDia, type CajaHoja } from "../../services/caja-dia.js";
 import { anularGastoACredito, anularMovimientoDeCaja, listarPorPagar, quitarDeFomento } from "./cash.js";
 import { listarPorCobrar } from "./receivable.js";
@@ -201,6 +202,19 @@ cajaDiaRouter.patch("/renglones/:id", asyncRoute(async (req, res) => {
     );
   });
   res.json({ ok: true });
+}));
+
+// ✏️ Corregir fecha, descripción o valor de una fila de la hoja (dueño 2026-12-08). Con la clave, como anular.
+cajaDiaRouter.post("/filas/editar", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    clave: z.string().regex(/^[rm]:[0-9a-f-]{36}$/i),
+    descripcion: z.string().trim().min(2).max(300).optional(),
+    monto: z.number().positive().max(100000000).optional(),
+    fecha: FECHA.optional()
+  }).parse(req.body);
+  const out = await inTransaction((client) => editarFilaDeLaHoja(client, { ...body, accionistaId: acc(req), hoy: hoyEc() }));
+  res.locals.auditResumen = `✏️ Corrigió en la Hoja del día: ${out.resumen}`;
+  res.json(out);
 }));
 
 // Anula el renglón completo: sus movimientos (cada uno deshace lo suyo) o, si no movió la gaveta, lo que dejó.

@@ -102,3 +102,13 @@
 .cjd-medio button[aria-pressed=true]{background:#e0f2fe;border-color:#0369a1;color:#0c4a6e}
 .cjd-medio small{color:#66756b;font-size:12px}
 .cjd-tipos button[aria-checked=true].b-TRASLADO{background:#e0f2fe;border-color:#0369a1;color:#0c4a6e}
+
+/* ✏️ Corregir un renglón con la clave */
+.cjd-edit-fondo { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; }
+.cjd-edit { background: var(--surface, #111); color: inherit; border: 1px solid var(--border, #333); border-radius: 12px; padding: 16px; width: min(420px, 92vw); display: grid; gap: 10px; }
+.cjd-edit h4 { margin: 0; }
+.cjd-edit label { display: grid; gap: 4px; font-size: .85rem; }
+.cjd-edit input { padding: 8px; border-radius: 8px; border: 1px solid var(--border, #444); background: transparent; color: inherit; font-size: 1rem; }
+.cjd-edit small { opacity: .7; }
+.cjd-edit-bot { display: flex; gap: 8px; justify-content: flex-end; }
+.cjd-edit-bot .ok { background: var(--accent, #22c55e); color: #000; font-weight: 700; }

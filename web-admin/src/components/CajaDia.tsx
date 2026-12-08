@@ -100,6 +100,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
   const [busca, setBusca] = useState("");
   const [ver, setVer] = useState<"" | Bloque>("");
   const [nuevos, setNuevos] = useState<Set<string>>(new Set());
+  const [editando, setEditando] = useState<{ f: Fila; d: string; m: string; fecha: string; busy: boolean } | null>(null);
   const scroll = useRef<HTMLDivElement | null>(null);
 
   const cargar = useCallback(async (f: string) => {
@@ -240,6 +241,25 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
   const irA = (f: string) => {
     if (colaRef.current.length) { avisar("Espera a que termine de guardarse, o corrige la fila que no se guardó.", "warn"); return; }
     setFecha(f);
+  };
+
+  // ✏️ Corregir con la clave (dueño 2026-12-08): descripción siempre; valor y fecha solo en lo suelto o un traslado.
+  const guardarEdicion = async () => {
+    if (!editando || !dia) return;
+    const { f } = editando;
+    const monto = Number(editando.m.replace(",", "."));
+    if (!(monto > 0)) { avisar("Escribe un valor mayor a cero.", "error"); return; }
+    const cuerpo: Record<string, unknown> = { clave: f.k };
+    if (editando.d.trim() !== f.detalle.trim()) cuerpo.descripcion = editando.d.trim();
+    if (Math.abs(monto - f.monto) >= 0.005) cuerpo.monto = monto;
+    if (editando.fecha !== dia.fecha) cuerpo.fecha = editando.fecha;
+    if (Object.keys(cuerpo).length === 1) { setEditando(null); return; }
+    setEditando({ ...editando, busy: true });
+    try {
+      const out = await apiPost<{ resumen: string }>("/cash/dia/filas/editar", cuerpo);
+      avisar(`✏️ Corregido: ${out.resumen}`, "success"); setEditando(null);
+      await cargar(dia.fecha); await onCambio();
+    } catch (e) { avisar(e instanceof Error ? e.message : "No se pudo corregir", "error"); setEditando((x) => x && { ...x, busy: false }); }
   };
 
   const anular = async (f: Fila) => {
@@ -386,7 +406,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
         <span className="d">{f.detalle}{etiquetas(f)}</span>
         <span className={`m n ${!v ? "fuera" : v >= 0 ? "ent" : "sal"}`}>{v < 0 ? "−" : ""}{money(f.monto)}</span>
         <span className="s n">{v ? money(saldo) : ""}</span>
-        <span className="x">{botonAnular(f)}</span>
+        <span className="x">{botonEditar(f)}{botonAnular(f)}</span>
       </div>
     );
   };
@@ -405,6 +425,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
       </span>
     );
   };
+  const botonEditar = (f: Fila) => puedeAnular && !f.anulado && f.flujo !== "anulacion" && /^[rm]:/.test(f.k) && <button type="button" aria-label={`Corregir ${f.quien} ${f.detalle}`} title="✏️ Corregir fecha, descripción o valor" onClick={() => setEditando({ f, d: f.detalle, m: String(f.monto), fecha: dia.fecha, busy: false })}>✏️</button>;
   const botonAnular = (f: Fila) => f.origen === "hoja" && puedeAnular && <button type="button" aria-label={`Anular ${f.quien} ${f.detalle}`} title={`Anular${f.por ? ` · lo escribió ${f.por}` : ""}`} onClick={() => { void anular(f); }}>✕</button>;
   const avisoCola = (c: EnCola) => (
     <span className="cjd-tags">{c.estado === "error" ? <>
@@ -466,7 +487,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
                 <span className={`m n ${!v ? "fuera" : "ent"}`}>{entra ? money(f.monto) : ""}</span>
                 <span className={`m n ${!v ? "fuera" : "sal"}`}>{entra ? "" : money(f.monto)}</span>
                 <span className="s n">{v ? money(queda) : ""}</span>
-                <span className="x">{botonAnular(f)}</span>
+                <span className="x">{botonEditar(f)}{botonAnular(f)}</span>
               </div>
             );
           })}
@@ -486,6 +507,21 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
 
   return (
     <div className="cjd">
+      {editando && (
+        <div className="cjd-edit-fondo" role="dialog" aria-label="Corregir renglón" onKeyDown={(e) => { if (e.key === "Escape") setEditando(null); }}>
+          <div className="cjd-edit">
+            <h4>✏️ Corregir {editando.f.quien ? `· ${editando.f.quien}` : ""}</h4>
+            <label>Fecha <input type="date" min={dia.caja.abierta} max={dia.hoy} value={editando.fecha} onChange={(e) => setEditando({ ...editando, fecha: e.target.value })} /></label>
+            <label>Descripción <input value={editando.d} autoFocus onChange={(e) => setEditando({ ...editando, d: e.target.value })} /></label>
+            <label>Valor <input inputMode="decimal" value={editando.m} onChange={(e) => setEditando({ ...editando, m: e.target.value })} /></label>
+            <small>El valor y la fecha solo cambian en lo escrito suelto o un 🔄 traslado, con la caja abierta; los saldos se recalculan solos y queda anotado en la bitácora.</small>
+            <div className="cjd-edit-bot">
+              <button type="button" onClick={() => setEditando(null)}>Cancelar</button>
+              <button type="button" className="ok" disabled={editando.busy || !editando.fecha} onClick={() => { void guardarEdicion(); }}>{editando.busy ? "Guardando…" : "Guardar"}</button>
+            </div>
+          </div>
+        </div>
+      )}
       <datalist id="cjd-quienes">{quienes.map((x) => <option key={x} value={x} />)}</datalist>
       <div className="cjd-dia">
         <button type="button" aria-label="Día anterior" disabled={dia.fecha <= dia.caja.abierta} onClick={() => irA(mover(dia.fecha, -1))}>◀</button>
