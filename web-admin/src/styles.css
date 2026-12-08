@@ -6608,6 +6608,12 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .cjx-confirmar__fila small { display: block; color: var(--c-muted); font-size: 12px; }
 .cjx-confirmar__btns { display: flex; gap: 6px; }
 .cjx-confirmar__btns button { padding: 8px 12px; font-weight: 700; }
+/* ⏳ Ventas por confirmar: ✅ Pagó · cuánto en 💵/🏦, a qué caja entró y qué día (2026-12-08) */
+.vpc-form { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; align-items: end; padding: 8px 10px; border-radius: 10px; background: #fff; border: 1px solid #fde68a; }
+.vpc-form label { display: grid; gap: 4px; font-size: 12px; font-weight: 700; color: #92400e; }
+.vpc-form input, .vpc-form select { padding: 8px 10px; font-size: 15px; }
+.vpc-form__nota { grid-column: 1 / -1; }
+.vpc-form .cjx-confirmar__btns { grid-column: 1 / -1; }
 
 /* Auditoría 2026-10-20 · barra de arriba: la fecha ya llega con mayúscula inicial («Martes, 20 de octubre de 2026»);
    en el celular los botones van solo con ícono para que se lea el nombre de la pantalla. */

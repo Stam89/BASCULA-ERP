@@ -495,11 +495,11 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
                       ? <>No entra plata a ninguna caja. El arroz sale del inventario de <b>{socio}</b> y el cliente <b>le queda debiendo a {socio}</b> (Por Cobrar de {socio}). Escribe abajo el nombre de quien queda debiendo.</>
                       : <>No entra plata a ninguna caja. El arroz sale del inventario de <b>{socio}</b> y se carga {formaPago === "fomento" ? "a su fomento" : "a su cuenta de agricultor"}.</>
                     : suyo
-                      ? <>El arroz sale del inventario de <b>{socio}</b> y la plata entra a <b>la caja de {socio}</b>, como venta suya. {duenoPropio} no cobra ni le debe nada.</>
+                      ? <>El arroz sale del inventario de <b>{socio}</b>, como venta suya. La plata que recibió {socio} queda <b>⏳ por confirmar</b> en su Por Cobrar hasta que el encargado diga a qué caja entró.</>
                       : formaPago === "parte"
-                        ? <>El arroz sale del inventario de <b>{socio}</b>. Lo que pagó entra a esta caja y {duenoPropio} se lo queda debiendo a {socio}; lo que falta, el cliente <b>le queda debiendo a {socio}</b>.</>
-                        : <>El arroz sale del inventario de <b>{socio}</b> y la venta es suya. Lo que pague entra a esta caja y
-                          {" "}{duenoPropio} se lo queda debiendo (Por Cobrar de {socio}).</>}
+                        ? <>El arroz sale del inventario de <b>{socio}</b>. Lo que pagó queda <b>⏳ por confirmar</b> en Por Cobrar de {socio}; lo que falta, el cliente <b>le queda debiendo a {socio}</b>.</>
+                        : <>El arroz sale del inventario de <b>{socio}</b> y la venta es suya. Lo que pague queda <b>⏳ por confirmar</b> en Por Cobrar de {socio}
+                          {" "}hasta que el encargado diga a qué caja entró (no suma a esta gaveta).</>}
                 </small>
               </>
             );

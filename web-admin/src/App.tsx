@@ -47,6 +47,7 @@ import { CruceSocios } from "./components/CruceSocios";
 import { DeudaManual } from "./components/DeudaManual";
 import { CuentasEntreSocios, type OpEntreSocios } from "./components/CuentasEntreSocios";
 import { VentasPorAsignar } from "./components/VentasPorAsignar";
+import { VentasPorConfirmar } from "./components/VentasPorConfirmar";
 import { Cortesias } from "./components/Cortesias";
 import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
 import { PlanDelDia } from "./components/PlanDelDia";
@@ -5579,7 +5580,8 @@ export function App() {
         buyer: { full_name: v.cliente }, dueno_id: d.id && !porAsignar ? d.id : undefined, por_asignar: porAsignar || undefined, pagado: v.fiado ? 0 : undefined, fecha: f.fecha
       });
       if (porAsignar) setPorAsignarKey((k) => k + 1);
-      addToast(`🛒 ${r.customer_name}: ${money(f.amount)}${v.fiado ? " · fiado" : ""}${porAsignar ? " · por asignar" : ""}`, "success");
+      addToast(`🛒 ${r.customer_name}: ${money(f.amount)}${v.fiado ? " · fiado" : " · ⏳ por confirmar en Por Cobrar (no entra a la gaveta)"}${porAsignar ? " · por asignar" : ""}`, "success");
+      cargarPorConfirmar();
       return;
     }
     // 👷 Trabajo de cuadrilla pagado en el momento.
@@ -9463,7 +9465,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const porAsignar = esMatrizActiva && ventaDetalleDueno === "POR_ASIGNAR";
     const duenoVenta = esMatrizActiva && ventaDetalleDueno && !porAsignar && sociosDelGasto.some((a) => a.id === ventaDetalleDueno) ? ventaDetalleDueno : undefined;
     type ACuenta = { tipo: "AGRICULTOR"; aplicado: number; anticipo: number; total: number; de: string } | { tipo: "FOMENTO"; fomento: string; total: number; de: string; fomento_de?: string };
-    let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; cobro_dueno?: boolean; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta };
+    let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; cobro_dueno?: boolean; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta;
+      por_confirmar?: { efectivo: number; banco: number; total: number; de: string; caja: string | null } };
     try {
       // 💵🏦 Pago repartido: lo cobrado entra en efectivo y la parte de la transferencia pasa al banco (no se pregunta).
       // A su fomento o a su cuenta de agricultor no entra plata a la caja: no se pregunta (dueño 2026-12-08).
@@ -9510,10 +9513,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       (ac?.tipo === "AGRICULTOR" ? ` · 🌾 a su cuenta con ${ac.de}${ac.aplicado > 0 ? `: se descontaron ${money(ac.aplicado)} de lo que se le debe` : ""}${ac.anticipo > 0 ? ` · ${money(ac.anticipo)} se descuentan en su próxima liquidación` : ""}` : "") +
       (ac?.tipo === "FOMENTO" ? (ac.fomento_de ? ` · 🌱 arroz de ${ac.de} cargado a su fomento con ${ac.fomento_de}: ${ac.fomento_de} le debe ${money(ac.total)} a ${ac.de}` : ` · 🌱 cargado a su fomento con ${ac.de}`) : "") +
       (porAsignar ? " · 🕒 por asignar: al cierre decide de quién es el arroz" : "") +
-      (v.pago_banco ? ` · 💵 ${money(Math.round(((cr ? cr.pagado : v.total) - v.pago_banco) * 100) / 100)} en efectivo y 🏦 ${money(v.pago_banco)} por transferencia` : "") +
-      (cr ? ` · 📝 ${cr.pagado > 0 ? `pagó ${money(cr.pagado)} y ` : ""}queda debiendo ${money(cr.debe)} a ${cr.de} (Por Cobrar)` : "") +
-      (venta.dueno && venta.cobro_dueno ? ` · arroz de ${venta.dueno}: salió de su inventario y la plata entró a SU caja` : "") +
-      (venta.dueno && !venta.cobro_dueno ? ` · arroz de ${venta.dueno}: salió de su inventario${(venta.se_lo_debes ?? 0) > 0 ? ` y le debes ${money(venta.se_lo_debes ?? 0)}` : ""}` : ""), "success");
+      (venta.por_confirmar ? ` · ⏳ pagó ${[venta.por_confirmar.efectivo > 0.005 ? `${money(venta.por_confirmar.efectivo)} 💵` : "", venta.por_confirmar.banco > 0.005 ? `${money(venta.por_confirmar.banco)} 🏦` : ""].filter(Boolean).join(" + ")}: POR CONFIRMAR en Por Cobrar de ${venta.por_confirmar.de} (no entra a la gaveta hasta que el encargado lo confirme)` : "") +
+      (cr ? ` · 📝 queda debiendo ${money(cr.debe)} a ${cr.de} (Por Cobrar)` : "") +
+      (venta.dueno ? ` · arroz de ${venta.dueno}: salió de su inventario` : ""), "success");
+    cargarPorConfirmar();
     // Ticket térmico 80mm (comprobante de mostrador): las libras que se entregan (el cálculo ya las deja enteras por dólares).
     const lbTicket = (n: number) => String(Math.round(n * 1000) / 1000);
     // 🖨️ «Al imprimir» (Impresoras): directo, preguntar antes o no imprimir; lo resuelve imprimirDocumento.
@@ -14619,55 +14622,9 @@ Motivo (obligatorio):`, ""));
 
   // Despachar y cobrar: el pedido se convierte en venta real (inventario +
   // caja o crédito) en una sola operación del servidor.
-  // 📲 Transferencias / cheques por confirmar (de la operación activa).
-  const [porConfirmar, setPorConfirmar] = useState<Array<{ id: string; monto: number; por_confirmar: string; por_confirmar_desde: string | null; cliente: string | null; order_number: string | null }>>([]);
-  const [confirmandoId, setConfirmandoId] = useState<string | null>(null);
-  function cargarPorConfirmar() {
-    apiGet<typeof porConfirmar>("/receivable/por-confirmar").then(setPorConfirmar).catch(() => undefined);
-  }
-  useEffect(() => { if (activeTab === "Caja" && authUser) cargarPorConfirmar(); }, [activeTab, activeAccionistaId, authUser]); // eslint-disable-line react-hooks/exhaustive-deps
-  async function confirmarTransferencia(t: { id: string; monto: number; cliente: string | null; por_confirmar: string }, llego: boolean) {
-    const registerId = dashboard.current_cash_register?.id;
-    const quien = `${t.por_confirmar === "CHECK" ? "el cheque" : "la transferencia"} de ${t.cliente ?? "el cliente"} (${money(Number(t.monto))})`;
-    if (llego && !registerId) { addToast("Abre la caja para registrar la transferencia que llegó.", "error"); return; }
-    if (!(await confirmar(llego
-      ? { titulo: `¿Llegó ${t.por_confirmar === "CHECK" ? "el cheque" : "la transferencia"}?`, mensaje: `${t.cliente ?? "Cliente"} · ${money(Number(t.monto))}\nEntra a la caja por el banco.`, confirmar: "Sí, llegó", tono: "normal" }
-      : { titulo: `¿No llegó ${t.por_confirmar === "CHECK" ? "el cheque" : "la transferencia"}?`, mensaje: `${t.cliente ?? "Cliente"} · ${money(Number(t.monto))}\nQueda en Por Cobrar como deuda del cliente.`, confirmar: "No llegó", tono: "peligro" }))) return;
-    setConfirmandoId(t.id);
-    try {
-      if (llego) {
-        await apiPost(`/receivable/${t.id}/pay`, { amount: round2(Number(t.monto)), cash_register_id: registerId, concepto: "Transferencia confirmada", medio_pago: "BANCO" });
-        addToast(`✅ Llegó ${quien}: entró a la caja`, "success");
-        if (registerId) await refreshCaja(registerId);
-      } else {
-        await apiPost(`/receivable/${t.id}/no-llego`, {});
-        addToast(`Queda en Por Cobrar: ${quien}`, "warn");
-      }
-      cargarPorConfirmar();
-      refreshReceivables().catch(() => undefined);
-    } catch (e) {
-      addToast(e instanceof Error ? e.message : "No se pudo registrar", "error");
-    } finally { setConfirmandoId(null); }
-  }
-
-  // 🏦 La transferencia del pedido de este socio llegó a la cuenta de la Matriz: un paso (pedido del dueño 2026-11-09).
-  async function llegoAMatriz(t: { id: string; monto: number; cliente: string | null; por_confirmar: string }) {
-    const que = t.por_confirmar === "CHECK" ? "el cheque" : "la transferencia";
-    if (!(await confirmar({
-      titulo: `¿${que.charAt(0).toUpperCase() + que.slice(1)} llegó a ${matrizName}?`,
-      mensaje: `${t.cliente ?? "Cliente"} · ${money(Number(t.monto))}\nEl cliente deja de deber, el dinero entra a la caja de ${matrizName} (banco) y ${matrizName} te lo queda debiendo (Por Cobrar · entre socios).`,
-      confirmar: `Sí, llegó a ${matrizName}`, tono: "normal"
-    }))) return;
-    setConfirmandoId(t.id);
-    try {
-      await apiPost(`/receivable/${t.id}/llego-a-matriz`, {});
-      addToast(`🏦 ${que.charAt(0).toUpperCase() + que.slice(1)} de ${t.cliente ?? "el cliente"} (${money(Number(t.monto))}) llegó a ${matrizName}: ahora ${matrizName} te lo debe.`, "success");
-      cargarPorConfirmar();
-      refreshReceivables().catch(() => undefined);
-    } catch (e) {
-      addToast(e instanceof Error ? e.message : "No se pudo registrar", "error");
-    } finally { setConfirmandoId(null); }
-  }
+  // ⏳ Ventas por confirmar (2026-12-08): el panel se lee solo; esto lo hace volver a leer después de vender o despachar.
+  const [porConfirmarVer, setPorConfirmarVer] = useState(0);
+  function cargarPorConfirmar() { setPorConfirmarVer((n) => n + 1); }
 
   async function despacharPedido(order: SalesOrder) {
     // Flujo de 2 pasos: no se puede despachar sin haber confirmado la preparación.
@@ -14695,11 +14652,8 @@ Motivo (obligatorio):`, ""));
     const registerId = metodo === "CREDIT" ? undefined : esDelActivo
       ? dashboard.current_cash_register?.id
       : (await apiGet<{ id: string } | null>("/cash/registers/current", optsPedido(order)).catch(() => null))?.id;
-    if (!sinCaja && !registerId) {
-      addToast(esDelActivo ? "Abre una caja para cobrar, o despacha a crédito"
-        : `${order.accionista_name ?? "El socio"} no tiene caja abierta: ábrela o despacha a crédito`, "error");
-      return;
-    }
+    // ⏳ 2026-12-08: ya no hace falta caja abierta: lo que pagó queda por confirmar en Por Cobrar (la caja solo se anota).
+    void sinCaja;
     if (!finishedWarehouse?.id) {
       addToast("Falta la bodega de producto terminado (Crear datos base en Dashboard)", "error");
       return;
@@ -14746,7 +14700,6 @@ Motivo (obligatorio):`, ""));
     if (cargado && !cargado.some((c) => c.quantity > 0)) { addToast("Si el camión no lleva nada, no despaches: el pedido sigue preparado en la Cola.", "error"); return; }
     const porTransf = m.metodo === "TRANSFER" || m.metodo === "CHECK";
     const efectivo = porTransf ? round2(Number(m.efectivo) || 0) : 0;
-    if (efectivo > 0 && !m.registerId) { addToast(m.esDelActivo ? "Abre una caja para recibir la parte en efectivo." : `${m.order.accionista_name ?? "El socio"} no tiene caja abierta para recibir la parte en efectivo.`, "error"); return; }
     if (efectivo > 0 && efectivo >= Number(m.order.total_amount) - 0.005) { addToast("El efectivo cubre todo el pedido: entonces es pago en Efectivo (cámbialo en ✏️ Editar pedido).", "error"); return; }
     // 💵 Efectivo, pero pagó solo una parte: lo que dio entra a la caja y el resto queda debiendo.
     const parcial = m.metodo === "CASH" && m.parte !== undefined ? round2(Number(m.parte) || 0) : null;
@@ -14759,10 +14712,11 @@ Motivo (obligatorio):`, ""));
     }
     setFleteModal({ ...m, busy: true });
     try {
-      const result = await apiPost<{ sale: { sale_number: string }; flete?: { monto: number; activo_nombre: string } | null; por_confirmar?: string | null;
+      const result = await apiPost<{ sale: { sale_number: string }; flete?: { monto: number; activo_nombre: string } | null; por_confirmar?: string | null; reclamo?: { efectivo: number; banco: number } | null;
         saldo?: { order_number: string; qq: number; total: number } | null; entrega_ya_cobrada?: boolean }>(`/orders/${m.order.id}/deliver`, {
         payment_method: m.metodo === "YA_COBRADO" ? "CREDIT" : m.metodo,
-        cash_register_id: m.metodo === "YA_COBRADO" || (porTransf && !(efectivo > 0)) ? undefined : m.registerId || undefined,
+        // ⏳ Solo para anotar en qué caja dijo que pagó: la plata entra cuando el encargado la confirma.
+        cash_register_id: m.metodo === "YA_COBRADO" ? undefined : m.registerId || undefined,
         efectivo_ahora: porTransf ? efectivo : undefined,
         pagado_ahora: parcial ?? undefined,
         warehouse_id: finishedWarehouse.id,
@@ -14775,14 +14729,13 @@ Motivo (obligatorio):`, ""));
       addToast((m.metodo === "YA_COBRADO" ? `Saldo ${m.order.order_number} entregado (ya estaba cobrado en la venta ${result.sale.sale_number})` :
         `Pedido ${m.order.order_number} despachado → venta ${result.sale.sale_number}${m.esDelActivo ? "" : ` (${m.order.accionista_name})`}`)
         + (result.flete ? ` · Flete ${money(result.flete.monto)} a Transporte (${result.flete.activo_nombre})` : "")
-        + (efectivo > 0 ? ` · 💵 ${money(efectivo)} en efectivo entraron a la caja` : "")
-        + (parcial !== null ? ` · 💵 pagó ${money(parcial)} y queda debiendo ${money(round2(Number(m.order.total_amount) - parcial))} (Por Cobrar)` : "")
-        + (result.por_confirmar ? ` · 📲 ${result.por_confirmar === "CHECK" ? "Cheque" : "Transferencia"}${efectivo > 0 ? ` de ${money(round2(Number(m.order.total_amount) - efectivo))}` : ""} POR CONFIRMAR: entra a la caja cuando el de caja confirme que llegó` : "")
+        + (parcial !== null ? ` · queda debiendo ${money(round2(Number(m.order.total_amount) - parcial))} (Por Cobrar)` : "")
+        + (result.reclamo ? ` · ⏳ dijo que pagó ${[result.reclamo.efectivo > 0.005 ? `${money(result.reclamo.efectivo)} 💵` : "", result.reclamo.banco > 0.005 ? `${money(result.reclamo.banco)} 🏦` : ""].filter(Boolean).join(" + ")}: POR CONFIRMAR en Por Cobrar (entra a una caja cuando el encargado lo confirme)` : m.metodo === "CREDIT" ? " · a crédito (Por Cobrar)" : "")
         + (result.saldo ? ` · 🚚 Quedó por entregar ${result.saldo.order_number} (${result.saldo.qq.enReal()} QQ, ya cobrado) en la Cola, ya preparado` : ""), "success");
       cargarPorConfirmar();
       await refreshCustomersAndSales();
       await refresh();
-      if (m.registerId && m.esDelActivo && (!porTransf || efectivo > 0)) await refreshCaja(m.registerId);
+      if (m.registerId && m.esDelActivo) await refreshCaja(m.registerId);
     } catch (e) {
       setFleteModal((cur) => cur && { ...cur, busy: false });
       addToast(e instanceof Error ? e.message : "No se pudo despachar", "error");
@@ -21381,7 +21334,7 @@ Motivo (obligatorio):`, ""));
                                 <input type="number" inputMode="decimal" min="0" step="0.01" value={m.parte} placeholder="0.00" autoFocus onChange={(e) => setFleteModal({ ...m, parte: e.target.value })} />
                               </label>
                               <small className="muted">
-                                💵 <b>{money(dio)}</b> entra a la caja{m.esDelActivo ? "" : ` de ${o.accionista_name}`} · 📋 <b>{money(round2(total - dio))}</b> queda Por Cobrar a {o.customer_name}.
+                                ⏳ <b>{money(dio)}</b> queda por confirmar (entra a una caja cuando el encargado lo confirme) · 📋 <b>{money(round2(total - dio))}</b> queda Por Cobrar a {o.customer_name}.
                               </small>
                             </>
                           )}
@@ -21407,8 +21360,7 @@ Motivo (obligatorio):`, ""));
                                 <input type="number" inputMode="decimal" min="0" step="0.01" value={m.efectivo} placeholder="0.00" onChange={(e) => setFleteModal({ ...m, efectivo: e.target.value })} />
                               </label>
                               <small className="muted">
-                                💵 Efectivo <b>{money(ef)}</b> entra ya a la caja{m.esDelActivo ? "" : ` de ${o.accionista_name}`} · 🏦 {nombreMedio === "cheque" ? "Cheque" : "Transferencia"} <b>{money(round2(total - ef))}</b> queda por confirmar hasta que llegue.
-                                {!m.registerId && <b style={{ color: "#b91c1c" }}> No hay caja abierta para recibir el efectivo.</b>}
+                                ⏳ 💵 Efectivo <b>{money(ef)}</b> + 🏦 {nombreMedio === "cheque" ? "cheque" : "transferencia"} <b>{money(round2(total - ef))}</b>: todo queda por confirmar en Por Cobrar hasta que el encargado diga a qué caja entró.
                               </small>
                             </>
                           )}
@@ -22301,29 +22253,9 @@ Motivo (obligatorio):`, ""));
                         </div>
                       </div>
 
-                      {/* 📲 Transferencias / cheques de pedidos despachados que aún no se confirman. */}
-                      {porConfirmar.length > 0 && (
-                        <div className="cjx-confirmar">
-                          <div className="cjx-confirmar__t">📲 Transferencias por confirmar <span>({porConfirmar.length})</span></div>
-                          <small className="muted">Pedidos despachados que pagaron por banco. Revisa en el banco y confirma cuando llegue: recién ahí entra a la caja.</small>
-                          {porConfirmar.map((t) => (
-                            <div key={t.id} className="cjx-confirmar__fila">
-                              <span>
-                                <b>{t.cliente ?? "Cliente"}</b> · {money(Number(t.monto))}
-                                <small>{t.por_confirmar === "CHECK" ? "Cheque" : "Transferencia"}{t.order_number ? ` · pedido ${t.order_number}` : ""}{t.por_confirmar_desde ? ` · desde ${new Date(t.por_confirmar_desde).toLocaleDateString("es-EC")}` : ""}</small>
-                              </span>
-                              <span className="cjx-confirmar__btns">
-                                <button type="button" className="primary" disabled={confirmandoId === t.id} onClick={() => confirmarTransferencia(t, true)}>✅ Llegó</button>
-                                {!esMatrizActiva && (
-                                  <button type="button" disabled={confirmandoId === t.id} onClick={() => llegoAMatriz(t).catch(() => undefined)}
-                                    title={`Le depositaron a ${matrizName}: el cliente deja de deber y ${matrizName} te lo queda debiendo`}>🏦 Llegó a {matrizName}</button>
-                                )}
-                                <button type="button" disabled={confirmandoId === t.id} onClick={() => confirmarTransferencia(t, false)}>❌ No llegó</button>
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                      {/* ⏳ Ventas que dijeron que pagaron y aún no se confirma a qué caja entró la plata (2026-12-08). */}
+                      <VentasPorConfirmar activoId={activeAccionistaId} recargar={porConfirmarVer} avisar={addToast}
+                        onCambio={async () => { const id = dashboard.current_cash_register?.id; if (id) await refreshCaja(id); refreshReceivables().catch(() => undefined); }} />
 
                       {/* Título de la sección abierta (fuera de Movimientos / Nuevo movimiento) */}
                       {cajaSubTab !== "resumen" && !cajaEnCapa && (() => {
@@ -25989,6 +25921,11 @@ Motivo (obligatorio):`, ""));
                     </button>
                   );
                 })}
+              </div>
+              {/* ⏳ Ventas que dijeron que pagaron: el encargado confirma si pagó y a qué caja entró (2026-12-08). */}
+              <div style={{ marginTop: 10 }}>
+                <VentasPorConfirmar activoId={activeAccionistaId} recargar={porConfirmarVer} avisar={addToast}
+                  onCambio={async () => { const id = dashboard.current_cash_register?.id; if (id) await refreshCaja(id); refreshReceivables().catch(() => undefined); }} />
               </div>
               <input type="search" className="cuentasBuscar" placeholder="🔎 Buscar por nombre…" value={cuentasBuscar} onChange={(e) => setCuentasBuscar(e.target.value)} />
               {!dashboard.current_cash_register && (

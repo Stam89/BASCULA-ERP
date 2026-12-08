@@ -686,6 +686,7 @@ cashRouter.get("/registers/:id/sin-caja", asyncRoute(async (req, res) => {
               (CASE WHEN s.venta_a_cuenta = 'FIADO' THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS amount,
               COALESCE(s.pagado_al_vender, 0)::float AS pagado,
               (SELECT COALESCE(sum(ar.balance), 0) FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.status <> 'CANCELLED')::float AS saldo,
+              EXISTS (SELECT 1 FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.por_confirmar IS NOT NULL AND ar.status IN ('CONFIRMED', 'PARTIAL')) AS sin_confirmar,
               s.created_at, a.name AS dueno, c.full_name AS cliente,
               (SELECT string_agg(DISTINCT COALESCE(p.name, ''), ' + ') FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
               COALESCE(s.venta_a_cuenta, 'FOMENTO') AS a_cuenta,
@@ -698,13 +699,16 @@ cashRouter.get("/registers/:id/sin-caja", asyncRoute(async (req, res) => {
          LEFT JOIN customers c ON c.id = s.customer_id
         WHERE s.caja_origen_id = $1 AND s.sale_status <> 'CANCELLED'
        UNION ALL
-       SELECT v.id, NULL, v.total::float, GREATEST(0, v.total - COALESCE(v.pagado, 0))::float, COALESCE(v.pagado, 0)::float,
-              GREATEST(0, v.total - COALESCE(v.pagado, 0))::float, v.created_at, NULL, v.customer_name, v.product_name, 'POR_ASIGNAR', NULL
+       SELECT v.id, NULL, v.total::float,
+              (CASE WHEN v.cash_movement_id IS NULL THEN v.total ELSE GREATEST(0, v.total - COALESCE(v.pagado, 0)) END)::float, COALESCE(v.pagado, 0)::float,
+              GREATEST(0, v.total - COALESCE(v.pagado, 0))::float, v.cash_movement_id IS NULL AND COALESCE(v.pagado, v.total) > 0.005,
+              v.created_at, NULL, v.customer_name, v.product_name,
+              CASE WHEN v.cash_movement_id IS NULL AND COALESCE(v.pagado, v.total) > 0.005 THEN 'POR_ASIGNAR_PC' ELSE 'POR_ASIGNAR' END, NULL
          FROM ventas_detalle_por_asignar v
          JOIN cash_registers cr ON cr.id = v.cash_register_id AND cr.accionista_id = $2
          LEFT JOIN cash_movements m ON m.id = v.cash_movement_id
         WHERE v.cash_register_id = $1 AND v.asignado_at IS NULL AND v.anulado_at IS NULL AND (m.id IS NULL OR m.reversed_at IS NULL)
-          AND v.pagado IS NOT NULL AND v.pagado < v.total - 0.005
+          AND (v.cash_movement_id IS NULL OR (v.pagado IS NOT NULL AND v.pagado < v.total - 0.005))
      ) x
      WHERE x.amount > 0.005
      ORDER BY x.created_at DESC`,

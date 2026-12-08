@@ -10,6 +10,7 @@ import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
 import { exigirCajaAbiertaDelAccionista, fechaValidaDeCaja } from "../../services/caja.js";
 import { cobrarCuentasEnGrupo } from "./receivable.js";
+import { dejarPorConfirmar, textoReclamo } from "../../services/venta-por-confirmar.js";
 import { nextCode } from "../../utils/codes.js";
 import { round2 } from "../../utils/rice-formulas.js";
 import { requireAdmin, type AuthenticatedRequest, requirePermiso, puedeAnular } from "../../auth/require-auth.js";
@@ -1065,34 +1066,24 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
   const pagoParcial = body.pagado_ahora !== undefined ? round2(body.pagado_ahora) : null;
   if (pagoParcial !== null) body.payment_method = "CREDIT";
   const fechaDespacho = fechaDespachoValida(body.fecha);
-  // TRANSFERENCIA / CHEQUE: el dinero no se da por recibido al despachar. La cuenta del pedido queda «por confirmar»
-  // y entra a la caja cuando el de caja confirma que llegó (Caja › Transferencias por confirmar).
-  const porConfirmar = body.payment_method === "TRANSFER" || body.payment_method === "CHECK" ? body.payment_method : null;
+  // ⏳ VENTAS POR CONFIRMAR (pedido del dueño 2026-12-08): ningún cobro entra a la caja al despachar. La venta queda a
+  // crédito en Por Cobrar del dueño y lo que dijo el cajero (efectivo, transferencia, cheque, tarjeta o una parte)
+  // queda «por confirmar»: el encargado confirma «✅ Pagó · entró a la caja de ___» (services/venta-por-confirmar.ts).
+  const esTransfer = body.payment_method === "TRANSFER" || body.payment_method === "CHECK";
+  const porConfirmar = pagoParcial !== null ? (pagoParcial > 0 ? "CASH" : null) : body.payment_method !== "CREDIT" ? body.payment_method : null;
 
   // Un saldo de despacho parcial ya se cobró con su pedido: no pide caja ni forma de pago.
   const esSaldoCobrado = !!(await pool.query("SELECT ya_cobrado FROM sales_orders WHERE id = $1", [req.params.id])).rows[0]?.ya_cobrado;
-  if (!esSaldoCobrado && body.payment_method !== "CREDIT" && !porConfirmar && !body.cash_register_id) {
-    throw new ApiError(400, "Abre una caja para cobrar el pedido (o despáchalo a crédito).");
-  }
 
   // Sin dato en el despacho: la parte en efectivo que anotó quien tomó el pedido.
-  const anotado = body.efectivo_ahora === undefined && porConfirmar
+  const anotado = body.efectivo_ahora === undefined && esTransfer
     ? Number((await pool.query("SELECT efectivo_parte FROM sales_orders WHERE id = $1", [req.params.id])).rows[0]?.efectivo_parte ?? 0) : 0;
-  const efectivoAhora = porConfirmar && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? anotado))
+  const efectivoAhora = esTransfer && !esSaldoCobrado ? round2(Number(body.efectivo_ahora ?? anotado))
     : pagoParcial !== null && !esSaldoCobrado ? pagoParcial : 0;
-  if (body.efectivo_ahora && !porConfirmar) throw new ApiError(400, "La parte en efectivo va con la forma de pago Transferencia o Cheque.");
-  if (efectivoAhora > 0 && !body.cash_register_id) throw new ApiError(400, "Este pedido trae una parte en efectivo: abre una caja para recibirla.");
+  if (body.efectivo_ahora && body.payment_method !== "TRANSFER" && body.payment_method !== "CHECK") throw new ApiError(400, "La parte en efectivo va con la forma de pago Transferencia o Cheque.");
   if (pagoParcial !== null && esSaldoCobrado) throw new ApiError(400, "Este saldo ya se cobró con su pedido.");
 
   const result = await inTransaction(async (client) => {
-    if (efectivoAhora > 0) {
-      await exigirCajaAbiertaDelAccionista(client, body.cash_register_id!, accionistaId);
-      if (fechaDespacho) await fechaValidaDeCaja(client, body.cash_register_id!, fechaDespacho);
-    }
-    // Un cobro de otro día solo entra a una caja que ya estaba abierta ese día (y en un mes sin cierre).
-    if (fechaDespacho && body.cash_register_id && body.payment_method !== "CREDIT" && !porConfirmar) {
-      await fechaValidaDeCaja(client, body.cash_register_id, fechaDespacho);
-    }
     const order = await client.query(
       "SELECT * FROM sales_orders WHERE id = $1 AND accionista_id = $2 FOR UPDATE",
       [req.params.id, accionistaId]
@@ -1106,10 +1097,6 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
       throw new ApiError(409, "Confirma la preparación del pedido (📦 Confirmar Preparación) antes de despacharlo.");
     }
     const yaCobrado = !!order.rows[0].ya_cobrado;
-    // El cobro entra a una caja ABIERTA del mismo socio dueño del pedido.
-    if (!yaCobrado && body.payment_method !== "CREDIT" && !porConfirmar && body.cash_register_id) {
-      await exigirCajaAbiertaDelAccionista(client, body.cash_register_id, accionistaId);
-    }
     // 🚚 El camión no se lleva todo: lo que queda pasa a un pedido saldo (ya preparado) antes de vender lo cargado.
     const saldo = body.cargado?.length
       ? await separarSaldoDelPedido(client, order.rows[0], body.cargado, body.created_by ?? null)
@@ -1136,9 +1123,9 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
       accionistaId,
       {
         customer_id: order.rows[0].customer_id,
-        cash_register_id: porConfirmar ? undefined : body.cash_register_id,
-        // Por confirmar se registra como a crédito (sin ingreso a caja); la cuenta queda marcada.
-        payment_method: porConfirmar ? "CREDIT" : body.payment_method,
+        cash_register_id: undefined,
+        // ⏳ Siempre a crédito (sin ingreso a caja); si dijo que pagó, la cuenta queda por confirmar.
+        payment_method: "CREDIT",
         sack_weight_lb: 100,
         created_by: body.created_by,
         // La 'Cantidad' del pedido YA está en QUINTALES (estandarización). NO se
@@ -1164,56 +1151,38 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     //  · cobrado ahora  -> se salda y el dinero entra a la caja.
     //  · a crédito      -> sigue viva, ahora enlazada a la venta.
     if (!yaCobrado && order.rows[0].receivable_id) {
-      if (body.payment_method === "CREDIT" || porConfirmar) {
-        await client.query(
-          `UPDATE accounts_receivable
-           SET sale_id = $2,
-               description = REPLACE(description, ' (pendiente de despacho)', $3),
-               por_confirmar = $4, por_confirmar_desde = CASE WHEN $4::text IS NULL THEN NULL ELSE now() END
-           WHERE id = $1`,
-          [order.rows[0].receivable_id, sale.id,
-           porConfirmar ? (porConfirmar === "CHECK" ? " — despachado, cheque por confirmar" : " — despachado, transferencia por confirmar") : " — despachado a crédito",
-           porConfirmar]
-        );
-      } else {
-        // El dinero ya entró a la caja dentro de crearVenta; aquí solo se
-        // salda la cuenta del pedido. Registrarlo otra vez duplicaría el
-        // ingreso (se detectó en pruebas: la caja recibía el doble).
-        await client.query(
-          `UPDATE accounts_receivable
-           SET balance = 0, status = 'PAID', sale_id = $2,
-               description = REPLACE(description, ' (pendiente de despacho)', ' — despachado y cobrado')
-           WHERE id = $1`,
-          [order.rows[0].receivable_id, sale.id]
-        );
-      }
-    }
-
-    // Pedido viejo sin cuenta propia: la venta a crédito creó la suya; se marca por confirmar.
-    if (!yaCobrado && !order.rows[0].receivable_id && porConfirmar) {
       await client.query(
-        "UPDATE accounts_receivable SET por_confirmar = $2, por_confirmar_desde = now() WHERE sale_id = $1 AND status <> 'CANCELLED'",
-        [sale.id, porConfirmar]
+        `UPDATE accounts_receivable
+         SET sale_id = $2, description = REPLACE(description, ' (pendiente de despacho)', $3)
+         WHERE id = $1`,
+        [order.rows[0].receivable_id, sale.id, porConfirmar ? " — despachado, pago por confirmar" : " — despachado a crédito"]
       );
     }
-    // 💵🏦 La parte en efectivo entra ya a la caja como abono a la cuenta del pedido; el resto sigue por confirmar.
-    if (efectivoAhora > 0) {
+    // ⏳ Lo que dijo el cajero queda por confirmar en la cuenta del pedido (lo que no pagó sigue debiendo).
+    let reclamo: { efectivo: number; banco: number } | null = null;
+    if (!yaCobrado && porConfirmar) {
       const cxc = (await client.query(
         "SELECT id, balance::float AS balance FROM accounts_receivable WHERE (id = $1 OR sale_id = $2) AND status <> 'CANCELLED' ORDER BY created_at LIMIT 1",
         [order.rows[0].receivable_id ?? null, sale.id]
       )).rows[0] as { id: string; balance: number } | undefined;
-      if (!cxc) throw new ApiError(500, "No se encontró la cuenta del pedido para abonar el efectivo.");
-      if (efectivoAhora >= cxc.balance - 0.005) {
+      if (!cxc) throw new ApiError(500, "No se encontró la cuenta del pedido.");
+      const saldoCuenta = round2(cxc.balance);
+      if (efectivoAhora > 0 && efectivoAhora >= saldoCuenta - 0.005) {
         throw new ApiError(400, pagoParcial !== null
           ? `Lo que pagó (${efectivoAhora.toFixed(2)}) cubre todo el pedido: despáchalo sin marcar «pagó solo una parte».`
           : `El efectivo (${efectivoAhora.toFixed(2)}) cubre todo el pedido: despáchalo con la forma de pago Efectivo.`);
       }
-      await client.query("SELECT set_config('app.medio_pago', 'EFECTIVO', true)");
-      await cobrarCuentasEnGrupo(client, { accionistaId, user: (req as AuthenticatedRequest).user } as AuthenticatedRequest, {
-        receivable_ids: [cxc.id], amount: efectivoAhora, cash_register_id: body.cash_register_id, medio_pago: "EFECTIVO",
-        concepto: pagoParcial !== null
-          ? `Pagó una parte del pedido ${order.rows[0].order_number} (el resto queda debiendo)`
-          : `Parte en efectivo del pedido ${order.rows[0].order_number} (el resto por ${porConfirmar === "CHECK" ? "cheque" : "transferencia"})`
+      reclamo = pagoParcial !== null ? { efectivo: pagoParcial, banco: 0 }
+        : body.payment_method === "CASH" ? { efectivo: saldoCuenta, banco: 0 }
+        : { efectivo: efectivoAhora, banco: round2(saldoCuenta - efectivoAhora) };
+      const cajaReclamo = body.cash_register_id
+        ? (await client.query("SELECT id FROM cash_registers WHERE id = $1", [body.cash_register_id])).rows[0]?.id ?? null : null;
+      const cajero = (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "el cajero";
+      const forma = body.payment_method === "CHECK" ? "cheque" : body.payment_method === "CARD" ? "tarjeta" : body.payment_method === "TRANSFER" ? "transferencia" : "efectivo";
+      await dejarPorConfirmar(client, {
+        arId: cxc.id, efectivo: reclamo.efectivo, banco: reclamo.banco, cajaId: cajaReclamo,
+        dia: fechaDespacho ?? hoyEc(), cheque: body.payment_method === "CHECK",
+        nota: ` · ⏳ al despachar (${cajero}) dijo: ${textoReclamo(reclamo.efectivo, reclamo.banco)} (${forma})`
       });
     }
     await client.query(
@@ -1264,6 +1233,7 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     // solo se registra la venta y, si aplica, el CARGO financiero por empaque.
 
     return { order_number: order.rows[0].order_number, sale, cargo_empaque: cargoEmpaque, flete, por_confirmar: yaCobrado ? null : porConfirmar, efectivo_ahora: efectivoAhora,
+      reclamo,
       pago_parcial: pagoParcial,
       saldo: saldo ? { order_number: saldo.order_number, qq: saldo.qq, total: saldo.total } : null, entrega_ya_cobrada: yaCobrado };
   });

@@ -57,12 +57,16 @@ export function VentasPorAsignar({ accionistas, activoId, recargar, avisar, onCa
   async function asignar(ids: string[], dueno: Acc, nombre: string, qq: number, total: number) {
     const propio = dueno.id === activoId;
     const caja = accionistas.find((a) => a.id === activoId)?.name ?? "esta caja";
+    // ⏳ 2026-12-08: las de ahora no entraron a la caja: lo que dijeron que pagaron queda por confirmar en Por Cobrar del dueño.
+    const nuevas = (datos?.ventas ?? []).filter((v) => ids.includes(v.id)).every((v) => !v.en_caja);
     if (!(await confirmar(`¿Asignar ${ids.length} venta(s) de ${nombre} a ${dueno.name}?\n\n${r2(qq)} QQ por ${money(total)}. Sale del inventario de ${dueno.name}` +
-      (propio ? " y queda como venta suya." : `; ${caja} cobró esa plata y se la queda debiendo a ${dueno.name} (Por Cobrar de ${dueno.name}).`)))) return;
+      (nuevas ? ` y queda en Por Cobrar de ${dueno.name}: lo que pagaron, «⏳ por confirmar» hasta que el encargado diga a qué caja entró.`
+        : propio ? " y queda como venta suya." : `; ${caja} cobró esa plata y se la queda debiendo a ${dueno.name} (Por Cobrar de ${dueno.name}).`)))) return;
     setBusy(true);
     try {
-      const r = await apiPost<{ asignadas: number; total: number; dueno: string; se_lo_debes: number; fiado?: number }>("/sales/retail/por-asignar/asignar", { ids, dueno_id: dueno.id });
+      const r = await apiPost<{ asignadas: number; total: number; dueno: string; se_lo_debes: number; fiado?: number; por_confirmar?: number }>("/sales/retail/por-asignar/asignar", { ids, dueno_id: dueno.id });
       avisar(`🕒 ${r.asignadas} venta(s) asignadas a ${r.dueno} (${money(r.total)})` + (r.se_lo_debes > 0 ? ` · le debes ${money(r.se_lo_debes)}` : "") +
+        ((r.por_confirmar ?? 0) > 0.005 ? ` · ⏳ ${money(r.por_confirmar ?? 0)} por confirmar en Por Cobrar de ${r.dueno}` : "") +
         ((r.fiado ?? 0) > 0.005 ? ` · fiado ${money(r.fiado ?? 0)}: ahora lo deben a ${r.dueno} (Por Cobrar)` : ""), "success");
       setMarcadas([]);
       await cargar();
@@ -72,9 +76,9 @@ export function VentasPorAsignar({ accionistas, activoId, recargar, avisar, onCa
 
   // Fiada sin abono: no tiene ingreso en Caja que anular, se anula aquí (administrador).
   async function anular(v: Venta) {
-    if (!(await confirmar(`¿Anular la venta fiada de ${v.product_name} a ${v.customer_name ?? "cliente"} por ${money(v.total)}?
+    if (!(await confirmar(`¿Anular la venta de ${v.product_name} a ${v.customer_name ?? "cliente"} por ${money(v.total)}?
 
-No pagó nada, así que no hay nada en la caja.`))) return;
+No entró a la caja, así que no hay nada que devolver.`))) return;
     setBusy(true);
     try {
       await apiPost(`/sales/retail/por-asignar/${v.id}/anular`, {});

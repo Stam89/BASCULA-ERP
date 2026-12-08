@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · ⏳ TODA venta va a Por Cobrar del dueño del arroz «por confirmar» — PUBLICADO
+- Dueño: «que todas las ventas vayan directo a CxC del socio; el encargado le da de baja si ya pagó y a dónde entró». Respuestas: «Todas» y «Queda por confirmar».
+- Al vender NO entra plata a ninguna caja: venta detalle (contado, en parte, «la recibió el dueño», arroz de otro socio), «Decidir después» (al asignar) y despacho de pedidos (efectivo, transferencia, cheque, tarjeta, parte). La venta nace CREDIT del dueño y su AR queda `por_confirmar` (EFECTIVO/TRANSFER/CHECK/MIXTO) con lo que dijo el cajero: `pc_efectivo`, `pc_banco`, `pc_caja_id`, `pc_dia` (migración 20261168). Fiado, a su cuenta y fomento siguen igual.
+- `services/venta-por-confirmar.ts`: `dejarPorConfirmar`, `confirmarPagoDeVenta` (un `cobrarCuentasEnGrupo` por medio; caja del receptor —por defecto el socio de `pc_caja_id`—; si es otro socio = COBRO_POR_SOCIO + deuda entre socios; fecha = `pc_dia` si la caja ya estaba abierta, si no hoy con aviso). Rutas: `GET /receivable/por-confirmar` ({ventas, socios}), `POST /:id/confirmar-pago` {efectivo, banco, recibido_por?, fecha?}, `POST /:id/no-llego` (📝 No pagó). Anular venta sin caja: `POST /cash/dia/ventas/:id/anular` (clave; no si es de pedido o ya tiene cobros).
+- Pantalla: `VentasPorConfirmar.tsx` en Caja (reemplaza «📲 Transferencias por confirmar») y arriba de Por Cobrar: ✅ Pagó (💵/🏦, ¿a qué caja entró?, día) · 📝 No pagó · 🗑️. Hoja del día: filas «⏳ por confirmar en Por Cobrar» (sin_gaveta `confirmar`), `por_confirmar {efectivo, banco, n}` para la pista del cuadre; el renglón de la hoja se guarda aunque no mueva la gaveta. Despacho ya no exige caja abierta.
+- Probado en la copia: contado/banco/parte/de la Matriz/por asignar/3 pedidos → 0 movimientos de caja; confirmar 15 de 20 (queda 5 por cobrar), confirmar en caja de otro socio (2 COBRO_POR_SOCIO + CxP), no pagó, anular (venta/AR CANCELLED, inventario devuelto), anular ya cobrada → 409. vitest 319/319.
+
 ## ▶ 08/12 · 📒 Caja de cada socio igual a la de CEYRO + 💵/🏦/📊 y 🔄 Traslado — PUBLICADO (fases 1 y 2)
 - Dueño: «la caja de ROVINSON igual a CEYRO». La «📒 Hoja del día» (`CajaDia.tsx`) se monta en TODAS las cajas (App.tsx: `cajaDelDia` ya no exige Matriz; el prop `matriz` = dueño de la caja). Saldos 100% aparte por caja.
 - En caja de socio: nómina/máquina/socio (`SOLO_MATRIZ` en `cajaDiaGuardar.ts`) pasan a «otro»; la venta detalle sale del inventario del socio (sin «Decidir después»). 🚜 Egreso transporte desde un socio: `gasto-transporte.ts` acepta SOCIO (crea su `campo_clientes` tipo 'piladora') → Transporte le queda debiendo al socio. `caja-dia.ts` ruta: contexto transporte/operadores para todas.

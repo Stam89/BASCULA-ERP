@@ -55,6 +55,12 @@ export async function cerrarRenglon(client: PoolClient, ctx: ContextoRenglon): P
      UNION ALL SELECT 'fomento_entregas', id::text FROM fomento_entregas WHERE created_at = now()
      UNION ALL SELECT 'fomento_pagos', id::text FROM fomento_pagos WHERE created_at = now()`
   )).rows as Array<{ t: string; id: string }>;
+  // ⏳ Venta que dijo que pagó (2026-12-08): no movió la gaveta, queda por confirmar en Por Cobrar del dueño del arroz.
+  const porConfirmar = (await client.query(
+    `SELECT 1 FROM accounts_receivable WHERE created_at = now() AND por_confirmar IS NOT NULL
+     UNION ALL SELECT 1 FROM ventas_detalle_por_asignar WHERE created_at = now() AND cash_movement_id IS NULL AND COALESCE(pagado, total) > 0.005
+     LIMIT 1`
+  )).rowCount;
   if (renglon.fecha !== hoyEc()) {
     for (const tabla of CON_CREATED_AT) await client.query(`UPDATE ${tabla} SET created_at = ${EN_ESE_DIA} WHERE created_at = now()`, [renglon.fecha]);
     await client.query(`UPDATE farmer_advances SET issued_at = ${EN_ESE_DIA} WHERE issued_at = now()`, [renglon.fecha]);
@@ -63,12 +69,13 @@ export async function cerrarRenglon(client: PoolClient, ctx: ContextoRenglon): P
   }
   // Un renglón que mueve la gaveta solo existe si de verdad movió algo.
   const movio = (await client.query("SELECT 1 FROM cash_movements WHERE renglon_id = $1 LIMIT 1", [renglon.id])).rowCount;
-  if (!movio && renglon.sin_gaveta === "") return;
+  if (!movio && renglon.sin_gaveta === "" && !porConfirmar) return;
+  const sinGaveta = !movio && renglon.sin_gaveta === "" ? "confirmar" : renglon.sin_gaveta;
   await client.query(
     `INSERT INTO caja_renglones (id, cash_register_id, accionista_id, fecha, bloque, quien, detalle, monto, sin_gaveta, flujo, datos, reportar, created_by)
      SELECT $1, r.id, r.accionista_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 FROM cash_registers r WHERE r.id = $2
      ON CONFLICT (id) DO NOTHING`,
-    [renglon.id, renglon.caja, renglon.fecha, renglon.bloque, renglon.quien, renglon.detalle, renglon.monto, renglon.sin_gaveta, renglon.flujo,
+    [renglon.id, renglon.caja, renglon.fecha, renglon.bloque, renglon.quien, renglon.detalle, renglon.monto, sinGaveta, renglon.flujo,
      JSON.stringify({ ...renglon.datos, refs }), renglon.reportar?.trim() || null, userId]
   );
 }

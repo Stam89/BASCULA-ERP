@@ -24,6 +24,8 @@ type Dia = {
   banco: { anterior: number; entro: number; salio: number; traslado_entra: number; traslado_sale: number; disponible: number } | null;
   conteo: { lineas: string[]; apartado: string; contado: number; diferencia: number } | null;
   por_reportar: Array<{ id: string; fecha: string; quien: string; detalle: string; monto: number; reportar: string }>;
+  /** ⏳ Lo que el cajero dijo que cobró ese día y nadie confirma todavía (no está en la gaveta). */
+  por_confirmar?: { efectivo: number; banco: number; n: number };
 };
 /** Lo que se escribe arriba: un bloque de la hoja o un 🔄 traslado efectivo ↔ banco (se guarda como renglón INGRESO o EGRESO). */
 type Tipo = Bloque | "TRASLADO";
@@ -50,7 +52,7 @@ const ICONO: Record<string, string> = { venta: "🛒 venta", cobro: "📥 cobro"
 const CAT_TRANSPORTE: Array<[string, string]> = [["DIESEL", "Diésel"], ["GASOLINA", "Gasolina"], ["VIATICOS", "Viáticos"], ["REPARACION_MANT", "Reparación / repuesto"], ["MATRICULACION", "Matriculación"], ["OTROS", "Otros"]];
 // fiado y dueno: ventas detalle hechas en otra pantalla (Caja › Venta detalle) que no movieron la gaveta.
 const FUERA: Record<string, string> = { banco: "🏦 por el banco", credito: "📝 a crédito", socio: "🤝 lo pagó un socio", cuenta: "📝 a cuenta",
-  fiado: "📝 fiado", dueno: "💵 la plata la recibió el dueño en su caja" };
+  fiado: "📝 fiado", dueno: "💵 la plata la recibió el dueño en su caja", confirmar: "⏳ por confirmar en Por Cobrar" };
 const vacio = (): Borrador => ({ q: "", d: "", m: "", pago: "" });
 const larga = (f: string) => { const t = new Date(`${f}T12:00:00`).toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long" }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const corta = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
@@ -617,7 +619,13 @@ function Conteo({ dia, puede, onGuardar }: { dia: Dia; puede: boolean; onGuardar
         <div className="cjd-va"><span>Físico</span><b>{money(fisico)}</b></div>
         <div className="cjd-va"><span>Saldo disponible</span><b>{money(dia.totales.disponible)}</b></div>
         <div className={`cjd-dif ${Math.abs(dif) < 0.005 ? "ok" : dif < 0 ? "falta" : "sobra"}`}><span>{Math.abs(dif) < 0.005 ? "✓ Cuadra" : dif < 0 ? "Faltante" : "Sobrante"}</span><b>{money(Math.abs(dif))}</b></div>
+        {(dia.por_confirmar?.efectivo ?? 0) > 0.005 && dif > 0.005 && (
+          <p className="muted">⏳ Hay {money(dia.por_confirmar?.efectivo ?? 0)} en efectivo de ventas de este día que dijeron que pagaron y todavía no se confirman: si esa plata está en la gaveta, confírmala en «⏳ Ventas por confirmar» (Caja o Por Cobrar).</p>
+        )}
       </>}
+      {!hay && (dia.por_confirmar?.n ?? 0) > 0 && (
+        <p className="muted">⏳ {dia.por_confirmar?.n} venta(s) de este día por confirmar ({money(dia.por_confirmar?.efectivo ?? 0)} 💵{(dia.por_confirmar?.banco ?? 0) > 0.005 ? ` · ${money(dia.por_confirmar?.banco ?? 0)} 🏦` : ""}): no suman a la gaveta hasta que el encargado las confirme.</p>
+      )}
       {puede && <button type="button" className="cjd-btn" disabled={!hay || busy} onClick={() => { setBusy(true); onGuardar(lineas.map((x) => x.trim()).filter(Boolean), apartado.trim()).finally(() => setBusy(false)); }}>Anotar el conteo</button>}
       <p className="muted">Queda anotado, pero no mueve el saldo: mañana se arranca con {money(dia.totales.disponible)}.</p>
     </div>

@@ -256,16 +256,43 @@ async function anularSinGaveta(client: PoolClient, r: Renglon, motivo: string): 
     if (n.rowCount !== porAsignar.length) throw new ApiError(409, "Esa venta ya se asignó a su dueño: se anula en Ventas.");
   }
   for (const id of de("fomento_entregas")) await quitarDeFomento(client, { reference_type: "fomento_entregas", reference_id: id });
-  for (const id of de("sales")) {
-    const cxc = (await client.query("SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' FOR UPDATE", [id])).rows;
-    if (cxc.some((x) => x.balance < x.amount - 0.005)) throw new ApiError(409, "Esa venta fiada ya tiene abonos: anula primero esos cobros.");
-    await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0, description = description || $2 WHERE sale_id = $1 AND status <> 'CANCELLED'", [id, ` · ANULADO: ${motivo}`]);
-    await client.query("DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT'", [id]);
-    await client.query("UPDATE sales SET sale_status = 'CANCELLED' WHERE id = $1", [id]);
-    await revertCuadrillaDespachoVentaEntry(client, String(id)); // estibada de la venta detalle
-  }
+  for (const id of de("sales")) await anularVentaSinCaja(client, id, motivo);
   if (!refs.length) throw new ApiError(409, "Ese renglón no dejó nada en la caja: se anula en el módulo donde quedó (Transporte o Cuentas).");
 }
+
+/** Anula una venta que no movió ninguna caja (fiada o ⏳ por confirmar): su cuenta, su salida de inventario y su estibada. */
+async function anularVentaSinCaja(client: PoolClient, id: string, motivo: string): Promise<void> {
+  const cxc = (await client.query("SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' FOR UPDATE", [id])).rows;
+  if (cxc.some((x) => x.balance < x.amount - 0.005)) throw new ApiError(409, "Esa venta ya tiene cobros confirmados: anula primero esos cobros en Caja.");
+  await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0, por_confirmar = NULL, description = description || $2 WHERE sale_id = $1 AND status <> 'CANCELLED'", [id, ` · ANULADO: ${motivo}`]);
+  await client.query("DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT'", [id]);
+  await client.query("UPDATE sales SET sale_status = 'CANCELLED' WHERE id = $1", [id]);
+  await revertCuadrillaDespachoVentaEntry(client, String(id)); // estibada de la venta detalle
+}
+
+// 🗑️ Anular una venta detalle que no movió la caja (⏳ por confirmar o fiada) desde la hoja o desde «Ventas por confirmar»
+// (pedido del dueño 2026-12-08: ahora ninguna venta entra a la gaveta, así que ya no se anula anulando su ingreso).
+cajaDiaRouter.post("/ventas/:id/anular", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  const body = z.object({ motivo: z.string().trim().min(3).max(300) }).parse(req.body);
+  const out = await inTransaction(async (client) => {
+    const v = (await client.query(
+      `SELECT s.id, s.sale_number, s.sale_status, s.accionista_id, cr.accionista_id AS caja_de,
+              EXISTS (SELECT 1 FROM sales_orders o WHERE o.sale_id = s.id) AS de_pedido,
+              EXISTS (SELECT 1 FROM cash_movements m WHERE m.reference_type = 'sales' AND m.reference_id = s.id AND m.reversed_at IS NULL AND m.reversal_of IS NULL) AS con_caja
+         FROM sales s LEFT JOIN cash_registers cr ON cr.id = s.caja_origen_id WHERE s.id = $1 FOR UPDATE OF s`,
+      [req.params.id]
+    )).rows[0];
+    if (!v || (v.accionista_id !== accionistaId && v.caja_de !== accionistaId)) throw new ApiError(404, "Esa venta no existe o es de otro socio.");
+    if (v.sale_status === "CANCELLED") throw new ApiError(409, "Esa venta ya está anulada.");
+    if (v.de_pedido) throw new ApiError(409, "Esa venta salió de un pedido: se anula desde el pedido (anular el despacho).");
+    if (v.con_caja) throw new ApiError(409, "Esa venta entró a la caja: anula su ingreso en Caja.");
+    await anularVentaSinCaja(client, v.id, body.motivo);
+    res.locals.auditResumen = `Anuló la venta ${v.sale_number ?? ""} (sin caja): ${body.motivo}`;
+    return { ok: true, sale_number: v.sale_number };
+  });
+  res.json(out);
+}));
 
 // ── Apodos que aprende la hoja ──────────────────────────────────────────────
 cajaDiaRouter.post("/apodos", asyncRoute(async (req, res) => {

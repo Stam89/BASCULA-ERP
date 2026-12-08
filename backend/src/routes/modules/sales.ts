@@ -20,6 +20,8 @@ import { cambiarClienteDeVenta } from "../../services/corregir-ingreso.js";
 import { registrarAnticipo } from "../../services/anticipo.js";
 import { resolveGlobalFarmer } from "./fomentos.js";
 import { upsertEstibadaVentaDetalle } from "./cuadrilla.js";
+import { dejarPorConfirmar, reclamoDelCajero, textoReclamo } from "../../services/venta-por-confirmar.js";
+import { hoyEc } from "../../utils/fechas.js";
 
 export const salesRouter = Router();
 
@@ -164,7 +166,7 @@ const itemsDe = (ls: LineaDetalle[]) => ls.map((l) => ({ product_id: l.product_i
 // 📋 Venta detalle cuya plata no entra (toda) a la caja donde se anotó: fiada (lo que pagó al llevarla ya es otra fila),
 // a su cuenta, o la cobró el dueño del arroz. Igual se ve en la hoja de esa sesión, sin mover el saldo
 // (GET /cash/registers/:id/sin-caja). Pedido del dueño 2026-12-07: «no me aparecen los movimientos de las ventas a detalle».
-type VentaEnHoja = "FIADO" | "DUENO" | "AGRICULTOR" | "FOMENTO";
+type VentaEnHoja = "FIADO" | "DUENO" | "AGRICULTOR" | "FOMENTO" | "POR_CONFIRMAR";
 async function verEnHojaDeCaja(client: PoolClient, saleId: string, cajaId: string, tipo: VentaEnHoja, pagadoAlVender: number | null = null) {
   await client.query(
     "UPDATE sales SET caja_origen_id = $2, venta_a_cuenta = $3, pagado_al_vender = $4 WHERE id = $1",
@@ -274,11 +276,13 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
   return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, a_cuenta: { ...destino, total, de: duenoNombre, ...(fomentoNuevo ? { fomento_nuevo: true } : {}), ...(otroSocio ? { fomento_de: otroSocio } : {}) }, ...(dueno ? { dueno: duenoNombre, se_lo_debes: 0 } : {}) };
 }
 
-// 📝 Venta detalle FIADA (toda o en parte): la venta es del dueño del arroz (esta caja o el socio elegido) y queda
-// a crédito a nombre de la persona; lo que pagó ahora se cobra con el mismo camino de Por Cobrar (si el arroz es de
-// otro socio, el dinero entra a esta caja como cobro recibido por él y esta caja se lo debe).
+// 📝 Venta detalle A CRÉDITO del dueño del arroz (esta caja o el socio elegido), a nombre de la persona.
+// ⏳ Pedido del dueño 2026-12-08: TODA venta con plata (contado, en parte, la cobró el dueño, la cobró otra caja) nace
+// así y lo que el cajero dijo que pagó queda «por confirmar» en Por Cobrar del dueño: no entra a ninguna gaveta hasta que
+// el encargado confirme «✅ Pagó · entró a la caja de ___» (services/venta-por-confirmar.ts). Pagado 0 = fiado de siempre.
 async function ventaDetalleFiada(
-  client: PoolClient, req: AuthenticatedRequest, body: RetailBody, dueno: string | null, lineas: LineaDetalle[]
+  client: PoolClient, req: AuthenticatedRequest, body: RetailBody, dueno: string | null, lineas: LineaDetalle[],
+  o: { pagado: number; dia: string; cajaReclamo: string | null; recibio?: string | null }
 ) {
   const nombres = nombresDe(lineas);
   const accionistaId = req.accionistaId;
@@ -287,41 +291,49 @@ async function ventaDetalleFiada(
   const duenoNombre = (await client.query("SELECT name FROM accionistas WHERE id = $1", [duenoId])).rows[0]?.name ?? "el socio";
   const cajero = (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "la Matriz";
   const cliente = await resolverClienteVentaDetalle(client, body.buyer, duenoId);
+  const totalLineas = round2(lineas.reduce((t, l) => t + l.total, 0));
+  const pagado = round2(Math.min(o.pagado, totalLineas));
+  const contado = pagado >= totalLineas - 0.005;
   const venta = await crearVenta(client, duenoId, {
     customer_id: cliente.id,
     payment_method: "CREDIT",
     sack_weight_lb: 100,
-    description: `Venta detalle ${nombres} · ${cliente.full_name} (fiado${dueno ? `, vendió ${cajero}` : ""})`,
+    description: `Venta detalle ${nombres} · ${cliente.full_name} (${pagado > 0.005 ? (contado ? "pagó: por confirmar" : "pagó una parte: por confirmar") : "fiado"}${dueno ? `, vendió ${cajero}` : ""})`,
     items: itemsDe(lineas)
   }, { permitirNegativo: true });
   const total = round2(Number(venta.total_amount));
-  const pagado = round2(Math.min(Number(body.pagado ?? 0), total));
-  await verEnHojaDeCaja(client, venta.id, body.cash_register_id, "FIADO", pagado);
+  await verEnHojaDeCaja(client, venta.id, body.cash_register_id, pagado > 0.005 ? "POR_CONFIRMAR" : "FIADO", pagado);
+  let porConfirmar: { efectivo: number; banco: number; caja: string | null } | null = null;
   if (pagado > 0.005) {
-    // Efectivo o banco del abono (el disparador de caja lo toma de aquí).
-    if (body.medio) await client.query("SELECT set_config('app.medio_pago', $1, true)", [body.medio]);
     const cxc = (await client.query("SELECT id FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' ORDER BY created_at LIMIT 1", [venta.id])).rows[0];
-    if (!cxc) throw new ApiError(500, "No se creó la cuenta por cobrar de la venta fiada.");
-    await cobrarCuentasEnGrupo(client, { accionistaId: duenoId, user: req.user } as AuthenticatedRequest, {
-      receivable_ids: [cxc.id], amount: pagado,
-      ...(dueno ? { recibido_por: accionistaId, medio_pago: body.medio ?? "EFECTIVO" } : { cash_register_id: body.cash_register_id }),
-      concepto: `Abono al comprar ${nombres}`
+    if (!cxc) throw new ApiError(500, "No se creó la cuenta por cobrar de la venta.");
+    const caja = o.cajaReclamo ? (await client.query("SELECT tipo FROM cash_registers WHERE id = $1", [o.cajaReclamo])).rows[0] : null;
+    const r = reclamoDelCajero({ pagado, banco: body.pago_banco ?? null, medio: caja?.tipo === "BANCO" ? "BANCO" : body.medio ?? null });
+    const cajaNombre = o.cajaReclamo
+      ? (await client.query("SELECT a.name FROM cash_registers c JOIN accionistas a ON a.id = c.accionista_id WHERE c.id = $1", [o.cajaReclamo])).rows[0]?.name ?? null
+      : null;
+    await dejarPorConfirmar(client, {
+      arId: cxc.id, efectivo: r.efectivo, banco: r.banco, cajaId: o.cajaReclamo, dia: o.dia,
+      nota: ` · ⏳ el cajero (${cajero}) dijo: ${textoReclamo(r.efectivo, r.banco)}${o.recibio ? `, la recibió ${o.recibio}` : cajaNombre ? ` en la caja de ${cajaNombre}` : ""}`
     });
+    porConfirmar = { ...r, caja: o.recibio ?? cajaNombre };
   }
   const debe = round2(total - pagado);
-  if (dueno) {
+  if (duenoId && duenoId !== accionistaId || pagado > 0.005) {
     await notificar(client, {
-      accionistaId: dueno, tipo: "COBRO",
-      titulo: `${cajero} vendió arroz tuyo fiado`,
-      mensaje: `${cajero} vendió ${nombres} a ${cliente.full_name} por ${dinero(total)}. Salió de tu inventario; ${cliente.full_name} te debe ${dinero(debe)} (Por Cobrar).` +
-        (pagado > 0.005 ? ` Pagó ${dinero(pagado)} que recibió ${cajero} (te lo debe).` : ""),
+      accionistaId: duenoId!, tipo: "COBRO",
+      titulo: pagado > 0.005 ? `⏳ Venta por confirmar: ${cliente.full_name}` : `${cajero} vendió arroz tuyo fiado`,
+      mensaje: `${cajero} vendió ${nombres} a ${cliente.full_name} por ${dinero(total)}. Salió de tu inventario y quedó en tu Por Cobrar.` +
+        (pagado > 0.005 ? ` Dijo que pagó ${dinero(pagado)}${porConfirmar?.caja ? ` (${porConfirmar.caja})` : ""}: confírmalo en «⏳ Ventas por confirmar» cuando veas la plata.` : "") +
+        (debe > 0.005 ? ` Fiado: ${dinero(debe)}.` : ""),
       monto: total, referenciaTipo: "sales", referenciaId: venta.id
     });
   }
   return {
     ...venta, customer_id: cliente.id, customer_name: cliente.full_name,
-    ...(dueno ? { dueno: duenoNombre, se_lo_debes: pagado } : {}),
-    credito: { pagado, debe, de: duenoNombre }
+    ...(dueno ? { dueno: duenoNombre, se_lo_debes: 0 } : {}),
+    ...(debe > 0.005 ? { credito: { pagado, debe, de: duenoNombre } } : {}),
+    ...(porConfirmar ? { por_confirmar: { ...porConfirmar, total: pagado, de: duenoNombre } } : {})
   };
 }
 
@@ -332,7 +344,9 @@ async function ventaDetallePorAsignar(client: PoolClient, req: AuthenticatedRequ
   await exigirCajaAbiertaDelAccionista(client, body.cash_register_id, accionistaId);
   const cliente = await resolverClienteVentaDetalle(client, body.buyer, accionistaId);
   const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1", [body.cash_register_id])).rows[0];
-  const medio = caja?.tipo === "BANCO" ? "BANCO" : caja?.tipo === "MIXTO" ? (body.medio ?? "EFECTIVO") : "EFECTIVO";
+  const medio = caja?.tipo === "BANCO" ? "BANCO" : (body.medio ?? "EFECTIVO");
+  // 💵🏦 Parte por transferencia: se reparte entre los productos como lo pagado.
+  let bancoPorRepartir = round2(Number(body.pago_banco ?? 0));
   const totalVenta = round2(lineas.reduce((t, l) => t + l.total, 0));
   // 📝 Fiada (2026-10-22): lo pagado se reparte entre los productos según su valor (la última línea lleva el resto).
   let porRepartir = fiada ? round2(Math.min(Number(body.pagado ?? 0), totalVenta)) : totalVenta;
@@ -343,21 +357,15 @@ async function ventaDetallePorAsignar(client: PoolClient, req: AuthenticatedRequ
     const pagadoLinea = !fiada ? l.total
       : i === lineas.length - 1 ? porRepartir : round2(Math.min(porRepartir, (Number(body.pagado ?? 0) * l.total) / totalVenta));
     porRepartir = round2(porRepartir - pagadoLinea);
+    const bancoLinea = i === lineas.length - 1 ? Math.min(bancoPorRepartir, pagadoLinea) : round2(Math.min(bancoPorRepartir, pagadoLinea));
+    bancoPorRepartir = round2(bancoPorRepartir - bancoLinea);
+    // ⏳ 2026-12-08: la plata ya no entra a la caja aquí: al asignarla queda «por confirmar» en Por Cobrar del dueño.
     const id = (await client.query(
-      `INSERT INTO ventas_detalle_por_asignar (accionista_id, cash_register_id, product_id, warehouse_id, product_name, quantity_qq, unit_price_qq, total, libras, customer_id, customer_name, created_by, pagado)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+      `INSERT INTO ventas_detalle_por_asignar (accionista_id, cash_register_id, product_id, warehouse_id, product_name, quantity_qq, unit_price_qq, total, libras, customer_id, customer_name, created_by, pagado, pc_medio, pc_banco)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
       [accionistaId, body.cash_register_id, l.product_id, l.warehouse_id, l.product_name, l.quantity_qq, l.unit_price_qq, l.total,
-       round2(l.quantity_qq * QQ_TO_LB), cliente.id, cliente.full_name, req.user?.id ?? null, fiada ? pagadoLinea : null]
+       round2(l.quantity_qq * QQ_TO_LB), cliente.id, cliente.full_name, req.user?.id ?? null, pagadoLinea, medio, bancoLinea > 0.005 ? bancoLinea : null]
     )).rows[0].id as string;
-    if (pagadoLinea > 0.005) {
-      const mov = (await client.query(
-        `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, medio, created_by)
-         VALUES ($1, 'INCOME', 'VENTA_DETALLE_POR_ASIGNAR', 'venta_detalle_por_asignar', $2, $3, $4, $5, $6) RETURNING id`,
-        [body.cash_register_id, id, pagadoLinea,
-         `Venta detalle por asignar: ${l.product_name} · ${cliente.full_name}${fiada ? ` (abono; debe ${dinero(round2(l.total - pagadoLinea))})` : ""}`, medio, req.user?.id ?? null]
-      )).rows[0].id as string;
-      await client.query("UPDATE ventas_detalle_por_asignar SET cash_movement_id = $2 WHERE id = $1", [id, mov]);
-    }
     ids.push(id);
     total = round2(total + l.total);
   }
@@ -417,18 +425,22 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
     let total = 0;
     let cobrado = 0;
     let fiado = 0;
+    let porConfirmar = 0;
     for (const v of filas) {
       if (v.asignado_at || v.anulado_at || v.reversed_at) throw new ApiError(409, "Alguna venta ya se asignó o se anuló. Refresca la pantalla.");
       const fecha = new Date(v.created_at).toLocaleDateString("es-EC", { timeZone: "America/Guayaquil" });
       // 📝 Fiada: la venta del dueño nace A CRÉDITO a nombre del cliente y lo que pagó (ya en la caja) se le abona.
       const esFiada = v.pagado != null && Number(v.pagado) < Number(v.total) - 0.005;
+      // ⏳ 2026-12-08: sin ingreso en caja (las de ahora) = a crédito del dueño y lo pagado por confirmar.
+      const sinCaja = !v.cash_movement_id;
+      const aCredito = esFiada || sinCaja;
       let venta;
       try {
         venta = await crearVenta(client, dueno.id, {
           customer_id: v.customer_id,
-          payment_method: esFiada ? "CREDIT" : "CASH",
+          payment_method: aCredito ? "CREDIT" : "CASH",
           sack_weight_lb: 100,
-          description: `Venta detalle ${v.product_name} · ${v.customer_name ?? "cliente"} (del ${fecha}${esFiada ? ", fiado" : ""}${esPropia ? "" : `, cobró ${cajero}`})`,
+          description: `Venta detalle ${v.product_name} · ${v.customer_name ?? "cliente"} (del ${fecha}${sinCaja ? (Number(v.pagado ?? v.total) > 0.005 ? ", pagó: por confirmar" : ", fiado") : esFiada ? ", fiado" : ""}${esPropia ? "" : `, vendió ${cajero}`})`,
           items: [{ product_id: v.product_id, warehouse_id: v.warehouse_id, quantity: Number(v.quantity_qq), unit_price: Number(v.unit_price_qq) }]
         }, { permitirNegativo: true }); // el arroz ya se entregó: si al dueño no le alcanza, queda en negativo (pedido del dueño 2026-11-10)
       } catch (e) {
@@ -450,7 +462,22 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
         [venta.id, v.created_at, dueno.id]
       );
       const monto = esFiada ? round2(Number(v.pagado)) : round2(Number(v.total));
-      if (esFiada) {
+      if (sinCaja) {
+        const reclamo = round2(Number(v.pagado ?? v.total));
+        fiado = round2(fiado + Number(v.total) - reclamo);
+        await verEnHojaDeCaja(client, venta.id, v.cash_register_id, reclamo > 0.005 ? "POR_CONFIRMAR" : "FIADO", reclamo);
+        if (reclamo > 0.005) {
+          const cxc = (await client.query("SELECT id FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' ORDER BY created_at LIMIT 1", [venta.id])).rows[0];
+          if (!cxc) throw new ApiError(500, "No se creó la cuenta por cobrar de la venta.");
+          const r = reclamoDelCajero({ pagado: reclamo, banco: v.pc_banco == null ? null : Number(v.pc_banco), medio: v.pc_medio });
+          const dia = new Date(v.created_at).toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
+          await dejarPorConfirmar(client, {
+            arId: cxc.id, efectivo: r.efectivo, banco: r.banco, cajaId: v.cash_register_id, dia,
+            nota: ` · ⏳ el cajero (${cajero}) dijo: ${textoReclamo(r.efectivo, r.banco)}`
+          });
+          porConfirmar = round2(porConfirmar + reclamo);
+        }
+      } else if (esFiada) {
         fiado = round2(fiado + Number(v.total) - monto);
         // Lo que quedó debiendo se sigue viendo en la hoja de la caja donde se anotó.
         await verEnHojaDeCaja(client, venta.id, v.cash_register_id, "FIADO", monto);
@@ -481,7 +508,7 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
            esPropia ? `Venta detalle ${v.product_name} · ${v.customer_name ?? "cliente"}` : `Venta detalle de ${dueno.name}: ${v.product_name} · ${v.customer_name ?? "cliente"} (se lo debes)`]
         );
       }
-      if (!esPropia && monto > 0.005 && v.cash_movement_id) {
+      if (!esPropia && !sinCaja && monto > 0.005 && v.cash_movement_id) {
         await client.query(
           `INSERT INTO accounts_receivable (accionista_id, reference_type, reference_id, description, amount, balance, status)
            VALUES ($1, 'cobro_por_socio', $2, $3, $4, $4, 'CONFIRMED')`,
@@ -498,7 +525,7 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
         [v.id, dueno.id, venta.id, r.user?.id ?? null]
       );
       total = round2(total + Number(v.total));
-      cobrado = round2(cobrado + monto);
+      if (!sinCaja) cobrado = round2(cobrado + monto);
     }
     if (!esPropia) {
       await notificar(client, {
@@ -506,11 +533,12 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
         titulo: `${cajero} te asignó ventas al detalle`,
         mensaje: `${cajero} te asignó ${filas.length} venta(s) al detalle por ${dinero(total)}. Salieron de tu inventario` +
           (cobrado > 0.005 ? ` y ${cajero} te debe lo que cobró, ${dinero(cobrado)} (Por Cobrar)` : "") +
+          (porConfirmar > 0.005 ? `. ${dinero(porConfirmar)} que dijeron que pagaron quedaron «⏳ por confirmar» en tu Por Cobrar: confírmalos cuando veas la plata` : "") +
           (fiado > 0.005 ? `. Quedaron fiados ${dinero(fiado)}: los clientes te los deben a ti (Por Cobrar)` : "") + ".",
         monto: total, referenciaTipo: "ventas_detalle_por_asignar", referenciaId: filas[0].id
       });
     }
-    return { asignadas: filas.length, total, dueno: dueno.name, se_lo_debes: esPropia ? 0 : cobrado, fiado };
+    return { asignadas: filas.length, total, dueno: dueno.name, se_lo_debes: esPropia ? 0 : cobrado, fiado, por_confirmar: porConfirmar };
   });
   res.json(out);
 }));
@@ -588,11 +616,9 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
     body.medio = "EFECTIVO"; // todo entra primero en efectivo; luego la parte del banco pasa al banco
   }
   const result = await inTransaction(async (client) => {
-    // La caja donde entra la plata: esta, o la del dueño del arroz si la recibió él.
-    const cajaCobro = body.cobra_dueno && dueno ? await cajaAbiertaDelSocio(client, req as AuthenticatedRequest, dueno) : body.cash_register_id;
-    const fechaVenta = await fechaValidaDeCaja(client, cajaCobro, body.fecha);
-    if (pagoBanco > 0) await prepararCajaParaTransferencia(client, cajaCobro);
-    const hecha = await ventaDetalleSegunPago(client, cajaCobro);
+    // ⏳ 2026-12-08: ya no entra plata a ninguna caja al vender; la fecha se valida contra la caja donde se anota.
+    const fechaVenta = await fechaValidaDeCaja(client, body.cash_register_id, body.fecha);
+    const hecha = await ventaDetalleSegunPago(client, fechaVenta ?? hoyEc());
     if (body.embarco === "CUADRILLA" || body.embarco === "ESTIBADOR") {
       if (body.embarco === "ESTIBADOR" && !body.estibador?.trim()) throw new ApiError(400, "¿Qué estibador lo embarcó? Escribe su nombre.");
       await upsertEstibadaVentaDetalle(client, {
@@ -602,10 +628,9 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
         accionista_id: dueno ?? accionistaId
       });
     }
-    if (pagoBanco > 0) await pasarParteAlBanco(client, cajaCobro, pagoBanco, hecha, req as AuthenticatedRequest);
-    // Otro día: el dinero, la venta y su salida de inventario quedan en ese día.
+    // Otro día: la venta y su salida de inventario quedan en ese día.
     if (fechaVenta) {
-      await fecharMovimientosDeCaja(client, cajaCobro, fechaVenta);
+      await fecharMovimientosDeCaja(client, body.cash_register_id, fechaVenta);
       const dia = "($2::date + (now() AT TIME ZONE 'America/Guayaquil')::time) AT TIME ZONE 'America/Guayaquil'";
       await client.query(`UPDATE sales SET created_at = ${dia} WHERE id = $1 AND created_at = now()`, [hecha.id, fechaVenta]);
       await client.query(`UPDATE inventory_movements SET created_at = ${dia} WHERE reference_type = 'sales' AND reference_id = $1 AND created_at = now()`, [hecha.id, fechaVenta]);
@@ -615,139 +640,25 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
   });
   res.status(201).json(result);
 
-  async function ventaDetalleSegunPago(client: PoolClient, cajaCobro: string) {
+  async function ventaDetalleSegunPago(client: PoolClient, dia: string) {
     if (body.por_asignar) return await ventaDetallePorAsignar(client, req as AuthenticatedRequest, body, lineas, aCredito);
     if (body.a_cuenta) return await ventaDetalleACuenta(client, req as AuthenticatedRequest, body, dueno, lineas);
-    if (aCredito) return await ventaDetalleFiada(client, req as AuthenticatedRequest, body, dueno, lineas);
-    const nombres = nombresDe(lineas);
-    if (dueno && body.cobra_dueno) {
-      // 💵 La recibió el dueño: venta normal suya, en su caja. Esta caja no cobra ni queda debiendo.
-      const socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1", [dueno])).rows[0];
-      const cajero = (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "la Matriz";
-      const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1", [cajaCobro])).rows[0];
-      const medio = caja?.tipo === "BANCO" ? "BANCO" : caja?.tipo === "MIXTO" ? (body.medio ?? "EFECTIVO") : "EFECTIVO";
-      const cliente = await resolverClienteVentaDetalle(client, body.buyer, dueno);
-      const venta = await crearVenta(client, dueno, {
-        customer_id: cliente.id,
-        cash_register_id: cajaCobro,
-        payment_method: medio === "BANCO" ? "TRANSFER" : "CASH",
-        sack_weight_lb: 100,
-        medio,
-        description: `Venta detalle ${nombres} · ${cliente.full_name} (la plata la recibió ${socio?.name ?? "el dueño"}; la anotó ${cajero})`,
-        items: itemsDe(lineas)
-      }, { permitirNegativo: true });
-      // En la hoja de esta caja también, sin plata: entró a la caja del dueño.
-      await verEnHojaDeCaja(client, venta.id, body.cash_register_id, "DUENO");
-      await notificar(client, {
-        accionistaId: dueno, tipo: "PAGO",
-        titulo: `${cajero} anotó una venta tuya`,
-        mensaje: `${cajero} anotó la venta de ${nombres} a ${cliente.full_name} por ${dinero(Number(venta.total_amount))}: la plata la recibiste tú y entró a tu caja.`,
-        monto: Number(venta.total_amount), referenciaTipo: "sales", referenciaId: venta.id
-      });
-      return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, dueno: socio?.name, cobro_dueno: true };
-    }
-    if (dueno) {
-      await exigirCajaAbiertaDelAccionista(client, body.cash_register_id, accionistaId);
-      const socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1 AND is_active = true", [dueno])).rows[0];
+    // ⏳ Contado, en parte, la cobró el dueño o la cobró esta caja por otro socio: a crédito del dueño y lo pagado por confirmar.
+    const pagado = aCredito ? round2(Number(body.pagado ?? 0)) : totalVenta;
+    let cajaReclamo: string | null = body.cash_register_id;
+    let recibio: string | null = null;
+    if (body.cobra_dueno && dueno) {
+      const socio = (await client.query(
+        `SELECT a.name, (SELECT id FROM cash_registers WHERE accionista_id = a.id AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1) AS caja
+           FROM accionistas a WHERE a.id = $1 AND a.is_active = true`, [dueno]
+      )).rows[0];
       if (!socio) throw new ApiError(404, "El socio dueño del arroz no existe o está inactivo.");
-      const cajero = (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "la Matriz";
-      const cliente = await resolverClienteVentaDetalle(client, body.buyer, dueno);
-      // La venta y la salida de inventario son del DUEÑO (sin caja suya: el dinero no entró a su caja).
-      const venta = await crearVenta(client, dueno, {
-        customer_id: cliente.id,
-        payment_method: "CASH",
-        sack_weight_lb: 100,
-        description: `Venta detalle ${nombres} · ${cliente.full_name} (cobró ${cajero})`,
-        items: itemsDe(lineas)
-      }, { permitirNegativo: true });
-      const total = round2(Number(venta.total_amount));
-      const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1", [body.cash_register_id])).rows[0];
-      const medio = caja?.tipo === "BANCO" ? "BANCO" : caja?.tipo === "MIXTO" ? (body.medio ?? "EFECTIVO") : "EFECTIVO";
-      const mov = await client.query(
-        `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, medio)
-         VALUES ($1, 'INCOME', 'COBRO_POR_SOCIO', 'sales', $2, $3, $4, $5) RETURNING id`,
-        [body.cash_register_id, venta.id, total, `Venta detalle de ${socio.name}: ${nombres} · ${cliente.full_name} (se lo debes)`, medio]
-      );
-      const movId = mov.rows[0].id;
-      await client.query(
-        `INSERT INTO accounts_receivable (accionista_id, reference_type, reference_id, description, amount, balance, status)
-         VALUES ($1, 'cobro_por_socio', $2, $3, $4, $4, 'CONFIRMED')`,
-        [dueno, movId, `${cajero} cobró tu venta detalle: ${nombres} · ${cliente.full_name}`, total]
-      );
-      await client.query(
-        `INSERT INTO accounts_payable (accionista_id, reference_type, reference_id, description, amount, balance, status)
-         VALUES ($1, 'cobro_por_socio', $2, $3, $4, $4, 'CONFIRMED')`,
-        [accionistaId, movId, `Cobraste una venta detalle de ${socio.name}: ${nombres} · ${cliente.full_name}`, total]
-      );
-      await notificar(client, {
-        accionistaId: dueno, tipo: "PAGO",
-        titulo: `${cajero} vendió arroz tuyo`,
-        mensaje: `${cajero} vendió ${nombres} a ${cliente.full_name} por ${dinero(total)}. Salió de tu inventario y ${cajero} te lo debe (Por Cobrar).`,
-        monto: total, referenciaTipo: "sales", referenciaId: venta.id
-      });
-      return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name, dueno: socio.name, se_lo_debes: total };
+      cajaReclamo = socio.caja ?? null;
+      recibio = `el dueño (${socio.name})`;
     }
-    const cliente = await resolverClienteVentaDetalle(client, body.buyer, accionistaId);
-    const venta = await crearVenta(client, accionistaId, {
-      customer_id: cliente.id,
-      cash_register_id: body.cash_register_id,
-      payment_method: body.medio === "BANCO" ? "TRANSFER" : "CASH",
-      sack_weight_lb: 100,
-      medio: body.medio,
-      description: `Venta detalle ${nombres} · ${cliente.full_name}`,
-      items: itemsDe(lineas)
-    }, { permitirNegativo: true });
-    return { ...venta, customer_id: cliente.id, customer_name: cliente.full_name };
+    return await ventaDetalleFiada(client, req as AuthenticatedRequest, body, dueno, lineas, { pagado, dia, cajaReclamo, recibio });
   }
 }));
-
-// 💵 Caja abierta del socio dueño del arroz, cuando la plata la recibió él (el que anota necesita acceso a su cuenta).
-async function cajaAbiertaDelSocio(client: PoolClient, req: AuthenticatedRequest, socioId: string): Promise<string> {
-  const socio = (await client.query("SELECT id, name FROM accionistas WHERE id = $1 AND is_active = true", [socioId])).rows[0];
-  if (!socio) throw new ApiError(404, "El socio dueño del arroz no existe o está inactivo.");
-  if (req.user?.role_name !== "ADMINISTRADOR") {
-    const acceso = await client.query("SELECT 1 FROM user_accionistas WHERE user_id = $1 AND accionista_id = $2", [req.user?.id ?? null, socioId]);
-    if (!acceso.rowCount) throw new ApiError(403, `No tienes acceso a la caja de ${socio.name}: elige «Entró a esta caja» o pide al administrador.`);
-  }
-  const caja = (await client.query(
-    "SELECT id FROM cash_registers WHERE accionista_id = $1 AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1", [socioId]
-  )).rows[0];
-  if (!caja) throw new ApiError(409, `${socio.name} no tiene la caja abierta: ábrela para anotar la plata que recibió.`);
-  return String(caja.id);
-}
-
-// 💵🏦 Pago repartido: la caja tiene que llevar efectivo y banco. Una caja solo de efectivo pasa a mixta (como cuando
-// entra un cobro por transferencia); una caja solo de banco no recibe efectivo.
-async function prepararCajaParaTransferencia(client: PoolClient, cashRegisterId: string) {
-  const caja = (await client.query("SELECT tipo FROM cash_registers WHERE id = $1 FOR UPDATE", [cashRegisterId])).rows[0];
-  if (!caja) throw new ApiError(404, "Caja no disponible.");
-  if (caja.tipo === "BANCO") throw new ApiError(400, "Esta caja es solo de banco: no recibe la parte en efectivo.");
-  if (caja.tipo === "EFECTIVO") {
-    await client.query("UPDATE cash_movements SET medio = 'EFECTIVO' WHERE cash_register_id = $1 AND medio IS NULL", [cashRegisterId]);
-    await client.query(
-      `UPDATE cash_registers SET tipo = 'MIXTO', opening_balance_cash = COALESCE(opening_balance_cash, opening_balance, 0),
-              opening_balance_bank = COALESCE(opening_balance_bank, 0) WHERE id = $1`, [cashRegisterId]);
-  }
-}
-
-// La parte que llegó por transferencia sale del efectivo y entra al banco de la misma caja (dos líneas enlazadas, como
-// «Depósito del efectivo al banco»: anular una anula las dos). El total de la caja no cambia.
-async function pasarParteAlBanco(
-  client: PoolClient, cashRegisterId: string, monto: number,
-  hecha: { sale_number?: string; customer_name?: string }, req: AuthenticatedRequest
-) {
-  const txt = `Parte por transferencia de la venta detalle${hecha.sale_number ? ` ${hecha.sale_number}` : ""} · ${hecha.customer_name ?? "cliente"}`;
-  const sale = (await client.query(
-    `INSERT INTO cash_movements (cash_register_id, movement, category, amount, description, medio, reference_type, created_by)
-     VALUES ($1, 'EXPENSE', 'TRASPASO_INTERNO', $2, $3, 'EFECTIVO', 'traspaso_interno', $4) RETURNING id`,
-    [cashRegisterId, monto, txt, req.user?.id ?? null]
-  )).rows[0];
-  await client.query(
-    `INSERT INTO cash_movements (cash_register_id, movement, category, amount, description, medio, reference_type, reference_id, created_by)
-     VALUES ($1, 'INCOME', 'TRASPASO_INTERNO', $2, $3, 'BANCO', 'traspaso_interno', $4, $5)`,
-    [cashRegisterId, monto, txt, sale.id, req.user?.id ?? null]
-  );
-}
 
 async function crearVentaInterna(
   client: PoolClient,

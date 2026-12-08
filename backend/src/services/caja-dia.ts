@@ -11,7 +11,7 @@ import { REF_PAGADO_CON_BANCO } from "./pagado-con-banco.js";
 type Db = { query: PoolClient["query"] };
 export type Bloque = "INGRESO" | "EGRESO" | "TRANSPORTE";
 /** fiado y dueno solo los usan las ventas detalle hechas en otra pantalla (un renglón escrito aquí usa los demás). */
-export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta" | "fiado" | "dueno";
+export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta" | "fiado" | "dueno" | "confirmar";
 
 /** 📝 Venta detalle anotada en esta caja que no movió la gaveta: FIADO (lo que quedó debiendo), POR_ASIGNAR (fiada de
  *  «decidir después», aún sin dueño), DUENO (la plata la recibió el dueño del arroz en su caja), AGRICULTOR o FOMENTO
@@ -21,6 +21,8 @@ export type VentaSinPlata = {
   /** El arroz es de esta misma caja (no hace falta decir de quién es). */
   propia: boolean;
   productos: string | null; monto: number; pagado: number; created_at: Date;
+  /** ⏳ Su cuenta sigue por confirmar (sin dato = sí). */
+  sin_confirmar?: boolean;
 };
 
 const dinero = (n: number) => `$${round2(n).toFixed(2)}`;
@@ -30,12 +32,16 @@ export function detalleVentaSinPlata(v: VentaSinPlata): string {
   const que = (v.productos ?? "").trim() || "venta detalle";
   const de = v.dueno && !v.propia ? ` (de ${v.dueno})` : "";
   if (v.tipo === "FIADO") return `${que}${de}${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
+  // ⏳ 2026-12-08: dijo que pagó, pero no entra a la gaveta hasta que el encargado lo confirme en Por Cobrar.
+  if (v.tipo === "POR_CONFIRMAR") return `${que}${de} · ${v.sin_confirmar === false ? `✅ dijo que pagó ${dinero(v.pagado)}: ya revisado en Por Cobrar` : `⏳ dijo que pagó ${dinero(v.pagado)}: por confirmar`}`;
+  if (v.tipo === "POR_ASIGNAR_PC") return `${que} · de quién es el arroz se decide después · ⏳ dijo que pagó ${dinero(v.pagado)}: por confirmar`;
   if (v.tipo === "POR_ASIGNAR") return `${que} · de quién es el arroz se decide después${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
   if (v.tipo === "DUENO") return `${que}${de}`;
   return `${que}${de} · ${v.tipo === "AGRICULTOR" ? "a su cuenta de agricultor" : "a su fomento"}`;
 }
 
-const sinGavetaDeVenta = (tipo: string): SinGaveta => (tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : "cuenta");
+const sinGavetaDeVenta = (tipo: string): SinGaveta => (tipo === "POR_CONFIRMAR" || tipo === "POR_ASIGNAR_PC" ? "confirmar"
+  : tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : "cuenta");
 
 export type FilaDia = {
   k: string;
@@ -273,15 +279,18 @@ async function ventasSinPlata(db: Db, caja: CajaHoja, fecha: string): Promise<Ve
             (SELECT string_agg(DISTINCT p.name, ' + ') FROM sale_items si JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
             (CASE WHEN s.venta_a_cuenta = 'FIADO' THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS monto,
             COALESCE(s.pagado_al_vender, 0)::float AS pagado, s.created_at,
-            (SELECT v.id FROM ventas_detalle_por_asignar v WHERE v.sale_id = s.id LIMIT 1) AS por_asignar_id
+            (SELECT v.id FROM ventas_detalle_por_asignar v WHERE v.sale_id = s.id LIMIT 1) AS por_asignar_id,
+            EXISTS (SELECT 1 FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.por_confirmar IS NOT NULL AND ar.status IN ('CONFIRMED', 'PARTIAL')) AS sin_confirmar
        FROM sales s JOIN accionistas a ON a.id = s.accionista_id LEFT JOIN customers c ON c.id = s.customer_id
       WHERE s.caja_origen_id = $1 AND s.sale_status <> 'CANCELLED' AND ${DIA("s.created_at")} = $2::date
      UNION ALL
-     SELECT v.id, 'POR_ASIGNAR', v.customer_name, NULL, true, v.product_name, GREATEST(0, v.total - COALESCE(v.pagado, 0))::float,
-            COALESCE(v.pagado, 0)::float, v.created_at, v.id
+     SELECT v.id, CASE WHEN v.cash_movement_id IS NULL AND COALESCE(v.pagado, v.total) > 0.005 THEN 'POR_ASIGNAR_PC' ELSE 'POR_ASIGNAR' END,
+            v.customer_name, NULL, true, v.product_name,
+            (CASE WHEN v.cash_movement_id IS NULL THEN v.total ELSE GREATEST(0, v.total - COALESCE(v.pagado, 0)) END)::float,
+            COALESCE(v.pagado, 0)::float, v.created_at, v.id, true
        FROM ventas_detalle_por_asignar v LEFT JOIN cash_movements m ON m.id = v.cash_movement_id
       WHERE v.cash_register_id = $1 AND v.asignado_at IS NULL AND v.anulado_at IS NULL AND (m.id IS NULL OR m.reversed_at IS NULL)
-        AND v.pagado IS NOT NULL AND v.pagado < v.total - 0.005 AND ${DIA("v.created_at")} = $2::date
+        AND (v.cash_movement_id IS NULL OR (v.pagado IS NOT NULL AND v.pagado < v.total - 0.005)) AND ${DIA("v.created_at")} = $2::date
       ORDER BY created_at`,
     [caja.id, fecha, caja.accionista_id]
   )).rows as Array<VentaSinPlata & { por_asignar_id: string | null }>;
@@ -347,6 +356,13 @@ export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
       anterior: anteriorBanco, entro: pos(op, "banco"), salio: neg(op, "banco"), traslado_entra: pos(tr, "banco"), traslado_sale: neg(tr, "banco"),
       disponible: round2(anteriorBanco + netoBanco)
     } : null,
-    conteo, por_reportar: porReportar
+    conteo, por_reportar: porReportar,
+    // ⏳ Lo que el cajero dijo que cobró ese día en esta caja y todavía nadie confirma (no está en la gaveta).
+    por_confirmar: (await db.query(
+      `SELECT COALESCE(SUM(ar.pc_efectivo), 0)::float AS efectivo, COALESCE(SUM(ar.pc_banco), 0)::float AS banco, COUNT(*)::int AS n
+         FROM accounts_receivable ar
+        WHERE ar.pc_caja_id = $1 AND ar.pc_dia = $2::date AND ar.por_confirmar IS NOT NULL AND ar.status IN ('CONFIRMED', 'PARTIAL')`,
+      [caja.id, fecha]
+    )).rows[0]
   };
 }

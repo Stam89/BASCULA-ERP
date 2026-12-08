@@ -19,10 +19,19 @@ export type VentaSinCaja = {
   productos: string | null;
   a_cuenta: "AGRICULTOR" | "FOMENTO" | "FIADO" | "DUENO" | "POR_ASIGNAR" | string;
   fomento_de: string | null;
+  /** ⏳ Su cuenta sigue por confirmar (nadie dijo todavía si pagó). */
+  sin_confirmar?: boolean;
 };
 
 /** La nota de la fila: por qué no entró plata. Lógica pura. */
 export function notaVentaSinCaja(v: VentaSinCaja): string {
+  // ⏳ 2026-12-08: dijo que pagó; queda en Por Cobrar del dueño hasta que el encargado confirme a qué caja entró.
+  if (v.a_cuenta === "POR_CONFIRMAR" || v.a_cuenta === "POR_ASIGNAR_PC") {
+    const debe = v.total - v.pagado > 0.005 ? ` · fiado ${money(v.total - v.pagado)}` : "";
+    const estado = v.a_cuenta === "POR_ASIGNAR_PC" ? " (se asigna el arroz después)"
+      : v.sin_confirmar ? "" : v.saldo < 0.005 ? " · ✅ ya confirmado" : " · ✅ revisado";
+    return `⏳ Dijo que pagó ${money(v.pagado)}${v.dueno ? ` (arroz de ${v.dueno})` : ""}: por confirmar en Por Cobrar · no entra a la gaveta${debe}${estado}`;
+  }
   if (v.a_cuenta === "AGRICULTOR") return `🌾 A su cuenta de agricultor (arroz de ${v.dueno}) · no entra plata`;
   if (v.a_cuenta === "DUENO") return `💵 La plata la recibió ${v.dueno}: entró a su caja, no a esta`;
   if (v.a_cuenta === "FIADO" || v.a_cuenta === "POR_ASIGNAR") {

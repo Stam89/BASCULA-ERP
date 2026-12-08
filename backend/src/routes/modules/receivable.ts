@@ -16,6 +16,8 @@ import { pagarCuentasEnGrupo } from "./cash.js";
 import { registrarPrestamoPersona } from "../../services/prestamo-persona.js";
 import { abonarPilada, saldoAFavorPilada } from "../../services/abono-pilada.js";
 import { registrarCobroEnBanco } from "../../services/pagado-con-banco.js";
+import { confirmarPagoDeVenta } from "../../services/venta-por-confirmar.js";
+import { hoyEc } from "../../utils/fechas.js";
 
 export const receivableRouter = Router();
 
@@ -313,26 +315,56 @@ receivableRouter.post("/comprar-producto", asyncRoute(async (req, res) => {
 }));
 
 // 📲 Transferencias / cheques de pedidos despachados que el de caja aún no confirma.
+// ⏳ Ventas por confirmar (pedido del dueño 2026-12-08): toda venta con plata queda en Por Cobrar del dueño del arroz
+// hasta que el encargado confirme si pagó y a qué caja entró. Trae lo que dijo el cajero y los socios con caja.
 receivableRouter.get("/por-confirmar", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
-  const r = await pool.query(
-    `SELECT ar.id, ar.balance::float AS monto, ar.por_confirmar, ar.por_confirmar_desde, ar.description,
-            c.full_name AS cliente, o.order_number
+  const ventas = (await pool.query(
+    `SELECT ar.id, ar.balance::float AS monto, ar.amount::float AS total, ar.por_confirmar, ar.por_confirmar_desde, ar.description,
+            COALESCE(c.full_name, f.full_name) AS cliente, o.order_number, s.sale_number, ar.sale_id,
+            ar.pc_efectivo::float AS pc_efectivo, ar.pc_banco::float AS pc_banco, ar.pc_caja_id, ar.pc_dia::text AS pc_dia,
+            ca.accionista_id AS caja_de_id, cs.name AS caja_de,
+            (SELECT string_agg(p.name || ' ' || round(si.quantity::numeric, 2)::text || ' QQ', ' + ')
+               FROM sale_items si JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos
        FROM accounts_receivable ar
        LEFT JOIN customers c ON c.id = ar.customer_id
-       LEFT JOIN sales_orders o ON o.receivable_id = ar.id
+       LEFT JOIN farmers f ON f.id = ar.farmer_id
+       LEFT JOIN sales s ON s.id = ar.sale_id
+       LEFT JOIN LATERAL (SELECT order_number FROM sales_orders WHERE receivable_id = ar.id OR (ar.sale_id IS NOT NULL AND sale_id = ar.sale_id) LIMIT 1) o ON true
+       LEFT JOIN cash_registers ca ON ca.id = ar.pc_caja_id
+       LEFT JOIN accionistas cs ON cs.id = ca.accionista_id
       WHERE ar.accionista_id = $1 AND ar.por_confirmar IS NOT NULL AND ar.status IN ('CONFIRMED', 'PARTIAL') AND ar.balance > 0.005
-      ORDER BY ar.por_confirmar_desde`,
+      ORDER BY COALESCE(ar.pc_dia, ar.por_confirmar_desde::date), ar.por_confirmar_desde`,
     [accionistaId]
-  );
-  res.json(r.rows);
+  )).rows;
+  const socios = (await pool.query(
+    `SELECT a.id, a.name, a.tipo, EXISTS (SELECT 1 FROM cash_registers r WHERE r.accionista_id = a.id AND r.status = 'OPEN') AS caja_abierta
+       FROM accionistas a WHERE a.is_active = true AND a.tipo IN ('MATRIZ', 'SOCIO') ORDER BY (a.tipo = 'MATRIZ') DESC, a.name`
+  )).rows;
+  res.json({ ventas, socios });
 }));
-// «No llegó»: deja de estar por confirmar y queda como cualquier cuenta por cobrar (a crédito).
+// ✅ Pagó: entra a la caja del socio que la recibió (por defecto, la de la caja donde se anotó) con su fecha.
+receivableRouter.post("/:id/confirmar-pago", asyncRoute(async (req, res) => {
+  const auth = req as AuthenticatedRequest;
+  const body = z.object({
+    efectivo: z.number().nonnegative().max(100000000).default(0),
+    banco: z.number().nonnegative().max(100000000).default(0),
+    recibido_por: z.string().uuid().optional(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+  }).parse(req.body);
+  const out = await inTransaction((client) => confirmarPagoDeVenta(client, auth, cobrarCuentasEnGrupo, {
+    arId: String(req.params.id), efectivo: body.efectivo, banco: body.banco, recibidoPor: body.recibido_por ?? null,
+    fecha: body.fecha ?? null, hoy: hoyEc()
+  }));
+  res.json(out);
+}));
+// 📝 No pagó: deja de estar por confirmar y queda como cualquier cuenta por cobrar (el cliente la debe).
 receivableRouter.post("/:id/no-llego", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
   const r = await pool.query(
     `UPDATE accounts_receivable SET por_confirmar = NULL,
-            description = REPLACE(REPLACE(description, 'transferencia por confirmar', 'transferencia NO llegó (queda por cobrar)'), 'cheque por confirmar', 'cheque NO llegó (queda por cobrar)')
+            description = left(REPLACE(REPLACE(COALESCE(description, ''), 'transferencia por confirmar', 'transferencia NO llegó'), 'cheque por confirmar', 'cheque NO llegó')
+              || ' · 📝 no pagó: queda por cobrar', 500)
       WHERE id = $1 AND accionista_id = $2 AND por_confirmar IS NOT NULL RETURNING id`,
     [req.params.id, accionistaId]
   );
