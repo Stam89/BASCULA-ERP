@@ -1102,6 +1102,79 @@ cuadrillaRouter.post("/pago-directo", asyncRoute(async (req, res) => {
   res.status(201).json(out);
 }));
 
+// 📦 Pago de ESTIBADA desde Caja (dueño 2026-12-08: «el estibador guarda la nota de venta y ya cuando tiene alguno viene a
+// cobrar»; con el atajo salía como «Obra civil»). Paga primero sus estibadas de venta que estaban pendientes (de la más vieja
+// a la más nueva, mientras alcance el monto) y lo que pase queda como estibada nueva suya (origen CAJA) a la tarifa del
+// catálogo. Un solo egreso de Nómina (PAGO_MANO_OBRA). Anularlo deja todo como estaba.
+cuadrillaRouter.post("/pago-estibada", asyncRoute(async (req, res) => {
+  const body = z.object({
+    cash_register_id: z.string().uuid(),
+    worker_name: z.string().trim().min(2).max(120),
+    monto: z.number().positive().max(10_000_000).transform(round2),
+    description: z.string().trim().max(400).optional(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+  }).parse(req.body);
+  await exigirMatrizCuadrilla(req);
+  const auth = req as AuthenticatedRequest;
+  const socioId = await reqCuadrillaSocioId(req);
+  const quien = body.worker_name.toUpperCase();
+  const out = await inTransaction(async (client) => {
+    await exigirCajaAbiertaDelAccionista(client, body.cash_register_id, auth.accionistaId);
+    const activity = await getFirstEffectiveActivityByNames(client, DESPACHO_LABOR_CANDIDATES, socioId);
+    if (!activity) throw new ApiError(400, `Configura la tarifa de la labor "${DESPACHO_LABOR_CANDIDATES[0]}" en Cuadrilla -> Actividades.`);
+    const fechaMov = await fechaValidaDeCaja(client, body.cash_register_id, body.fecha);
+    await avisarSobregiro(client, body.cash_register_id, body.monto, req);
+    const pendientes = (await client.query(
+      `SELECT id, subtotal::float AS subtotal FROM cuadrilla_entries
+        WHERE upper(btrim(worker_name)) = $1 AND paid_at IS NULL AND origen = 'VENTA'
+        ORDER BY work_date, id FOR UPDATE`,
+      [quien]
+    )).rows as Array<{ id: string; subtotal: number }>;
+    const ids: string[] = [];
+    let tomado = 0;
+    for (const p of pendientes) {
+      if (round2(tomado + p.subtotal) > body.monto + 0.005) break;
+      ids.push(p.id); tomado = round2(tomado + p.subtotal);
+    }
+    const extra = round2(body.monto - tomado);
+    const tarifa = Number(activity.unit_rate) > 0 ? Number(activity.unit_rate) : 0.1;
+    let extraId: string | null = null;
+    const qqExtra = Math.round((extra / tarifa) * 1000) / 1000;
+    if (extra > 0.005) {
+      extraId = (await client.query(
+        `INSERT INTO cuadrilla_entries
+           (work_date, activity_id, activity_name, worker_name, quantity, unit_rate, subtotal, notes, created_by, origen, paid_at, cash_register_id)
+         VALUES (COALESCE($1::date, (now() AT TIME ZONE 'America/Guayaquil')::date), $2, $3, $4, $5, $6, $7, $8, $9, 'CAJA', now(), $10)
+         RETURNING id`,
+        [fechaMov, activity.id, activity.name, quien, qqExtra, tarifa, extra,
+         [body.description, "Notas de venta que trajo el estibador"].filter(Boolean).join(" · ").slice(0, 480), auth.user?.id ?? null, body.cash_register_id]
+      )).rows[0].id;
+    }
+    if (ids.length) {
+      await client.query("UPDATE cuadrilla_entries SET paid_at = now(), cash_register_id = $2 WHERE id = ANY($1::uuid[])", [ids, body.cash_register_id]);
+    }
+    const partes = [
+      ids.length ? `${ids.length} pendiente${ids.length === 1 ? "" : "s"} $${tomado.toFixed(2)}` : "",
+      extra > 0.005 ? `${qqExtra} QQ × $${tarifa} = $${extra.toFixed(2)}` : ""
+    ].filter(Boolean).join(" + ");
+    const mov = (await client.query(
+      `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by)
+       VALUES ($1, 'EXPENSE', 'PAGO_MANO_OBRA', 'cuadrilla_entries', $2, $3, $4, $5) RETURNING id`,
+      [body.cash_register_id, extraId, body.monto,
+       [`Pago estibada ${quien}: ${partes}`, body.description].filter(Boolean).join(" · ").slice(0, 500), auth.user?.id ?? null]
+    )).rows[0];
+    if (fechaMov) {
+      await fecharMovimientosDeCaja(client, body.cash_register_id, fechaMov);
+      await client.query(
+        "UPDATE cuadrilla_entries SET paid_at = (SELECT created_at FROM cash_movements WHERE id = $2) WHERE id = ANY($1::uuid[])",
+        [[...ids, ...(extraId ? [extraId] : [])], mov.id]
+      );
+    }
+    return { cash_movement_id: mov.id, pendientes: ids.length, pagado_pendiente: tomado, extra, qq_extra: extra > 0.005 ? qqExtra : 0, tarifa };
+  });
+  res.status(201).json(out);
+}));
+
 cuadrillaRouter.delete("/entries/:id", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
   // Los registros autogenerados NO se borran aquí: hacerlo descuadraría el
   // movimiento de origen. Se corrigen en Secadoras/Ventas según corresponda.

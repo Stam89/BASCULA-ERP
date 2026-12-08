@@ -60,7 +60,17 @@ export async function reabrirPagoNomina(
       const quitado = await client.query(
         "DELETE FROM cuadrilla_entries WHERE id = $1 AND origen = 'CAJA' RETURNING activity_name, worker_name", [m.reference_id]
       );
-      if (quitado.rowCount) return `Nómina: se quitó el registro de ${quitado.rows[0].activity_name} de ${quitado.rows[0].worker_name}`;
+      if (quitado.rowCount) {
+        const msg = `Nómina: se quitó el registro de ${quitado.rows[0].activity_name} de ${quitado.rows[0].worker_name}`;
+        // 📦 Pago de estibada: también pagó estibadas de venta que estaban pendientes; vuelven a pendiente.
+        const tambien = await client.query(
+          `UPDATE cuadrilla_entries ce SET paid_at = NULL, cash_register_id = NULL
+             FROM cash_movements cm
+            WHERE cm.id = $1 AND ce.cash_register_id = cm.cash_register_id AND ce.paid_at = cm.created_at AND ce.origen = 'VENTA'`,
+          [m.id]
+        );
+        return tambien.rowCount ? `${msg} y ${tambien.rowCount} estibada${tambien.rowCount === 1 ? "" : "s"} de venta vuelve${tambien.rowCount === 1 ? "" : "n"} a pendiente` : msg;
+      }
     }
     const filas = await client.query(
       `UPDATE cuadrilla_entries ce SET paid_at = NULL, cash_register_id = NULL

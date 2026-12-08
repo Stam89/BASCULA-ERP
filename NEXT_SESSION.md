@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · 📦 Atajo «Estibada» de la Caja = pago al ESTIBADOR (ya no «Obra civil») — PUBLICADO
+- Antes el atajo guardaba GASTO_OPERATIVO, que se llama «Obra civil / Gastos generales». Ahora (solo la Matriz) va por `POST /cuadrilla/pago-estibada`.
+- Paga primero sus estibadas de venta pendientes (origen VENTA, de la más vieja a la más nueva, mientras alcance el monto).
+- El resto se registra como estibada nueva suya (origen CAJA, a la tarifa de ESTIBADA). Todo sale en 1 egreso PAGO_MANO_OBRA.
+- El campo «¿A quién se le paga?» pasa a ser «📦 ¿Qué estibador?», obligatorio.
+- Al anular se borra la estibada CAJA y las de venta vuelven a pendiente (`nomina-reabrir.ts`). Probado en la copia con `_qa-estibada.mjs`.
+
 ## ▶ 08/12 · ✏️ Corregir en la hoja de la sesión: también egresos y 📅 la FECHA de cualquier movimiento — PUBLICADO
 - Dueño: «a uno sí me sale corregir y a otro no; lo ingresé con fecha mal; que salga todo lo que se pueda corregir». En `CajaHoja.tsx` el ✏️ Corregir sale en ingresos y egresos (y 🔄 traslados); `CorregirIngreso.tsx` tiene 📅 Fecha. `corregirIngresoDeCaja` ya acepta egresos (detalle siempre, monto solo suelto).
 - `services/fecha-movimiento.ts` + `POST /cash/movements/:id/fecha` (clave): mueve TODO lo que nació en la misma operación (mismo `created_at` exacto, comparado en TEXTO porque Date pierde microsegundos) en una lista de tablas de operaciones (+ `fecha` de fomento/campo/renglón y paid_at/issued_at), también en la caja del otro socio. Solo entre la apertura y el cierre de cada caja involucrada, nunca futura, sin meses cerrados. Probado en la copia: traslado (3 registros) y pago por socio CEYRO+STALYN (13 registros) ida y vuelta con la misma hora.

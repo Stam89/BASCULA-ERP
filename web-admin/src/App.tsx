@@ -2209,6 +2209,8 @@ const CASH_REUSE: Record<string, "pilado" | "fomento" | "agricultor"> = {
   DEVOLUCION_FOMENTO: "fomento",
   PAGO_AGRICULTOR: "agricultor"
 };
+/** 📦 El atajo «Estibada» (o el rubro Estibada escrito a mano en Obra civil / Gastos generales): se paga al estibador. */
+const esEstibada = (categoria: string, sub: string) => categoria === "GASTO_OPERATIVO" && /^estibad[ao]s?$/i.test(sub.trim());
 const LB_TO_KG = 0.45359237;
 const QQ_TO_LB = 100;
 const millingDraftStorageKey = "bascula-erp:milling-report-draft";
@@ -11650,6 +11652,20 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       setMovFormaPago("EFECTIVO"); setMovDeTransporte(false); setMovTrCategoria(""); setMovTrActivo(""); setMovTrOperador("");
       setMovNoEfectivo(false); setMovPagadoPor(""); setMovPorCuentaDe("");
     };
+    // 📦 Estibada (dueño 2026-12-08): ya no es «Obra civil». Es el pago al estibador por las notas de venta que trae: paga
+    //    primero sus estibadas pendientes y lo demás queda como estibada suya en Cuadrilla (egreso de Nómina).
+    if (movement === "EXPENSE" && esMatrizActiva && esEstibada(category, movSubcategoria) && !esFondo && !aCredito && !movDeTransporte && !pagadoPor && !porCuentaDe) {
+      if (provTxt.length < 2) throw new Error("📦 Estibada: escribe el nombre del estibador en «¿A quién se le paga?».");
+      const r = await apiPost<{ pendientes: number; pagado_pendiente: number; extra: number; qq_extra: number }>("/cuadrilla/pago-estibada", {
+        cash_register_id: registerId, worker_name: provTxt, monto: amount, description: descripcionTxt || undefined
+      });
+      limpiarEgreso();
+      addToast(`📦 Estibada de ${provTxt.toUpperCase()}: ${money(amount)}` +
+        (r.pendientes ? ` · pagó ${r.pendientes} estibada${r.pendientes === 1 ? "" : "s"} pendiente${r.pendientes === 1 ? "" : "s"} (${money(r.pagado_pendiente)})` : "") +
+        (r.extra > 0 ? ` · ${r.qq_extra} QQ nuevos en Cuadrilla` : "") + " · Nómina planta", "success");
+      await refreshCaja(registerId);
+      return;
+    }
     // 🚜 Gasto de Transporte y Cosechadora pagado con esta caja (la Matriz).
     if (movement === "EXPENSE" && esMatrizActiva && movDeTransporte && !esFondo && !aCredito && category !== "COMPRA_ACTIVO_FIJO") {
       const catNombre = cashCategories.find((c) => c.codigo === category)?.nombre ?? category;
@@ -23230,7 +23246,7 @@ Motivo (obligatorio):`, ""));
                             </div>
                           )}
                           <label style={{ fontSize: 13, fontWeight: 600 }}>
-                            <span style={{ display: "block", marginBottom: 4 }}>{credito ? "🏪 ¿A quién se le debe? *" : <>🏪 ¿A quién se le paga? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></>}</span>
+                            <span style={{ display: "block", marginBottom: 4 }}>{credito ? "🏪 ¿A quién se le debe? *" : esEstibada(movCategory, movSubcategoria) && esMatrizActiva ? <>📦 ¿Qué estibador? * <span className="muted" style={{ fontWeight: 400 }}>(paga primero sus estibadas pendientes; queda en Cuadrilla / Nómina, no en Obra civil)</span></> : <>🏪 ¿A quién se le paga? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></>}</span>
                             <input list="proveedoresCajaList" value={movProveedor} onChange={(e) => setMovProveedor(e.target.value)}
                               placeholder="Busca o escribe el proveedor (si es nuevo se crea)" required={credito}
                               style={{ width: "100%", padding: "8px 10px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }} />
