@@ -9824,6 +9824,15 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     apiGet<{ rendimientos: Record<string, number> }>("/orders/rendimiento-subproductos").then((r) => setRendimientoSubproducto(r.rendimientos)).catch(() => undefined);
   }, [authUser]);
   const pedidosVenta = ventaEsActivo ? salesOrders : ventaPedidos;
+  // 📦 Bultos llenos del socio que vende, por marca y peso (paso 2 del arreglo de pedidos, 2026-12-08): para decir al
+  // tomar el pedido de dónde sale cada renglón.
+  const [ventaEmpacado, setVentaEmpacado] = useState<Array<{ product_id: string; sack_weight_lb: number | null; qq: number; qq_alla: number }>>([]);
+  useEffect(() => {
+    if (activeTab !== "Ventas" || !authUser) return;
+    apiGet<Array<{ product_id: string; sack_weight_lb: number | null; qq: number; qq_alla: number }>>("/inventory/empacado", { accionistaId: ventaSocioId || null })
+      .then(setVentaEmpacado).catch(() => setVentaEmpacado([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, authUser, ventaSocioId, stockVenta]);
   function stockDisponibleDeMarca(brandProductId: string): number | null {
     const marca = products.find((p) => p.id === brandProductId);
     const inventoryId = getInventoryProductForBrand(marca?.name || "") || brandProductId;
@@ -9880,6 +9889,103 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       comprometidoQq,
       coberturaLibreQq: Math.max(0, round2(terminadoQq + cascaraQq - comprometidoQq))
     };
+  }
+
+  // 🧭 De dónde sale cada renglón (paso 2 del arreglo de pedidos, 2026-12-08). Primero se atienden los otros pedidos
+  // pendientes sin preparar del socio (en el orden de la cola) y después los renglones de este pedido, cada uno igual que
+  // al preparar: ✅ bultos listos de su marca y peso → 🧵 suelto de la piladora (se ensaca) → 🚚 allá → 🔁 reensacar
+  // bultos de otra marca u otro peso del mismo arroz → 🌾 cáscara (hay que pilar). Lo que no alcanza queda en «falta».
+  type OrigenRenglon = { listos: number; suelto: number; alla: number; reensacar: number; cascara: number; falta: number };
+  /** `grupo` = el pedido: como al preparar, sus renglones toman primero TODOS sus bultos listos y después lo demás. */
+  type DemandaArroz = { brandId: string | null; peso: number | null; qq: number; grupo: string; cliente?: string };
+  function planOrigenes(inventoryProductId: string, demandas: DemandaArroz[]) {
+    const filas = stockVenta.filter((st) => st.product_id === inventoryProductId && st.ownership === "OWNED");
+    let suelto = Math.max(0, round2(filas.filter((st) => st.warehouse_type !== "EXTERNO").reduce((a, st) => a + Number(st.quantity), 0)));
+    let alla = Math.max(0, round2(filas.filter((st) => st.warehouse_type === "EXTERNO").reduce((a, st) => a + Number(st.quantity), 0)));
+    let cascara = Math.max(0, respaldoDeMarca(inventoryProductId).cascaraQq);
+    // Bultos llenos de las marcas de este arroz: en la piladora (se pueden reensacar) y allá (solo los de la misma marca y peso).
+    const bolsaPil = new Map<string, number>();
+    const bolsaAlla = new Map<string, number>();
+    for (const e of ventaEmpacado) {
+      const marca = products.find((pr) => pr.id === e.product_id);
+      if (!marca || marca.id === inventoryProductId || getInventoryProductForBrand(marca.name) !== inventoryProductId) continue;
+      const k = `${e.product_id}|${e.sack_weight_lb == null ? "" : Number(e.sack_weight_lb)}`;
+      const enAlla = Math.max(0, round2(Number(e.qq_alla) || 0));
+      bolsaAlla.set(k, round2((bolsaAlla.get(k) ?? 0) + enAlla));
+      bolsaPil.set(k, round2((bolsaPil.get(k) ?? 0) + Math.max(0, round2(Number(e.qq) - enAlla))));
+    }
+    const clave = (d: DemandaArroz) => (d.brandId && d.peso ? `${d.brandId}|${d.peso}` : null);
+    const origenes: OrigenRenglon[] = demandas.map(() => ({ listos: 0, suelto: 0, alla: 0, reensacar: 0, cascara: 0, falta: 0 }));
+    const resta = demandas.map((d) => round2(Math.max(0, d.qq)));
+    const tomar = (i: number, hay: number) => { const t = round2(Math.min(resta[i], Math.max(0, hay))); resta[i] = round2(resta[i] - t); return t; };
+    const grupos = [...new Set(demandas.map((d) => d.grupo))];
+    grupos.forEach((g, gi) => {
+      const idxs = demandas.map((d, i) => (d.grupo === g ? i : -1)).filter((i) => i >= 0);
+      // 1) Bultos listos de la marca y peso de cada renglón del pedido (piladora, luego allá).
+      for (const i of idxs) {
+        const k = clave(demandas[i]);
+        if (!k) continue;
+        const p1 = tomar(i, bolsaPil.get(k) ?? 0); bolsaPil.set(k, round2((bolsaPil.get(k) ?? 0) - p1));
+        const p2 = tomar(i, bolsaAlla.get(k) ?? 0); bolsaAlla.set(k, round2((bolsaAlla.get(k) ?? 0) - p2));
+        origenes[i].listos = round2(p1 + p2);
+      }
+      // 2) El resto: suelto → allá → reensacar (primero lo que no piden los pedidos que siguen, los sacos más grandes y la
+      //    misma marca) → cáscara.
+      const despues = new Set(demandas.filter((d) => grupos.indexOf(d.grupo) > gi).map(clave).filter((k): k is string => Boolean(k)));
+      const marcasDelGrupo = new Set(idxs.map((i) => demandas[i].brandId).filter(Boolean));
+      for (const i of idxs) {
+        const o = origenes[i];
+        o.suelto = tomar(i, suelto); suelto = round2(suelto - o.suelto);
+        o.alla = tomar(i, alla); alla = round2(alla - o.alla);
+        if (resta[i] > 0.001) {
+          const candidatos = [...bolsaPil.entries()].filter(([, q]) => q > 0.001)
+            .map(([k, q]) => ({ k, q, peso: Number(k.split("|")[1]) || 0, libre: !despues.has(k), misma: marcasDelGrupo.has(k.split("|")[0]) }))
+            .sort((a, b) => Number(b.libre) - Number(a.libre) || b.peso - a.peso || Number(b.misma) - Number(a.misma));
+          for (const c of candidatos) {
+            if (resta[i] <= 0.001) break;
+            const t = tomar(i, c.q);
+            bolsaPil.set(c.k, round2(c.q - t));
+            o.reensacar = round2(o.reensacar + t);
+          }
+        }
+        o.cascara = tomar(i, cascara); cascara = round2(cascara - o.cascara);
+        o.falta = round2(Math.max(0, resta[i]));
+      }
+    });
+    return { origenes, resto: { suelto, alla, cascara, bolsaPil, bolsaAlla } };
+  }
+  /** Lo que piden los otros pedidos pendientes sin preparar del socio que vende, de este arroz, en el orden de la cola. */
+  function demandasOtrosPedidos(inventoryProductId: string): DemandaArroz[] {
+    return pedidosVenta
+      .filter((order) => order.status === "PENDING" && !order.prepared_at && order.id !== pedidoEditando)
+      .slice().sort((a, b) => (a.delivery_date || "9999-12-31").localeCompare(b.delivery_date || "9999-12-31") || String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")))
+      .flatMap((order) => order.items
+        .filter((it) => (it.inventory_product_id || getInventoryProductForBrand(it.product_name)) === inventoryProductId)
+        .map((it) => ({
+          brandId: it.product_type === "PACKAGED_GOOD" && it.product_id ? String(it.product_id) : null,
+          peso: it.product_type === "PACKAGED_GOOD" ? pesoSacoDeLinea(it.peso_saco, it.presentation_name) : null,
+          qq: round2(Number(it.quantity) || 0), grupo: order.id, cliente: order.customer_name ?? order.order_number
+        })));
+  }
+  /** Renglones de ESTE pedido (carrito) de este arroz, en orden. */
+  function demandasCarrito(inventoryProductId: string): Array<DemandaArroz & { lineId: string }> {
+    return saleLineItems
+      .filter((it) => (getInventoryProductForBrand(products.find((pr) => pr.id === it.product_id)?.name || "") || it.product_id) === inventoryProductId)
+      .map((it) => {
+        const esMarca = products.find((pr) => pr.id === it.product_id)?.product_type === "PACKAGED_GOOD";
+        return { lineId: it.id, brandId: esMarca ? it.product_id : null, peso: esMarca ? pesoSacoDeLinea(it.weight_lb, it.presentation_name) : null, qq: qqDeLinea(it), grupo: "este-pedido" };
+      });
+  }
+  /** «✅ 10 listos · 🧵 5 se ensacan · 🔁 3 reensacar · 🌾 2 pilar» */
+  function textoOrigen(o: OrigenRenglon, conBolsas: boolean): string {
+    return [
+      o.listos > 0.001 ? `✅ ${o.listos.enReal()} QQ listos en bultos` : "",
+      o.suelto > 0.001 ? (conBolsas ? `🧵 ${o.suelto.enReal()} QQ se ensacan del suelto` : `📦 ${o.suelto.enReal()} QQ de bodega`) : "",
+      o.alla > 0.001 ? `🚚 ${o.alla.enReal()} QQ de allá` : "",
+      o.reensacar > 0.001 ? `🔁 ${o.reensacar.enReal()} QQ reensacando otros sacos` : "",
+      o.cascara > 0.001 ? `🌾 ${o.cascara.enReal()} QQ hay que pilar` : "",
+      o.falta > 0.001 ? `⚠ faltan ${o.falta.enReal()} QQ` : ""
+    ].filter(Boolean).join(" · ");
   }
 
   /** QQ que pide una línea del carrito. La 'Cantidad' del pedido YA es en QQ
@@ -20180,9 +20286,51 @@ Motivo (obligatorio):`, ""));
                         {(respaldo.rawProductId || respaldo.esSubproducto) && (
                           <small style={{ fontWeight: 700, color: respaldo.cascaraQq > 0 ? "#1d4ed8" : "#6b7280" }}>
                             🌾 Respaldo {respaldo.rawProductName}: {respaldo.cascaraQq.enReal()} QQ
-                            {respaldo.comprometidoQq > 0 ? ` · comprometido: ${respaldo.comprometidoQq.enReal()} QQ` : ""}
                           </small>
                         )}
+                        {(() => {
+                          // 🧭 Paso 2 (2026-12-08): lo que queda para ESTA marca y peso después de los otros pedidos, y de dónde saldría el renglón.
+                          const esMarca = products.find((pr) => pr.id === saleLineForm.product_id)?.product_type === "PACKAGED_GOOD";
+                          const peso = esMarca && wl ? wl : null;
+                          const otros = demandasOtrosPedidos(respaldo.inventoryProductId);
+                          const carrito = demandasCarrito(respaldo.inventoryProductId);
+                          const antes = planOrigenes(respaldo.inventoryProductId, otros).resto;
+                          const k = `${saleLineForm.product_id}|${peso ?? ""}`;
+                          const listos = peso ? round2((antes.bolsaPil.get(k) ?? 0) + (antes.bolsaAlla.get(k) ?? 0)) : 0;
+                          const otrosSacos = round2([...antes.bolsaPil.entries()].filter(([kk]) => kk !== k).reduce((a2, [, q2]) => a2 + Math.max(0, q2), 0));
+                          const allaTotal = round2(antes.alla + [...antes.bolsaAlla.entries()].filter(([kk]) => kk !== k).reduce((a2, [, q2]) => a2 + Math.max(0, q2), 0));
+                          const q = round2(Number(saleLineForm.quantity) || 0);
+                          const este = q > 0 ? planOrigenes(respaldo.inventoryProductId, [...otros, ...carrito, { brandId: esMarca ? saleLineForm.product_id : null, peso, qq: q, grupo: "este-pedido" }]).origenes.slice(-1)[0] : null;
+                          const porCliente = new Map<string, number>();
+                          for (const d of otros) porCliente.set(d.cliente ?? "pedido", round2((porCliente.get(d.cliente ?? "pedido") ?? 0) + d.qq));
+                          const comprometido = round2(otros.reduce((a2, d) => a2 + d.qq, 0));
+                          const partes = [
+                            peso ? `✅ ${listos > 0.001 ? `${Math.round((listos * 100) / peso)} bultos listos (${listos.enReal()} QQ)` : "0 bultos listos"}` : "",
+                            antes.suelto > 0.001 ? (peso ? `🧵 ${antes.suelto.enReal()} QQ sueltos para ensacar (${Math.floor((antes.suelto * 100) / peso + 1e-6)} sacos)` : `📦 ${antes.suelto.enReal()} QQ en bodega`) : "",
+                            allaTotal > 0.001 ? `🚚 ${allaTotal.enReal()} QQ allá` : "",
+                            otrosSacos > 0.001 ? `🔁 ${otrosSacos.enReal()} QQ en otros sacos (se reensacan)` : "",
+                            antes.cascara > 0.001 ? `🌾 ${antes.cascara.enReal()} QQ de cáscara por pilar` : ""
+                          ].filter(Boolean);
+                          return (
+                            <>
+                              {comprometido > 0.001 && (
+                                <small style={{ fontWeight: 700, color: "#92400e" }}>
+                                  🧾 Otros pedidos sin preparar de este arroz: {[...porCliente.entries()].map(([cli, q2]) => `${cli} ${q2.enReal()} QQ`).join(" · ")} (= {comprometido.enReal()} QQ, van primero)
+                                </small>
+                              )}
+                              {partes.length > 0 && (
+                                <small style={{ fontWeight: 600, color: "#374151" }}>
+                                  🧭 Para {products.find((pr) => pr.id === saleLineForm.product_id)?.name ?? "este producto"}{peso ? ` ${peso} lb` : ""}{comprometido > 0.001 ? ", después de los otros pedidos" : ""}: {partes.join(" · ")}
+                                </small>
+                              )}
+                              {este && (
+                                <small style={{ fontWeight: 800, color: este.falta > 0.001 ? "#b91c1c" : este.cascara > 0.001 ? "#b45309" : este.reensacar > 0.001 ? "#1d4ed8" : "#15803d" }}>
+                                  ➜ Este renglón ({q.enReal()} QQ{carrito.length ? ", junto con lo que ya va en este pedido" : ""}): {textoOrigen(este, Boolean(peso))}
+                                </small>
+                              )}
+                            </>
+                          );
+                        })()}
                         <small style={{ fontWeight: 800, color: hayRespaldo ? "var(--c-brand)" : "#b91c1c" }}>
                           {hayRespaldo
                             ? `Disponible para nuevos pedidos: ${libre.enReal()} QQ${enEstePedido > 0 ? ` (ya van ${enEstePedido.enReal()} QQ en este pedido)` : ""}`
@@ -20256,6 +20404,14 @@ Motivo (obligatorio):`, ""));
                         // QQ acumulados por producto de inventario, para avisar
                         // AQUÍ si el pedido supera el stock (no al guardar).
                         const pedidoPorProducto = new Map<string, number>();
+                        // 🧭 De dónde sale cada renglón, después de los otros pedidos pendientes del socio (paso 2, 2026-12-08).
+                        const origenPorLinea = new Map<string, OrigenRenglon>();
+                        for (const invId of new Set(saleLineItems.map((it) => getInventoryProductForBrand(products.find((pr) => pr.id === it.product_id)?.name || "") || it.product_id))) {
+                          const carrito = demandasCarrito(invId);
+                          const otros = demandasOtrosPedidos(invId);
+                          const plan = planOrigenes(invId, [...otros, ...carrito]).origenes.slice(otros.length);
+                          carrito.forEach((c, j) => { if (plan[j]) origenPorLinea.set(c.lineId, plan[j]); });
+                        }
                         return saleLineItems.map((item, i) => {
                           const product = products.find(p => p.id === item.product_id);
                           const inventoryId = getInventoryProductForBrand(product?.name || "") || item.product_id;
@@ -20264,14 +20420,19 @@ Motivo (obligatorio):`, ""));
                           pedidoPorProducto.set(inventoryId, acumulado);
                           const respaldo = respaldoDeMarca(item.product_id);
                           const excede = acumulado > respaldo.coberturaLibreQq + 0.001;
-                          const requiereProduccion = acumulado > respaldo.terminadoQq + 0.001 && !excede && Boolean(respaldo.rawProductId);
+                          const origen = origenPorLinea.get(item.id);
+                          const requiereProduccion = !excede && (origen ? origen.cascara > 0.001 : acumulado > respaldo.terminadoQq + 0.001 && Boolean(respaldo.rawProductId));
                           const subtotal = item.quantity * item.unit_price;
                           return (
                             <tr key={item.id} style={{ background: excede ? "#fee2e2" : requiereProduccion ? "#fffbeb" : i % 2 === 0 ? "#fff" : "#f9fafb", borderBottom: "1px solid #e5e7eb" }}>
                               <td style={{ padding: "8px 10px" }}>
                                 <strong>{product?.name}</strong>
                                 {excede && <small style={{ display: "block", color: "#b91c1c", fontWeight: 700 }}>⚠ Supera la cobertura libre ({respaldo.coberturaLibreQq.enReal()} QQ)</small>}
-                                {requiereProduccion && <small style={{ display: "block", color: "#b45309", fontWeight: 700 }}>🌾 Respaldado por cáscara · pendiente de producir</small>}
+                                {!excede && origen ? (
+                                  <small style={{ display: "block", fontWeight: 700, color: origen.cascara > 0.001 ? "#b45309" : origen.reensacar > 0.001 ? "#1d4ed8" : "#15803d" }}>
+                                    {textoOrigen(origen, product?.product_type === "PACKAGED_GOOD" && Boolean(pesoSacoDeLinea(item.weight_lb, item.presentation_name)))}
+                                  </small>
+                                ) : requiereProduccion ? <small style={{ display: "block", color: "#b45309", fontWeight: 700 }}>🌾 Respaldado por cáscara · pendiente de producir</small> : null}
                               </td>
                               <td style={{ padding: "8px 10px" }}>
                                 {item.presentation_name || "—"}
