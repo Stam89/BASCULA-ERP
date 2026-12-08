@@ -9465,7 +9465,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     let venta: { customer_name: string; dueno?: string; se_lo_debes?: number; cobro_dueno?: boolean; credito?: { pagado: number; debe: number; de: string }; a_cuenta?: ACuenta };
     try {
       // 💵🏦 Pago repartido: lo cobrado entra en efectivo y la parte de la transferencia pasa al banco (no se pregunta).
-      exigirMedio(cajaEsMixta && v.pagado !== 0 && !v.pago_banco);
+      // A su fomento o a su cuenta de agricultor no entra plata a la caja: no se pregunta (dueño 2026-12-08).
+      exigirMedio(cajaEsMixta && v.pagado !== 0 && !v.pago_banco && !v.a_cuenta);
       venta = await apiPost<typeof venta>("/sales/retail", {
         items: v.lineas.length > 1
           ? v.lineas.map((l) => ({ product_id: l.product_id, warehouse_id: finishedWarehouse.id, quantity_qq: l.qq, total_amount: l.total, product_name: l.producto }))
