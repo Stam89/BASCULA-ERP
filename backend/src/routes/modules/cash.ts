@@ -29,6 +29,7 @@ import { getMatrizId } from "../../services/matriz.js";
 import { anularDescuentoPrestamo, consultarPrestamo, descontarPrestamo, exigirFondoSinDescuentos } from "../../services/prestamo-selectora.js";
 import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { corregirIngresoDeCaja } from "../../services/corregir-ingreso.js";
+import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
 import { corregirCobroDeVenta } from "../../services/corregir-venta-caja.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
 import type { PoolClient } from "pg";
@@ -1159,6 +1160,17 @@ cashRouter.post("/movements/:id/corregir", requirePermiso("ANULAR"), asyncRoute(
   }));
   res.locals.auditResumen = `Corrigió un ingreso de caja: «${out.antes.descripcion ?? ""}» ${dinero(out.antes.monto)}` +
     ` → «${out.ahora.descripcion}» ${dinero(out.ahora.monto)}`;
+  res.json(out);
+}));
+
+// 📅 Fecha de cualquier movimiento (dueño 2026-12-08): pasa al día nuevo todo lo que nació en la misma operación.
+cashRouter.post("/movements/:id/fecha", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => cambiarFechaDeMovimiento(client, { id: String(req.params.id), accionistaId: auth.accionistaId, fecha: body.fecha, hoy: hoyEc() }));
+  const f = (x: string) => x.split("-").reverse().join("/");
+  res.locals.auditResumen = `📅 Cambió la fecha de «${out.descripcion ?? ""}» ${dinero(out.monto)}: ${f(out.antes)} → ${f(out.ahora)}` +
+    (out.otras_cajas.length ? ` (también en la caja de ${out.otras_cajas.join(", ")})` : "");
   res.json(out);
 }));
 

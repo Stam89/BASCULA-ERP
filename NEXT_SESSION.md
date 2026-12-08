@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · ✏️ Corregir en la hoja de la sesión: también egresos y 📅 la FECHA de cualquier movimiento — PUBLICADO
+- Dueño: «a uno sí me sale corregir y a otro no; lo ingresé con fecha mal; que salga todo lo que se pueda corregir». En `CajaHoja.tsx` el ✏️ Corregir sale en ingresos y egresos (y 🔄 traslados); `CorregirIngreso.tsx` tiene 📅 Fecha. `corregirIngresoDeCaja` ya acepta egresos (detalle siempre, monto solo suelto).
+- `services/fecha-movimiento.ts` + `POST /cash/movements/:id/fecha` (clave): mueve TODO lo que nació en la misma operación (mismo `created_at` exacto, comparado en TEXTO porque Date pierde microsegundos) en una lista de tablas de operaciones (+ `fecha` de fomento/campo/renglón y paid_at/issued_at), también en la caja del otro socio. Solo entre la apertura y el cierre de cada caja involucrada, nunca futura, sin meses cerrados. Probado en la copia: traslado (3 registros) y pago por socio CEYRO+STALYN (13 registros) ida y vuelta con la misma hora.
+- Anticipo a un trabajador: ya existe en Caja › menú › «👷 Anticipo al personal» (y en Por Cobrar).
+
 ## ▶ 08/12 · ⏳ TODA venta va a Por Cobrar del dueño del arroz «por confirmar» — PUBLICADO
 - Dueño: «que todas las ventas vayan directo a CxC del socio; el encargado le da de baja si ya pagó y a dónde entró». Respuestas: «Todas» y «Queda por confirmar».
 - Al vender NO entra plata a ninguna caja: venta detalle (contado, en parte, «la recibió el dueño», arroz de otro socio), «Decidir después» (al asignar) y despacho de pedidos (efectivo, transferencia, cheque, tarjeta, parte). La venta nace CREDIT del dueño y su AR queda `por_confirmar` (EFECTIVO/TRANSFER/CHECK/MIXTO) con lo que dijo el cajero: `pc_efectivo`, `pc_banco`, `pc_caja_id`, `pc_dia` (migración 20261168). Fiado, a su cuenta y fomento siguen igual.

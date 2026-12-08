@@ -35,7 +35,8 @@ export type HojaCredito = {
 };
 
 /** Ingresos que no se corrigen con ✏️: líneas que acompañan a otra, cuadres y anulaciones. */
-const SIN_CORREGIR = new Set(["pagado_con_banco", "arqueo", "reversal", "traspaso_interno"]);
+// 2026-12-08: los egresos y los 🔄 traslados también se corrigen (fecha y detalle); el espejo del banco va con su movimiento.
+const SIN_CORREGIR = new Set(["pagado_con_banco", "arqueo", "reversal"]);
 export type HojaCategoria = { codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" };
 /** 🧭 «¿De quién?» (pedido del dueño 2026-10-30): de esta caja, de Transporte (una máquina o general), un anticipo a
  *  un operador de Transporte, o un gasto de un socio. Cada uno sigue su flujo (cruces, vale, deuda), no un egreso suelto. */
@@ -1299,8 +1300,8 @@ export function CajaHoja({
                     {!m.reference_type && !anulado && !esAnulacion && !m.es_fondo && (
                       <button type="button" title="Registrar OTRO movimiento igual (crea uno nuevo)" onClick={() => onRepetir(m)}>🔁</button>
                     )}
-                    {puedeAnular && onCorregirMov && entra && !anulado && !esAnulacion && !SIN_CORREGIR.has(m.reference_type ?? "") && (
-                      <button type="button" title="Corregir el cliente, el detalle o el monto de este ingreso (sin anularlo)" onClick={() => onCorregirMov(m)}>✏️ Corregir</button>
+                    {puedeAnular && onCorregirMov && !anulado && !esAnulacion && !SIN_CORREGIR.has(m.reference_type ?? "") && (
+                      <button type="button" title="Corregir la fecha, el detalle o el monto (sin anularlo)" onClick={() => onCorregirMov(m)}>✏️ Corregir</button>
                     )}
                     {puedeAnular && !anulado && !esAnulacion && <button type="button" onClick={() => onAnular(m)}>Anular</button>}
                   </td>

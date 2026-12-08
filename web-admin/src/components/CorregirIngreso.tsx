@@ -44,6 +44,10 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
   const [cliente, setCliente] = useState("");
   const [detalle, setDetalle] = useState(mov?.description ?? "");
   const [monto, setMonto] = useState(mov ? String(Number(mov.amount)) : "");
+  // 📅 Fecha (2026-12-08): día de Ecuador del movimiento; cambiarla pasa toda la operación a ese día.
+  const fechaAntes = mov ? new Date(mov.created_at).toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" }) : "";
+  const [fecha, setFecha] = useState(fechaAntes);
+  const esIngreso = !mov || mov.movement === "INCOME";
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState("");
   const persona = personas.find((p) => normal(p.full_name) === normal(cliente)) ?? null;
@@ -72,9 +76,10 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
       }
       if (montoEditable && Math.abs(n - Number(mov.amount)) >= 0.005) cambios.monto = Math.round(n * 100) / 100;
     }
-    if (cambios.descripcion !== undefined && cambios.descripcion.length < 2) { setError("Escribe el detalle del ingreso."); return; }
+    if (cambios.descripcion !== undefined && cambios.descripcion.length < 2) { setError("Escribe el detalle."); return; }
     const cambiaVenta = venta2.monto !== undefined || venta2.medio !== undefined;
-    if (!cambiaCliente && !cambiaVenta && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
+    const cambiaFecha = !!mov && !!fecha && fecha !== fechaAntes;
+    if (!cambiaCliente && !cambiaVenta && !cambiaFecha && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
     setGuardando(true);
     const hecho: string[] = [];
     try {
@@ -102,10 +107,15 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
         const r = await apiPost<{ resumen: string }>(`/cash/movements/${mov.id}/corregir-venta`, venta2);
         hecho.push(r.resumen);
       }
+      if (mov && cambiaFecha) {
+        const r = await apiPost<{ antes: string; ahora: string; otras_cajas: string[] }>(`/cash/movements/${mov.id}/fecha`, { fecha });
+        const f = (x: string) => x.split("-").reverse().join("/");
+        hecho.push(`fecha ${f(r.antes)} → ${f(r.ahora)}${r.otras_cajas.length ? ` (también en la caja de ${r.otras_cajas.join(", ")})` : ""}`);
+      }
       onListo(`✏️ Corregido: ${hecho.join(" · ")}`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "No se pudo corregir";
-      if (hecho.length) onListo(`✏️ Se corrigió ${hecho.join(" · ")}, pero el cliente no: ${msg}`, "warn");
+      if (hecho.length) onListo(`✏️ Se corrigió ${hecho.join(" · ")}, pero lo demás no: ${msg}`, "warn");
       else setError(msg);
     } finally {
       setGuardando(false);
@@ -115,7 +125,7 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
   return (
     <div className="modalOverlay" onClick={guardando ? undefined : onCerrar}>
       <form className="modalCard formPanel" onClick={(e) => e.stopPropagation()} onSubmit={guardar} style={{ maxWidth: 460 }}>
-        <h3 style={{ marginTop: 0 }}>✏️ Corregir ingreso</h3>
+        <h3 style={{ marginTop: 0 }}>✏️ Corregir {esIngreso ? "ingreso" : "egreso"}</h3>
         <p className="muted" style={{ marginTop: 0 }}>
           {venta
             ? `Venta detalle ${venta.productos ?? ""} · ${money(Number(venta.total))}${venta.a_cuenta === "FIADO" ? " · fiado" : ""}`
@@ -148,6 +158,12 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
             <textarea name="detalle" rows={3} maxLength={300} value={detalle} autoFocus={!saleId} onChange={(e) => setDetalle(e.target.value)} />
           </label>
         )}
+        {mov && (
+          <label>
+            <span>📅 Fecha <small className="muted" style={{ fontWeight: 400 }}>(pasa a ese día todo lo de esta operación: la venta, la cuenta, el pago…)</small></span>
+            <input type="date" name="fecha" value={fecha} max={new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" })} onChange={(e) => setFecha(e.target.value)} />
+          </label>
+        )}
         {mov && montoEditable && (
           <label>
             <span>💵 Monto <small className="muted" style={{ fontWeight: 400 }}>(solo mientras la caja está abierta)</small></span>
@@ -178,7 +194,7 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
           </>
         )}
         {mov && !montoEditable && !cobroVenta && (
-          <p className="muted" style={{ fontSize: 12 }}>El monto de una venta o de un cobro no se cambia aquí: si está mal, anúlalo y hazlo de nuevo.</p>
+          <p className="muted" style={{ fontSize: 12 }}>El monto de una venta, un cobro, un pago o una compra no se cambia aquí: si está mal, anúlalo y hazlo de nuevo.</p>
         )}
         {error && <p className="vdCard__aviso" role="alert">{error}</p>}
         <div className="buttonRow">

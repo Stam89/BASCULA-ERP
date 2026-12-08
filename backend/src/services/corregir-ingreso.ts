@@ -60,9 +60,9 @@ export async function corregirIngresoDeCaja(
     [o.id, o.accionistaId ?? null]
   )).rows[0];
   if (!m) throw new ApiError(404, "Ese movimiento no es de esta caja. Refresca la hoja.");
-  if (m.movement !== "INCOME") throw new ApiError(400, "Aquí solo se corrigen ingresos.");
+  // 2026-12-08: también los egresos (detalle siempre; monto solo si es suelto).
   if (m.reversal_of) throw new ApiError(400, "Esa fila es una anulación: no se corrige.");
-  if (m.reversed_at) throw new ApiError(409, "Ese ingreso ya está anulado.");
+  if (m.reversed_at) throw new ApiError(409, "Ese movimiento ya está anulado.");
 
   const antes = { descripcion: m.description as string | null, monto: Number(m.amount) };
   let descripcion = o.descripcion !== undefined ? o.descripcion.trim().replace(/\s+/g, " ") : (m.description ?? "");
@@ -75,7 +75,7 @@ export async function corregirIngresoDeCaja(
     descripcion = `${descripcion} · ✏️ monto corregido el ${o.hoy.split("-").reverse().join("/")}: ${dinero(antes.monto)} → ${dinero(monto)}`;
   }
   if (descripcion === (antes.descripcion ?? "") && monto === antes.monto) throw new ApiError(400, "No cambiaste nada.");
-  if (descripcion.length < 2) throw new ApiError(400, "Escribe el detalle del ingreso.");
+  if (descripcion.length < 2) throw new ApiError(400, "Escribe el detalle.");
   await client.query("UPDATE cash_movements SET description = $2, amount = $3 WHERE id = $1", [m.id, descripcion.slice(0, 500), monto]);
   return { id: m.id as string, antes, ahora: { descripcion, monto } };
 }
