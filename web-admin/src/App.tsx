@@ -1488,7 +1488,7 @@ type SalesOrder = {
     presentation_name: string | null; quantity: string | number; unit_price: string | number; total: string | number;
   }>;
   /** 📦 Bultos ya llenos del dueño de las marcas del pedido, por peso de saco (QQ): al preparar salen primero. */
-  llenos_dueno?: Array<{ product_id: string; peso: number; qq: number }> | null;
+  llenos_dueno?: Array<{ product_id: string; peso: number; qq: number; externo?: boolean }> | null;
   // Guía de remisión (se completan al emitirla).
   transportista_nombre?: string | null;
   transportista_cedula?: string | null;
@@ -14428,6 +14428,7 @@ Motivo (obligatorio):`, ""));
       sacos?: { descontados: Array<{ tipo: string; sacos: number; nuevo_stock: number }>; sin_saco: Array<{ producto: string; peso_lb: number; sacos: number }> };
       retiros_alla?: Array<{ producto: string; bodega: string; qq: number }>;
       traidos_alla?: Array<{ producto: string; bodega: string; qq: number }>;
+      reensacados?: Array<{ marca: string; peso: number; bultos: number; qq: number }>;
     }>(`/orders/${order.id}/prepare`, {
       alla_ya_llego: allaYaLlego,
       desde_piladora: igual || al?.aqui ? true : undefined,
@@ -14447,6 +14448,10 @@ Motivo (obligatorio):`, ""));
         : `Pedido ${order.order_number} devuelto a Pendiente por cargar · Stock y sacos restaurados`,
       "success"
     );
+    if (prepared && prep.reensacados?.length) {
+      const grandes = prep.reensacados.filter((r) => r.peso >= 50).reduce((s, r) => s + r.bultos, 0);
+      addToast(`🔁 Se reensacó: se abrieron ${prep.reensacados.map((r) => `${r.bultos} bultos de ${r.marca} ${r.peso} lb (${r.qq.enReal()} QQ)`).join(", ")} para este pedido.${grandes > 0 ? ` ${grandes} sacos grandes pasaron a «Saco Usado».` : ""}`, "success");
+    }
     if (prepared && igual?.faltantes.length) {
       addToast(`⚙️ Sale de lo que se está pilando: ${igual.faltantes.map((f) => `${f.falta.enReal()} QQ de ${f.producto}`).join(", ")} quedan en negativo hasta que registres la producción.`, "warn");
     }
@@ -20437,8 +20442,8 @@ Motivo (obligatorio):`, ""));
                     // 📦 Igual que al preparar (servidor): los bultos YA LLENOS de la marca con el peso pedido (Flor 25 lb,
                     // Flor 100 lb…) salen primero y solo el resto se pide al arroz base (0.11 / Corriente).
                     const llenosLibres = new Map<string, number>();
-                    for (const x of o.llenos_dueno ?? []) llenosLibres.set(`${x.product_id}|${Number(x.peso)}`, Number(x.qq));
-                    const llenosUsados: Array<{ marca: string; peso: number; qq: number }> = [];
+                    for (const x of o.llenos_dueno ?? []) llenosLibres.set(`${x.product_id}|${Number(x.peso)}`, round2((llenosLibres.get(`${x.product_id}|${Number(x.peso)}`) ?? 0) + Number(x.qq)));
+                    const llenosUsados: Array<{ product_id: string; marca: string; peso: number; qq: number }> = [];
                     const faltaPorLinea = new Map<string, Array<{ marca: string; peso: number | null; qq: number }>>();
                     const demandaPorProducto = new Map<string, number>();
                     const invIdsPedido = new Set<string>();
@@ -20450,7 +20455,7 @@ Motivo (obligatorio):`, ""));
                         const toma = round2(Math.min(qq, llenosLibres.get(k) ?? 0));
                         if (toma > 0.001) {
                           llenosLibres.set(k, round2((llenosLibres.get(k) ?? 0) - toma));
-                          llenosUsados.push({ marca: it.product_name, peso, qq: toma });
+                          llenosUsados.push({ product_id: String(it.product_id), marca: it.product_name, peso, qq: toma });
                           qq = round2(qq - toma);
                         }
                       }
@@ -20472,39 +20477,120 @@ Motivo (obligatorio):`, ""));
                       ? o.alla_dueno.filter((x) => x.product_id === id)
                       : stock.filter((r) => r.product_id === id && r.ownership === "OWNED" && r.warehouse_type === "EXTERNO" && Number(r.quantity) > 0.0005)
                           .map((r) => ({ product_id: id, bodega: r.warehouse_name, qq: Number(r.quantity) }));
-                    // Qué tendrá que retirar el transportista allá: lo que no alcanza en la piladora.
-                    const retiroAllaPrevisto: Array<{ producto: string; bodega: string; qq: number }> = [];
-                    for (const [id, requerido] of demandaPorProducto.entries()) {
-                      const alla = allaDe(id);
-                      const enPiladora = round2(stockDueno(id) - alla.reduce((a, x) => a + Number(x.qq), 0));
-                      let falta = round2(requerido - Math.max(0, enPiladora));
-                      for (const x of alla) {
-                        if (falta <= 0.001) break;
-                        const toma = round2(Math.min(falta, Number(x.qq)));
-                        retiroAllaPrevisto.push({ producto: products.find((p) => p.id === id)?.name ?? "producto", bodega: x.bodega, qq: toma });
-                        falta = round2(falta - toma);
+                    // 🔁 Igual que el servidor al preparar (2026-12-08): por cada arroz base, lo que no está en bultos de la marca y
+                    // peso pedidos sale del SUELTO de la piladora, luego de lo que quedó ALLÁ y, si aun así falta, se REENSACA
+                    // abriendo bultos del mismo arroz (otra marca u otro peso) de la piladora: primero los que no esperan otros
+                    // pedidos del mismo dueño, luego los sacos más grandes (menos bultos que abrir), luego la misma marca. Lo que
+                    // quede hay que pilarlo.
+                    const marcasDelPedido = new Set(o.items.filter((it) => it.product_type === "PACKAGED_GOOD" && it.product_id).map((it) => String(it.product_id)));
+                    const demandaOtros = new Map<string, number>();
+                    for (const p2 of colaPendientes) {
+                      if (p2.id === o.id || p2.prepared_at || p2.accionista_id !== o.accionista_id) continue;
+                      for (const it2 of p2.items) {
+                        const peso2 = it2.product_type === "PACKAGED_GOOD" && it2.product_id ? pesoSacoDeLinea(it2.peso_saco, it2.presentation_name) : null;
+                        if (!peso2) continue;
+                        const k2 = `${it2.product_id}|${peso2}`;
+                        demandaOtros.set(k2, round2((demandaOtros.get(k2) ?? 0) + Number(it2.quantity)));
                       }
                     }
+                    const tomadoPorPedido = new Map<string, number>();
+                    for (const u of llenosUsados) tomadoPorPedido.set(`${u.product_id}|${u.peso}`, round2((tomadoPorPedido.get(`${u.product_id}|${u.peso}`) ?? 0) + u.qq));
+                    // conAlla = false: «⚙️ se está pilando» (botón «Preparar igual» o «Sale de aquí»), que nunca toca lo de allá.
+                    const planear = (conAlla: boolean) => {
+                      const reensacarPrevisto: Array<{ marca: string; peso: number; bultos: number; qq: number }> = [];
+                      const retiroAllaPrevisto: Array<{ producto: string; bodega: string; qq: number }> = [];
+                      const base = [...demandaPorProducto.entries()].map(([id, requerido]) => {
+                        const producto = products.find((p) => p.id === id)?.name ?? "arroz";
+                        const alla = allaDe(id);
+                        const enAlla = round2(alla.reduce((a, x) => a + Number(x.qq), 0));
+                        const suelto = round2(Math.max(0, stockDueno(id) - enAlla));
+                        let falta = round2(requerido - Math.min(requerido, suelto));
+                        const tramos: Array<{ producto: string; bodega: string; qq: number }> = [];
+                        for (const x of conAlla ? alla : []) {
+                          if (falta <= 0.001) break;
+                          const toma = round2(Math.min(falta, Number(x.qq)));
+                          if (toma <= 0.001) continue;
+                          tramos.push({ producto, bodega: x.bodega, qq: toma });
+                          falta = round2(falta - toma);
+                        }
+                        let reensacado = 0;
+                        if (falta > 0.001) {
+                          const enPiladora = new Map<string, number>();
+                          for (const x of o.llenos_dueno ?? []) {
+                            if (x.externo) continue;
+                            if (getInventoryProductForBrand(products.find((p) => p.id === x.product_id)?.name ?? "") !== id) continue;
+                            const k = `${x.product_id}|${Number(x.peso)}`;
+                            enPiladora.set(k, round2((enPiladora.get(k) ?? 0) + Number(x.qq)));
+                          }
+                          const candidatos = [...enPiladora.entries()].map(([k, q]) => {
+                            const [pid, pesoTxt] = k.split("|");
+                            const libre = round2(q - (tomadoPorPedido.get(k) ?? 0));
+                            return { k, marca: products.find((p) => p.id === pid)?.name ?? "marca", peso: Number(pesoTxt), libre,
+                              sobra: round2(Math.max(0, libre - (demandaOtros.get(k) ?? 0))), preferida: marcasDelPedido.has(pid) };
+                          }).filter((c) => c.libre > 0.001 && c.peso > 0)
+                            .sort((a, b) => Number(b.sobra > 0.001) - Number(a.sobra > 0.001) || b.peso - a.peso || Number(b.preferida) - Number(a.preferida) || b.libre - a.libre);
+                          const abierto = new Map<string, number>();
+                          let resta = falta;
+                          for (const vuelta of ["sobra", "resto"] as const) {
+                            for (const c of candidatos) {
+                              if (resta <= 0.001) break;
+                              const ya = abierto.get(c.k) ?? 0;
+                              const tope = round2((vuelta === "sobra" ? c.sobra : c.libre) - ya);
+                              if (tope <= 0.001) continue;
+                              const enteros = round2((Math.ceil((resta * 100) / c.peso - 1e-6) * c.peso) / 100);
+                              const abre = round2(Math.min(tope, enteros));
+                              if (abre <= 0.001) continue;
+                              abierto.set(c.k, round2(ya + abre));
+                              resta = round2(resta - abre);
+                            }
+                          }
+                          for (const c of candidatos) {
+                            const qq = abierto.get(c.k) ?? 0;
+                            if (qq <= 0.001) continue;
+                            reensacarPrevisto.push({ marca: c.marca, peso: c.peso, qq, bultos: Math.ceil((qq * 100) / c.peso - 1e-6) });
+                            reensacado = round2(reensacado + qq);
+                          }
+                          falta = round2(falta - reensacado);
+                        }
+                        // Lo de allá se retira solo si con eso queda cubierto (si no, el pedido no se puede preparar todavía).
+                        if (falta <= 0.001) retiroAllaPrevisto.push(...tramos);
+                        return { id, producto, lineas: faltaPorLinea.get(id) ?? [], suelto, enAlla, reensacado, falta: round2(Math.max(0, falta)) };
+                      });
+                      return { base, reensacarPrevisto, retiroAllaPrevisto };
+                    };
+                    const plan = planear(true);
+                    // Lo que de verdad falta (hay que pilarlo), por arroz base, con los renglones (marca · peso) que no se cubren.
+                    const faltantes = plan.base.filter((f) => f.falta > 0.001);
+                    const sinAllaElegido = Boolean(orderAllaLlego[o.id]?.aqui);
+                    const planAqui = sinAllaElegido || faltantes.length > 0 ? planear(false) : plan;
+                    const reensacarPrevisto = (sinAllaElegido ? planAqui : plan).reensacarPrevisto;
+                    const retiroAllaPrevisto = plan.retiroAllaPrevisto;
+                    // Con «⚙️ Preparar igual» esto queda en negativo en la piladora (lo de allá no se toca).
+                    const enNegativo = planAqui.base.filter((f) => f.falta > 0.001);
                     const retiroAlla = (o.prepared_at
                       ? (o.retirado_alla ?? []).map((x) => ({ producto: products.find((p) => p.id === x.product_id)?.name ?? "producto", bodega: x.bodega, qq: Number(x.qq) }))
                       : retiroAllaPrevisto).filter((x) => x.qq > 0.001);
-                    const llenosPedidoQq = round2((o.llenos_dueno ?? []).reduce((s, x) => {
-                      const pedido = o.items.some((it) => it.product_id === x.product_id && pesoSacoDeLinea(it.peso_saco, it.presentation_name) === Number(x.peso));
-                      return pedido ? s + Number(x.qq) : s;
-                    }, 0));
-                    const dispUbicQq = round2([...invIdsPedido].reduce((s, id) => s + stockDueno(id), 0) + llenosPedidoQq);
-                    // Lo que de verdad falta: por arroz base, con los renglones (marca · peso) que no alcanzaron a cubrirse.
-                    const faltantes = [...demandaPorProducto.entries()].map(([id, requerido]) => ({
-                      id, producto: products.find((p) => p.id === id)?.name ?? "arroz",
-                      hay: round2(Math.max(0, stockDueno(id))), falta: round2(Math.max(0, requerido - round2(stockDueno(id)))),
-                      lineas: faltaPorLinea.get(id) ?? []
-                    })).filter((f) => f.falta > 0.001);
+                    // Bultos llenos de cualquier marca y peso del mismo arroz base (se reensacan si hace falta).
+                    const enBultosDe = (id: string) => round2((o.llenos_dueno ?? [])
+                      .filter((x) => getInventoryProductForBrand(products.find((p) => p.id === x.product_id)?.name ?? "") === id)
+                      .reduce((s2, x) => s2 + Number(x.qq), 0));
+                    // «QQ disp.»: todo el arroz de la base del pedido (suelto + allá + bultos), igual que en Inventario.
+                    const dispUbicQq = round2([...invIdsPedido].reduce((s, id) => s + stockDueno(id) + enBultosDe(id), 0));
                     const faltanteTerminadoQq = round2(faltantes.reduce((total, f) => total + f.falta, 0));
-                    // Bultos llenos de las mismas marcas que sobran (otro peso de saco): pista para cambiar el pedido.
-                    const llenosSobrantes = (o.llenos_dueno ?? []).map((x) => ({
-                      marca: o.items.find((it) => it.product_id === x.product_id)?.product_name ?? "marca", peso: Number(x.peso),
-                      qq: round2(llenosLibres.get(`${x.product_id}|${Number(x.peso)}`) ?? 0)
-                    })).filter((x) => x.qq > 0.001);
+                    // 🧵 Sacos nuevos que se llenan con arroz suelto (incluido lo reensacado), por marca y peso.
+                    const ensacar = [...faltaPorLinea.values()].flat().filter((l) => l.peso && l.qq > 0.001)
+                      .map((l) => ({ marca: l.marca, peso: Number(l.peso), qq: l.qq, sacos: Math.ceil((l.qq * 100) / Number(l.peso) - 1e-6) }));
+                    // ⚠️ Otros pedidos del mismo dueño esperan el mismo arroz y no alcanza para todos: se atiende al que llegue primero.
+                    const competencia = [...invIdsPedido].map((id) => {
+                      const nombre = products.find((p) => p.id === id)?.name ?? "arroz";
+                      const delPedido = round2(o.items.filter((it) => (it.inventory_product_id || getInventoryProductForBrand(it.product_name)) === id).reduce((s2, it) => s2 + Number(it.quantity), 0));
+                      const otros = colaPendientes.filter((p2) => p2.id !== o.id && !p2.prepared_at && p2.accionista_id === o.accionista_id)
+                        .map((p2) => ({ cliente: p2.customer_name ?? p2.order_number, qq: round2(p2.items.filter((it) => (it.inventory_product_id || getInventoryProductForBrand(it.product_name)) === id).reduce((s2, it) => s2 + Number(it.quantity), 0)) }))
+                        .filter((x) => x.qq > 0.001);
+                      const hay = round2(Math.max(0, stockDueno(id)) + enBultosDe(id));
+                      const piden = round2(delPedido + otros.reduce((s2, x) => s2 + x.qq, 0));
+                      return { nombre, otros, hay, piden };
+                    }).filter((c) => c.otros.length > 0 && c.piden > c.hay + 0.001);
                     const operable = puedeOperarPedido(o);
                     const listoParaPreparar = faltanteTerminadoQq <= 0.001;
                     const enfocado = focusOrderId === o.id;
@@ -20666,20 +20752,30 @@ Motivo (obligatorio):`, ""));
                           📦 Sale de bultos ya llenos: {llenosUsados.map((x) => `${x.qq.enReal()} QQ ${x.marca} ${x.peso} lb`).join(" · ")}
                         </div>
                       )}
+                      {!listo && ensacar.length > 0 && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          🧵 Se ensaca del arroz suelto: {ensacar.map((x) => `${x.sacos} sacos de ${x.marca} ${x.peso} lb (${x.qq.enReal()} QQ)`).join(" · ")}
+                        </div>
+                      )}
+                      {!listo && reensacarPrevisto.length > 0 && (
+                        <div style={{ fontSize: 12, fontWeight: 700, color: "#1d4ed8" }}>
+                          🔁 Se reensaca: se abren {reensacarPrevisto.map((x) => `${x.bultos} bultos de ${x.marca} ${x.peso} lb (${x.qq.enReal()} QQ)`).join(" · ")} para llenar los sacos de este pedido. Se hace solo al confirmar la preparación.
+                        </div>
+                      )}
+                      {!listo && competencia.map((c) => (
+                        <div key={c.nombre} style={{ fontSize: 12, fontWeight: 700, color: "#b45309" }}>
+                          ⚠️ Otros pedidos esperan {c.nombre}: {c.otros.map((x) => `${x.cliente} ${x.qq.enReal()} QQ`).join(" · ")}. Entre todos piden {c.piden.enReal()} QQ y hay {c.hay.enReal()} QQ: se despacha al que llegue primero.
+                        </div>
+                      ))}
 
                       {!listo && !listoParaPreparar && (
                         <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 8, padding: "8px 12px", color: "#92400e", fontSize: 12.5, fontWeight: 700, display: "grid", gap: 4 }}>
                           <div>🌾 Faltan {faltanteTerminadoQq.enReal()} QQ para preparar y despachar este pedido.</div>
                           {faltantes.map((f) => (
                             <div key={f.id} style={{ fontWeight: 600 }}>
-                              • {f.lineas.map((l) => `${l.marca}${l.peso ? ` ${l.peso} lb` : ""}`).join(", ")}: {llenosUsados.length > 0 ? "lo que no está en bultos llenos sale" : "sale"} de {f.producto} suelto; hay {f.hay.enReal()} QQ y faltan {f.falta.enReal()} QQ.
+                              • {f.lineas.map((l) => `${l.marca}${l.peso ? ` ${l.peso} lb` : ""}`).join(", ")}: {llenosUsados.length > 0 ? "lo que no está en bultos llenos sale" : "sale"} de {f.producto}; hay {f.suelto.enReal()} QQ suelto{f.enAlla > 0.001 ? `, ${f.enAlla.enReal()} QQ allá` : ""}{f.reensacado > 0.001 ? ` y se reensacan ${f.reensacado.enReal()} QQ de otros sacos` : ""}{f.reensacado > 0.001 || f.enAlla > 0.001 ? ", y aun así faltan" : " y faltan"} {f.falta.enReal()} QQ: hay que pilarlos.
                             </div>
                           ))}
-                          {llenosSobrantes.length > 0 && (
-                            <div style={{ fontWeight: 600 }}>
-                              💡 Sobran bultos llenos: {llenosSobrantes.map((x) => `${x.qq.enReal()} QQ ${x.marca} ${x.peso} lb`).join(" · ")}. Si el cliente acepta otro saco, cambia el pedido con ✎ Editar.
-                            </div>
-                          )}
                           <div style={{ fontWeight: 600 }}>O registra la producción de lo que falta y vuelve a abrir el pedido. Si ya se está pilando, toca «⚙️ Preparar igual»: el inventario queda en negativo hasta registrar la producción.</div>
                         </div>
                       )}
@@ -20695,15 +20791,16 @@ Motivo (obligatorio):`, ""));
                         <button type="button" className="primary" title={`Faltan ${faltanteTerminadoQq.enReal()} QQ: sale de lo que se está pilando`} style={{ padding: "10px 12px", fontWeight: 800, marginTop: "auto", background: "#b45309", borderColor: "#b45309" }}
                           onClick={async () => {
                             try {
-                              const lista = faltantes.map((f) => `• ${f.producto}: hay ${f.hay.enReal()} QQ y faltan ${f.falta.enReal()} QQ`).join("\n");
+                              const negativoQq = round2(enNegativo.reduce((s2, f) => s2 + f.falta, 0));
+                              const lista = enNegativo.map((f) => `• ${f.producto}: hay ${f.suelto.enReal()} QQ suelto${f.reensacado > 0.001 ? ` y ${f.reensacado.enReal()} QQ para reensacar` : ""}; faltan ${f.falta.enReal()} QQ${f.enAlla > 0.001 ? ` (lo de allá, ${f.enAlla.enReal()} QQ, no se toca)` : ""}`).join("\n");
                               const ok = await confirmar({
-                                titulo: `¿Preparar ${o.order_number} aunque falten ${faltanteTerminadoQq.enReal()} QQ?`,
+                                titulo: `¿Preparar ${o.order_number} aunque falten ${negativoQq.enReal()} QQ?`,
                                 mensaje: `Sale de lo que se está pilando:\n${lista}\n\nEl inventario de ${o.accionista_name ?? "este socio"} queda en negativo hasta que registres la producción. Después se despacha como siempre.`,
                                 confirmar: "⚙️ Sí, preparar igual",
                                 cancelar: "No",
                                 tono: "aviso"
                               });
-                              if (ok) await prepararPedido(o, true, { faltantes });
+                              if (ok) await prepararPedido(o, true, { faltantes: enNegativo });
                             } catch (e) {
                               addToast(e instanceof Error ? e.message : String(e), "error");
                             }

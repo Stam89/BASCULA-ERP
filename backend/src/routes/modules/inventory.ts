@@ -350,6 +350,7 @@ inventoryRouter.get("/kardex", asyncRoute(async (req, res) => {
               CASE WHEN m.reference_type = 'weighing_tickets' THEN concat_ws(' · ', 'ticket #' || COALESCE(mst.raw_payload->>'numeroTicket', wt.ticket_number), fw.full_name) END,
               CASE WHEN m.reference_type IN ('processing_batches', 'processing_batch') THEN 'lote ' || COALESCE(l.lot_code, pl.lot_code) END,
               CASE WHEN m.reference_type = 'sales_order' THEN concat_ws(' · ', so.order_number, soc.full_name) END,
+              CASE WHEN m.reference_type = 'reensacado' THEN concat_ws(' · ', 'reensacado', so.order_number, soc.full_name) END,
               CASE WHEN m.reference_type = 'sales' THEN concat_ws(' · ', sa.sale_number, sac.full_name) END,
               CASE WHEN m.reference_type = 'cortesia' THEN concat_ws(' · ', 'cortesía', co.a_quien) END
             ) AS detalle
@@ -361,7 +362,7 @@ inventoryRouter.get("/kardex", asyncRoute(async (req, res) => {
        LEFT JOIN LATERAL (SELECT raw_payload FROM mobile_synced_tickets x WHERE x.weighing_ticket_id = wt.id LIMIT 1) mst ON true
        LEFT JOIN processing_batches pb ON m.reference_type IN ('processing_batches', 'processing_batch') AND pb.id::text = m.reference_id::text
        LEFT JOIN lots pl ON pl.id = pb.lot_id
-       LEFT JOIN sales_orders so ON m.reference_type = 'sales_order' AND so.id::text = m.reference_id::text
+       LEFT JOIN sales_orders so ON m.reference_type IN ('sales_order', 'reensacado') AND so.id::text = m.reference_id::text
        LEFT JOIN customers soc ON soc.id = so.customer_id
        LEFT JOIN sales sa ON m.reference_type = 'sales' AND sa.id::text = m.reference_id::text
        LEFT JOIN cortesias co ON m.reference_type = 'cortesia' AND co.id = m.reference_id

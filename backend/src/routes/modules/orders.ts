@@ -19,6 +19,7 @@ import { descontarSacosPedido, restaurarSacosPedido, type ResultadoSacos } from 
 import { revertCuadrillaDespachoVentaEntry, upsertCuadrillaDespachoVentaEntry } from "./cuadrilla.js";
 import { consumeInventoryFIFO } from "../../services/inventory-consume.js";
 import { traerDesdeAlla } from "../../services/traer-alla.js";
+import { deshacerReensacado, ejecutarReensacado, planReensacado, type BultoAbierto } from "../../services/reensacado.js";
 import { bultosLlenosDisponibles, marcasDelArrozBase, pesoExplicito } from "../../services/empacado.js";
 import { validarFleteRegreso, type FleteEnvejecido } from "../../services/campo-flete-envejecido.js";
 import { calculateOrderStockCoverage, CODIGOS_CASCARA, rawBackingCode, RENDIMIENTO_SUBPRODUCTO_DEFECTO, subproductoEsperadoQq } from "../../utils/order-stock-coverage.js";
@@ -29,23 +30,25 @@ import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { fechaDespachoValida, fecharDespachoEn } from "../../services/fecha-despacho.js";
 
 /**
- * 📦 Bultos YA LLENOS de las marcas del pedido (Flor, Oso…), por peso de saco, del dueño del pedido, en producto
- * terminado o allá (las mismas bodegas que mira bultosLlenosDisponibles). Al preparar salen PRIMERO
- * (services/empacado.ts) y solo el resto sale del arroz base; la cola los cuenta igual, para no decir
+ * 📦 Bultos YA LLENOS del dueño del pedido (Flor, Oso…), por marca, peso de saco y si están allá, en producto
+ * terminado o allá (las mismas bodegas que mira bultosLlenosDisponibles). Al preparar salen PRIMERO los de la marca y
+ * peso pedidos (services/empacado.ts) y solo el resto sale del arroz base; la cola los cuenta igual, para no decir
  * «faltan producir» cuando el arroz ya está empacado (07/12: Flor de STALYN en bultos de 25/100 lb no se contaba).
+ * Desde 2026-12-08 vienen TODAS las marcas del dueño: los bultos de otra marca u otro peso del mismo arroz se
+ * REENSACAN si hace falta (services/reensacado.ts) y la cola muestra cuántos se abrirían. Solo pedidos pendientes.
  */
-const SQL_LLENOS_DEL_DUENO = `COALESCE((
-              SELECT json_agg(json_build_object('product_id', x.product_id, 'peso', x.peso, 'qq', x.qq) ORDER BY x.peso)
+const SQL_LLENOS_DEL_DUENO = `CASE WHEN o.status <> 'PENDING' THEN '[]'::json ELSE COALESCE((
+              SELECT json_agg(json_build_object('product_id', x.product_id, 'peso', x.peso, 'qq', x.qq, 'externo', x.externo) ORDER BY x.peso)
                 FROM (
-                SELECT m.product_id, m.sack_weight_lb::float AS peso, SUM(m.quantity)::float AS qq
+                SELECT m.product_id, m.sack_weight_lb::float AS peso, (w.type = 'EXTERNO') AS externo, SUM(m.quantity)::float AS qq
                   FROM inventory_movements m
                   JOIN warehouses w ON w.id = m.warehouse_id AND w.type IN ('FINISHED_GOODS', 'EXTERNO')
+                  JOIN products bp ON bp.id = m.product_id AND bp.product_type = 'PACKAGED_GOOD'
                  WHERE m.accionista_id = o.accionista_id AND m.ownership = 'OWNED' AND m.sack_weight_lb IS NOT NULL
-                   AND m.product_id IN (SELECT i.product_id FROM sales_order_items i WHERE i.order_id = o.id)
-                 GROUP BY m.product_id, m.sack_weight_lb
+                 GROUP BY m.product_id, m.sack_weight_lb, (w.type = 'EXTERNO')
                 HAVING SUM(m.quantity) > 0.0005
               ) x
-            ), '[]'::json)`;
+            ), '[]'::json) END`;
 
 /** Datos de cada renglón que la cola necesita para contar los bultos llenos (tipo de producto y peso del saco). */
 const SQL_RENGLON_EMPAQUE = `'product_type', p.product_type,
@@ -521,6 +524,8 @@ async function crearCobroDelPedido(
 // QUINTALES. IDEMPOTENTE: si el pedido ya tiene su salida registrada, no vuelve a
 // descontar (evita doble descuento). El despacho posterior usa omitirInventario.
 type RetiroAlla = { producto: string; bodega: string; qq: number };
+/** Bultos que se abrieron para armar el pedido (🔁 reensacado). */
+type Reensacado = { marca: string; peso: number; bultos: number; qq: number };
 
 async function descontarInventarioPreparacion(
   client: PoolClient,
@@ -533,17 +538,19 @@ async function descontarInventarioPreparacion(
     // aunque el inventario aún no lo tenga; no se toca lo de allá y la piladora puede quedar en negativo un rato.
     desdePiladora?: boolean;
   }
-): Promise<{ retiros: RetiroAlla[]; traidos: RetiroAlla[] }> {
+): Promise<{ retiros: RetiroAlla[]; traidos: RetiroAlla[]; reensacados: Reensacado[] }> {
   const ya = await client.query(
     "SELECT 1 FROM inventory_movements WHERE reference_type = 'sales_order' AND reference_id = $1 AND movement = 'OUT' LIMIT 1",
     [opts.orderId]
   );
-  if (ya.rowCount) return { retiros: [], traidos: [] }; // ya descontado en una preparación previa
+  if (ya.rowCount) return { retiros: [], traidos: [], reensacados: [] }; // ya descontado en una preparación previa
   const retiros: RetiroAlla[] = [];
   const traidos: RetiroAlla[] = [];
   // Viajes por proveedor (si «ya llegó»): bodega «Allá» → productos y QQ.
   const viajes = new Map<string, { bodega: string; items: Array<{ product_id: string; quantity: number; producto: string }> }>();
   const salidasPlan: Array<{ productId: string; nombre: string; warehouseId: string; qq: number; bodega?: string }> = [];
+  const reensacar: Array<{ baseProductId: string; bultos: BultoAbierto[] }> = [];
+  const reensacados: Reensacado[] = [];
 
   const items = await client.query(
     `SELECT i.inventory_product_id, i.product_id, i.quantity, i.presentation_id, i.presentation_name, p.product_type, p.name
@@ -556,6 +563,7 @@ async function descontarInventarioPreparacion(
   const salidasLlenas: Array<{ productId: string; nombre: string; warehouseId: string; qq: number; peso: number; bodega?: string }> = [];
   // Agrupa por producto de inventario para validar/descontar una vez por producto.
   const porProducto = new Map<string, number>();
+  const marcasPedido = new Set<string>(items.rows.filter((it) => it.product_type === "PACKAGED_GOOD").map((it) => String(it.product_id)));
   for (const it of items.rows) {
     let qqLinea = round2(Number(it.quantity || 0));
     const peso = it.product_type === "PACKAGED_GOOD" && qqLinea > 0
@@ -588,6 +596,7 @@ async function descontarInventarioPreparacion(
     );
     const dePiladora = Math.min(qq, Math.max(0, round2(Number(enPiladora.rows[0]?.q ?? 0))));
     let falta = round2(qq - dePiladora);
+    // Orden (2026-12-08): suelto de la piladora → lo de allá → 🔁 reensacar lo que aun así falte.
     const allas = falta > 0.001 && !opts.desdePiladora ? (await client.query(
       `SELECT w.id, w.name, SUM(m.quantity)::float AS q, MIN(m.created_at) AS desde
          FROM inventory_movements m JOIN warehouses w ON w.id = m.warehouse_id AND w.type = 'EXTERNO'
@@ -603,10 +612,29 @@ async function descontarInventarioPreparacion(
       tramos.push({ warehouseId: a.id, qq: toma, bodega: a.name });
       falta = round2(falta - toma);
     }
-    // Si ni con lo de allá alcanza, la piladora toma todo y consumeInventoryFIFO avisa el faltante (como antes).
+    // 🔁 Lo que ni el suelto ni lo de allá cubren se REENSACA: se abren bultos llenos del mismo arroz (otra marca u otro
+    // peso) de la piladora y ese arroz pasa a suelto para este pedido (pasa a la salida de la piladora).
+    if (falta > 0.001) {
+      const tomadosAqui = new Map<string, number>();
+      for (const [k, v] of tomadoLleno) {
+        const [pid, peso, wid] = k.split("|");
+        if (wid === opts.warehouseId) tomadosAqui.set(`${pid}|${Number(peso)}`, v);
+      }
+      const bultos = await planReensacado(client, {
+        orderId: opts.orderId, accionistaId: opts.accionistaId, baseProductId: productId, warehouseId: opts.warehouseId,
+        qq: falta, marcasPedido, tomados: tomadosAqui
+      });
+      if (bultos.length) {
+        reensacar.push({ baseProductId: productId, bultos });
+        falta = round2(falta - bultos.reduce((s, b) => s + b.qq, 0));
+      }
+    }
+    // Lo de allá se usa si con eso (y lo reensacado) queda cubierto; si no, la piladora toma todo y consumeInventoryFIFO
+    // avisa el faltante (o queda en negativo si «se está pilando», que nunca toca lo de allá).
     const usarAlla = falta <= 0.001 && tramos.length > 0;
+    const deAlla = round2(tramos.reduce((s, t) => s + t.qq, 0));
     const salidas = usarAlla
-      ? [...(dePiladora > 0.001 ? [{ warehouseId: opts.warehouseId, qq: dePiladora }] : []), ...tramos]
+      ? [...(qq - deAlla > 0.001 ? [{ warehouseId: opts.warehouseId, qq: round2(qq - deAlla) }] : []), ...tramos]
       : [{ warehouseId: opts.warehouseId, qq }];
     const nombre = usarAlla ? (await client.query("SELECT name FROM products WHERE id = $1", [productId])).rows[0]?.name ?? "producto" : "";
     if (usarAlla && opts.allaYaLlego) {
@@ -637,6 +665,18 @@ async function descontarInventarioPreparacion(
     for (const i of v.items) traidos.push({ producto: i.producto, bodega: v.bodega, qq: i.quantity });
   }
 
+  // 1b) 🔁 Reensacado: se abren los bultos antes de sacar el arroz suelto del pedido.
+  if (reensacar.length) {
+    const numero = (await client.query("SELECT order_number FROM sales_orders WHERE id = $1", [opts.orderId])).rows[0]?.order_number ?? null;
+    for (const r of reensacar) {
+      await ejecutarReensacado(client, {
+        orderId: opts.orderId, orderNumber: numero, accionistaId: opts.accionistaId, warehouseId: opts.warehouseId,
+        baseProductId: r.baseProductId, bultos: r.bultos, createdBy: opts.createdBy ?? null
+      });
+      for (const b of r.bultos) reensacados.push({ marca: b.marca, peso: b.peso, bultos: b.bultos, qq: b.qq });
+    }
+  }
+
   // 2) La salida por venta: primero los bultos llenos de la marca (con su peso de saco)…
   for (const s of salidasLlenas) {
     await consumeInventoryFIFO(client, {
@@ -661,7 +701,7 @@ async function descontarInventarioPreparacion(
     });
     if (s.bodega) retiros.push({ producto: s.nombre, bodega: s.bodega, qq: s.qq });
   }
-  return { retiros, traidos };
+  return { retiros, traidos, reensacados };
 }
 
 // Restaura el inventario descontado en la preparación (al revertir la preparación
@@ -673,6 +713,8 @@ async function restaurarInventarioPreparacion(client: PoolClient, orderId: strin
   );
   // Los sacos descontados al preparar vuelven a la bodega (ENTRADA en el kárdex).
   await restaurarSacosPedido(client, orderId);
+  // 🔁 Los bultos que se abrieron para este pedido vuelven a estar llenos (y sus sacos salen de «Saco Usado»).
+  await deshacerReensacado(client, orderId);
   return r.rowCount ?? 0;
 }
 
@@ -845,6 +887,7 @@ ordersRouter.patch("/:id/prepare", asyncRoute(async (req, res) => {
   let sacos: ResultadoSacos | null = null;
   let retirosAlla: RetiroAlla[] = [];
   let traidosAlla: RetiroAlla[] = [];
+  let reensacados: Reensacado[] = [];
   const result = await inTransaction(async (client) => {
     const order = await client.query(
       "SELECT id, status, order_number FROM sales_orders WHERE id = $1 AND accionista_id = $2 FOR UPDATE",
@@ -866,7 +909,7 @@ ordersRouter.patch("/:id/prepare", asyncRoute(async (req, res) => {
         warehouseId = wh.rows[0]?.id ?? null;
       }
       if (!warehouseId) throw new ApiError(400, "No se encontró la bodega de producto terminado para descontar el inventario.");
-      ({ retiros: retirosAlla, traidos: traidosAlla } = await descontarInventarioPreparacion(client, {
+      ({ retiros: retirosAlla, traidos: traidosAlla, reensacados } = await descontarInventarioPreparacion(client, {
         orderId: req.params.id as string,
         accionistaId,
         warehouseId,
@@ -896,7 +939,7 @@ ordersRouter.patch("/:id/prepare", asyncRoute(async (req, res) => {
     );
     return updated.rows[0];
   });
-  res.json({ ...result, ...(sacos ? { sacos } : {}), retiros_alla: retirosAlla, traidos_alla: traidosAlla });
+  res.json({ ...result, ...(sacos ? { sacos } : {}), retiros_alla: retirosAlla, traidos_alla: traidosAlla, reensacados });
 }));
 
 // 🚚 DESPACHO PARCIAL (pedido del dueño 2026-10-23): el camión no se lleva todo. El pedido queda con lo cargado y lo
@@ -935,6 +978,10 @@ async function separarSaldoDelPedido(
       WHERE m.reference_type = 'sales_order' AND m.reference_id = $1 AND m.movement = 'OUT' LIMIT 1`, [order.id]
   )).rows[0]?.warehouse_id ?? (await client.query("SELECT id FROM warehouses WHERE type = 'FINISHED_GOODS' ORDER BY name LIMIT 1")).rows[0]?.id;
   if (!bodega) throw new ApiError(409, "No se encontró la bodega de producto terminado.");
+  // Preparado «se está pilando» (quedó en negativo): al repartirlo entre los dos pedidos se descuenta igual.
+  const sePilaba = Boolean((await client.query(
+    `SELECT 1 FROM inventory_movements WHERE reference_type = 'sales_order' AND reference_id = $1 AND movement = 'OUT'
+        AND notes LIKE 'Sin stock suficiente: queda en negativo%' LIMIT 1`, [order.id])).rowCount);
   await restaurarInventarioPreparacion(client, order.id);
 
   // El saldo: número PED-…-S1, S2… sobre el pedido original.
@@ -970,9 +1017,9 @@ async function separarSaldoDelPedido(
   // El cobro no cambia (pedido completo): la cuenta del pedido y su total quedan como estaban.
 
   // Inventario y sacos de la preparación, ahora repartidos entre los dos pedidos (el saldo queda preparado).
-  await descontarInventarioPreparacion(client, { orderId: order.id, accionistaId: order.accionista_id ?? undefined, warehouseId: bodega, createdBy });
+  await descontarInventarioPreparacion(client, { orderId: order.id, accionistaId: order.accionista_id ?? undefined, warehouseId: bodega, createdBy, desdePiladora: sePilaba });
   await descontarSacosPedido(client, order.id);
-  await descontarInventarioPreparacion(client, { orderId: saldo.id, accionistaId: order.accionista_id ?? undefined, warehouseId: bodega, createdBy });
+  await descontarInventarioPreparacion(client, { orderId: saldo.id, accionistaId: order.accionista_id ?? undefined, warehouseId: bodega, createdBy, desdePiladora: sePilaba });
   await descontarSacosPedido(client, saldo.id);
   return {
     order_number: saldo.order_number, qq: round2(lineas.reduce((s, l) => s + l.queda, 0)), total: totalQueda,
