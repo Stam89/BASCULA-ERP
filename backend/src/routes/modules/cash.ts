@@ -29,6 +29,7 @@ import { getMatrizId } from "../../services/matriz.js";
 import { anularDescuentoPrestamo, consultarPrestamo, descontarPrestamo, exigirFondoSinDescuentos } from "../../services/prestamo-selectora.js";
 import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { corregirIngresoDeCaja } from "../../services/corregir-ingreso.js";
+import { corregirCobroDeVenta } from "../../services/corregir-venta-caja.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
 import type { PoolClient } from "pg";
 
@@ -1154,6 +1155,17 @@ cashRouter.post("/movements/:id/corregir", requirePermiso("ANULAR"), asyncRoute(
   }));
   res.locals.auditResumen = `Corrigió un ingreso de caja: «${out.antes.descripcion ?? ""}» ${dinero(out.antes.monto)}` +
     ` → «${out.ahora.descripcion}» ${dinero(out.ahora.monto)}`;
+  res.json(out);
+}));
+
+// ✏️ Valor y 💵/🏦 del cobro de una venta detalle de contado (dueño 2026-12-08). Con la clave para corregir.
+cashRouter.post("/movements/:id/corregir-venta", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    monto: z.number().positive().max(100000000).optional(),
+    medio: z.enum(["EFECTIVO", "BANCO"]).optional()
+  }).refine((b) => b.monto !== undefined || b.medio !== undefined, "No cambiaste nada.").parse(req.body);
+  const out = await inTransaction((client) => corregirCobroDeVenta(client, { id: String(req.params.id), accionistaId: (req as AuthenticatedRequest).accionistaId, ...body }));
+  res.locals.auditResumen = `Corrigió el cobro «${out.descripcion}»: ${out.resumen}`;
   res.json(out);
 }));
 

@@ -37,6 +37,10 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
   const saleId = venta ? venta.id : mov?.reference_type === "sales" ? mov.reference_id ?? null : null;
   const clienteAhora = venta ? venta.cliente : clienteDelTexto(mov?.description);
   const montoEditable = !!mov && !mov.reference_type;
+  // 2026-12-08: el cobro de una venta detalle de contado también cambia de valor y de 💵/🏦 (el servidor dice si no se puede).
+  const cobroVenta = !!mov && mov.reference_type === "sales" && mov.movement === "INCOME";
+  const medioAntes: "EFECTIVO" | "BANCO" = mov?.medio === "BANCO" ? "BANCO" : "EFECTIVO";
+  const [medio, setMedio] = useState<"EFECTIVO" | "BANCO">(medioAntes);
   const [cliente, setCliente] = useState("");
   const [detalle, setDetalle] = useState(mov?.description ?? "");
   const [monto, setMonto] = useState(mov ? String(Number(mov.amount)) : "");
@@ -51,6 +55,13 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
     const nuevoCliente = cliente.trim().replace(/\s+/g, " ");
     const cambiaCliente = !!saleId && nuevoCliente.length >= 2 && normal(nuevoCliente) !== normal(clienteAhora ?? "");
     const cambios: { descripcion?: string; monto?: number } = {};
+    const venta2: { monto?: number; medio?: "EFECTIVO" | "BANCO" } = {};
+    if (mov && cobroVenta) {
+      const n = Number(monto.replace(",", "."));
+      if (!Number.isFinite(n) || n <= 0) { setError("El valor tiene que ser mayor que cero. Si la venta no va, anúlala."); return; }
+      if (Math.abs(n - Number(mov.amount)) >= 0.005) venta2.monto = Math.round(n * 100) / 100;
+      if (medio !== medioAntes) venta2.medio = medio;
+    }
     if (mov) {
       const d = detalle.trim().replace(/\s+/g, " ");
       if (d !== (mov.description ?? "").trim().replace(/\s+/g, " ")) cambios.descripcion = d;
@@ -62,7 +73,8 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
       if (montoEditable && Math.abs(n - Number(mov.amount)) >= 0.005) cambios.monto = Math.round(n * 100) / 100;
     }
     if (cambios.descripcion !== undefined && cambios.descripcion.length < 2) { setError("Escribe el detalle del ingreso."); return; }
-    if (!cambiaCliente && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
+    const cambiaVenta = venta2.monto !== undefined || venta2.medio !== undefined;
+    if (!cambiaCliente && !cambiaVenta && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
     setGuardando(true);
     const hecho: string[] = [];
     try {
@@ -71,6 +83,10 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
         await apiPost(`/cash/movements/${mov.id}/corregir`, cambios);
         if (cambios.monto !== undefined) hecho.push(`monto ${money(Number(mov.amount))} → ${money(cambios.monto)}`);
         if (cambios.descripcion !== undefined) hecho.push("detalle");
+      }
+      if (mov && cambiaVenta) {
+        const r = await apiPost<{ resumen: string }>(`/cash/movements/${mov.id}/corregir-venta`, venta2);
+        hecho.push(r.resumen);
       }
       if (cambiaCliente && saleId) {
         const comprador = persona
@@ -137,7 +153,22 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
             <input name="monto" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} />
           </label>
         )}
-        {mov && !montoEditable && (
+        {mov && cobroVenta && (
+          <>
+            <label>
+              <span>💵 Valor de la venta <small className="muted" style={{ fontWeight: 400 }}>(cambia la venta y lo cobrado; solo con la caja abierta)</small></span>
+              <input name="valor" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} />
+            </label>
+            <div>
+              <span>¿Cómo pagó?</span>
+              <div className="buttonRow" style={{ marginTop: 4 }}>
+                <button type="button" className={medio === "EFECTIVO" ? "primary" : ""} onClick={() => setMedio("EFECTIVO")}>💵 Efectivo</button>
+                <button type="button" className={medio === "BANCO" ? "primary" : ""} onClick={() => setMedio("BANCO")}>🏦 Transferencia</button>
+              </div>
+            </div>
+          </>
+        )}
+        {mov && !montoEditable && !cobroVenta && (
           <p className="muted" style={{ fontSize: 12 }}>El monto de una venta o de un cobro no se cambia aquí: si está mal, anúlalo y hazlo de nuevo.</p>
         )}
         {error && <p className="vdCard__aviso" role="alert">{error}</p>}
