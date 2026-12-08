@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · 🏪 Fomento a crédito de proveedor + 🧾 Cheques por cobrar en Por Pagar — PUBLICADO
+- Migración `20261169_cheques_y_fomento_credito.sql`: tabla `cheques_por_pagar` y `fomento_entregas.payable_id`.
+- Fomentos › Registrar Entrega › «🏪 Crédito / Proveedor (Por Pagar)» (`credito_proveedor` en POST /fomentos/:id/entregas): suma al fomento SIN caja ni banco y crea la CxP al proveedor (reference_type `fomento_credito`, categoría FOMENTO_ENTREGA) del dueño del fomento; borrar la entrega cancela la CxP (409 si ya tiene pagos o un cheque pendiente).
+- Por Pagar › detalle del acreedor › «🧾 Pagar con cheque» (`/cash/payables/cheques`): queda PENDIENTE con fecha de cobro, no baja la deuda. El aviso «Cheques por cobrar» sale arriba de Por Pagar (🔴 vencido / 🟠 hoy / 🟡 ≤3 días) y en la campanita (tipo CHEQUE, una sola vez por cheque). «✅ Cobrado: descontar» paga con `pagarCuentasEnGrupo` y medio BANCO (una sola vez, con FOR UPDATE); si se anula ese movimiento el cheque vuelve a PENDIENTE. No se puede comprometer en cheques más que la deuda.
+- Prueba: `_qa-cheques.mjs` en la copia (22 ✅).
+
 ## ▶ 08/12 · 📦 Atajo «Estibada» de la Caja = pago al ESTIBADOR (ya no «Obra civil») — PUBLICADO
 - Antes el atajo guardaba GASTO_OPERATIVO, que se llama «Obra civil / Gastos generales». Ahora (solo la Matriz) va por `POST /cuadrilla/pago-estibada`.
 - Paga primero sus estibadas de venta pendientes (origen VENTA, de la más vieja a la más nueva, mientras alcance el monto).

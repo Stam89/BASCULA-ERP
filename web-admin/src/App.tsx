@@ -48,6 +48,7 @@ import { DeudaManual } from "./components/DeudaManual";
 import { CuentasEntreSocios, type OpEntreSocios } from "./components/CuentasEntreSocios";
 import { VentasPorAsignar } from "./components/VentasPorAsignar";
 import { VentasPorConfirmar } from "./components/VentasPorConfirmar";
+import { ChequesAvisos, ChequeNuevo, useCheques } from "./components/ChequesPorPagar";
 import { Cortesias } from "./components/Cortesias";
 import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
 import { PlanDelDia } from "./components/PlanDelDia";
@@ -3262,6 +3263,8 @@ export function App() {
   const [pagoDirectoA, setPagoDirectoA] = useState("");
   const [cashSummary, setCashSummary] = useState<CashSummary | null>(null);
   const [cashPayables, setCashPayables] = useState<AccountPayable[]>([]);
+  // 🧾 Cheques a proveedores: se recargan al entrar a Por Pagar y cada vez que cambian las cuentas.
+  const chequesPP = useCheques(activeTab === "Por Pagar" ? cashPayables : null);
   const [anticipoFarmerId, setAnticipoFarmerId] = useState("");
   // 🌾 Arroz en cáscara (mejora 3 de la caja, 2026-10-28): concepto elegido en un toque y alta rápida del agricultor.
   const [anticipoConcepto, setAnticipoConcepto] = useState("Anticipo por arroz en cáscara");
@@ -4058,6 +4061,10 @@ export function App() {
   const [fomentoEntregaForm, setFomentoEntregaForm] = useState({ fecha: hoyLocal(), valor: "", concepto: "", es_saldo_anterior: false, meses_interes_fijo: "1" });
   // 🚫 Entrega sin gasto administrativo (báscula, flete, cosechadora): se le pone «interés hasta» = su propia fecha.
   const [fomentoEntregaSinGasto, setFomentoEntregaSinGasto] = useState(false);
+  // 🏪 Entrega a crédito de un proveedor (insumos fiados): sin caja ni banco; nace la Por Pagar al proveedor.
+  const [fomentoCredito, setFomentoCredito] = useState(false);
+  const [fomentoProveedor, setFomentoProveedor] = useState("");
+  const [fomentoCreditoVence, setFomentoCreditoVence] = useState("");
   // Confirmación de eliminación de una entrega (con su valor/fecha para el mensaje).
   const [confirmarEntrega, setConfirmarEntrega] = useState<{ fomentoId: string; entregaId: string; valor: number; fecha: string } | null>(null);
   // ✏️ Corregir una entrega de fomento (fecha, valor, detalle) — pedido del dueño 2026-12-01.
@@ -10448,12 +10455,16 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   async function submitFomentoEntrega(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!fomentoDetalle) return;
-    const creada = await apiPost<{ id?: string; fecha?: string }>(`/fomentos/${fomentoDetalle.id}/entregas`, {
+    const provTxt = fomentoProveedor.trim();
+    if (fomentoCredito && provTxt.length < 2) { addToast("🏪 Escribe o elige el proveedor que dio el crédito.", "error"); return; }
+    const provSel = fomentoCredito ? proveedoresCaja.find((p) => p.name.trim().toLowerCase() === provTxt.toLowerCase()) : undefined;
+    const creada = await apiPost<{ id?: string; fecha?: string; credito_proveedor?: { proveedor: string } }>(`/fomentos/${fomentoDetalle.id}/entregas`, {
       fecha: fomentoEntregaForm.fecha,
       valor: Number(fomentoEntregaForm.valor),
       concepto: fomentoEntregaForm.concepto || undefined,
-      cash_register_id: dashboard.current_cash_register?.id,
-      ...cuerpoEntregaFomento()
+      ...(fomentoCredito
+        ? { credito_proveedor: { supplier_id: provSel?.id, nombre: provSel ? undefined : provTxt, vence: fomentoCreditoVence || undefined } }
+        : { cash_register_id: dashboard.current_cash_register?.id, ...cuerpoEntregaFomento() })
     });
     if (fomentoEntregaSinGasto && creada?.id) {
       await apiOk(`/fomentos/${fomentoDetalle.id}/entregas/${creada.id}/interes-hasta`, {
@@ -10462,14 +10473,18 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       }).catch((err) => addToast(`La entrega se registró, pero no se pudo quitar su gasto adm.: ${(err as Error).message}`, "error"));
     }
     setFomentoEntregaSinGasto(false);
-    const aviso = fomentoPorTransferencia() ? avisoTransferenciaFomento() : null;
+    const credito = creada?.credito_proveedor;
+    const aviso = credito ? `🏪 Entrega a crédito de ${credito.proveedor}: sumó al fomento y quedó en Por Pagar al proveedor (no salió de caja ni banco)`
+      : fomentoPorTransferencia() ? avisoTransferenciaFomento() : null;
+    setFomentoCredito(false); setFomentoProveedor(""); setFomentoCreditoVence("");
     reiniciarMedio();
     setFomentoTransferidoA("");
     setFomentoEntregaForm({ fecha: hoyLocal(), valor: "", concepto: "", es_saldo_anterior: false, meses_interes_fijo: "1" });
     addToast(aviso ?? "Entrega registrada" + (dashboard.current_cash_register ? " y descontada de caja" : ""), "success");
     await loadFomentoDetalle(fomentoDetalle.id);
     await refreshFomentos();
-    if (dashboard.current_cash_register?.id) await refreshCaja(dashboard.current_cash_register.id);
+    if (credito) refreshPayables().catch(() => undefined);
+    else if (dashboard.current_cash_register?.id) await refreshCaja(dashboard.current_cash_register.id);
   }
 
   // Ajuste del INTERÉS FIJO del saldo arrastrado desde la cabecera del fomento.
@@ -25496,13 +25511,24 @@ Motivo (obligatorio):`, ""));
                             </span>
                           </label>
                         )}
-                        {cajaAdmiteTransferencia && (
+                        <EntregaCreditoProveedor activo={fomentoCredito}
+                          onActivo={(v) => {
+                            setFomentoCredito(v);
+                            if (v && proveedoresCaja.length === 0) apiGet<Array<{ id: string; name: string }>>("/suppliers").then(setProveedoresCaja).catch(() => undefined);
+                          }}
+                          proveedor={fomentoProveedor} onProveedor={setFomentoProveedor} vence={fomentoCreditoVence} onVence={setFomentoCreditoVence}
+                          proveedores={proveedoresCaja} />
+                        {cajaAdmiteTransferencia && !fomentoCredito && (
                           <EntregaFomentoMedio medio={medioMostrado} onMedio={elegirMedio} mixta={cajaEsMixta}
                             transferidoA={fomentoTransferidoA} onTransferidoA={setFomentoTransferidoA}
                             onFangueada={() => setFomentoEntregaForm(p => ({...p, concepto: "Fangueada"}))} />
                         )}
+                        {fomentoCredito && (
+                          <button type="button" className="btnSecondary" onClick={() => setFomentoEntregaForm(p => ({...p, concepto: "Fangueada"}))}
+                            style={{ fontSize: 12, padding: "3px 10px", alignSelf: "flex-start" }}>🚜 Es una fangueada</button>
+                        )}
                         <button type="submit" style={{ background: "var(--c-brand)", color: "#fff", border: "none", borderRadius: 6, padding: "8px 16px", cursor: "pointer", fontWeight: 700 }}>
-                          {fomentoPorTransferencia() ? "Registrar Transferencia" : "Registrar Entrega"}
+                          {fomentoCredito ? "🏪 Registrar a crédito (Por Pagar)" : fomentoPorTransferencia() ? "Registrar Transferencia" : "Registrar Entrega"}
                         </button>
                       </form>
                     </details>
@@ -26161,6 +26187,9 @@ Motivo (obligatorio):`, ""));
                   )}
                 </div>
               </div>
+              <ChequesAvisos cheques={chequesPP.cheques} cajaId={dashboard.current_cash_register?.id ?? null} puedeAnular={canAnular}
+                avisar={(m, t) => addToast(m, t)}
+                onCambio={() => { void chequesPP.cargar(); refreshPayables().catch(() => undefined); const id = dashboard.current_cash_register?.id; if (id) refreshCaja(id).catch(() => undefined); }} />
               {conMesAMes && deAgricultores.length > 0 && (
                 <div className="apAgricultoresNota">
                   🌾 Las cuentas de agricultores ({gruposAgricultores.length}) — liquidaciones, compras y su saldo inicial — están abajo en
@@ -26285,11 +26314,23 @@ Motivo (obligatorio):`, ""));
                   const sel = detalleGrupo.items.filter((p) => p.reference_type === "selectora_servicio" && p.selectora_provider_id && Number(p.balance) > 0);
                   const esTransporte = detalleGrupo.items.length > 0 && detalleGrupo.items.every((p) => p.reference_type === "campo_servicio");
                   if (esTransporte) return <PagoDirectoTransporte value={pagoDirectoA} onChange={setPagoDirectoA} />;
-                  return sel.length > 0 ? (
-                    <PrestamoSelectora providerId={String(sel[0].selectora_provider_id)} payableIds={sel.map((p) => p.id)}
-                      saldoCuentas={round2(sel.reduce((s, p) => s + Number(p.balance), 0))}
-                      puedeEditar={canEdit("Por Pagar") || canEdit("Caja")} esAdmin={canAnular}
-                      avisar={addToast} confirmar={confirmar} onCambio={refreshPayables} />
+                  // 🧾 Cheque: solo deudas con terceros (proveedores, agricultores), no entre socios.
+                  const conSaldo = detalleGrupo.items.filter((p) => Number(p.balance) > 0.005 && !p.entre_socios);
+                  const cheque = conSaldo.length > 0 ? (
+                    <ChequeNuevo acreedor={detalleGrupo.nombre} payableIds={conSaldo.map((p) => p.id)}
+                      saldo={round2(conSaldo.reduce((s, p) => s + Number(p.balance), 0))} cheques={chequesPP.cheques}
+                      avisar={(m, t) => addToast(m, t)} onCambio={() => { void chequesPP.cargar(); }} />
+                  ) : null;
+                  return sel.length > 0 || cheque ? (
+                    <>
+                      {sel.length > 0 && (
+                        <PrestamoSelectora providerId={String(sel[0].selectora_provider_id)} payableIds={sel.map((p) => p.id)}
+                          saldoCuentas={round2(sel.reduce((s, p) => s + Number(p.balance), 0))}
+                          puedeEditar={canEdit("Por Pagar") || canEdit("Caja")} esAdmin={canAnular}
+                          avisar={addToast} confirmar={confirmar} onCambio={refreshPayables} />
+                      )}
+                      {cheque}
+                    </>
                   ) : undefined;
                 })()}
                 disabled={!dashboard.current_cash_register && !pagoHechoPor}
@@ -32329,6 +32370,42 @@ function MedioPagoSelector({ value, onChange, pregunta }: { value: "EFECTIVO" | 
 }
 
 /** Entrega de un fomento: en efectivo o por transferencia, al agricultor o a quien hizo el trabajo (la fangueada). */
+// 🏪 Fomento a CRÉDITO de un proveedor (pedido del dueño 2026-12-08): no sale de Caja ni de Banco; suma al fomento del
+//    agricultor (con sus reglas de gasto adm.) y queda en Por Pagar al proveedor elegido (Insumo Lissette u otro).
+function EntregaCreditoProveedor({ activo, onActivo, proveedor, onProveedor, vence, onVence, proveedores }: {
+  activo: boolean; onActivo: (v: boolean) => void; proveedor: string; onProveedor: (v: string) => void;
+  vence: string; onVence: (v: string) => void; proveedores: Array<{ id: string; name: string }>;
+}) {
+  return (
+    <div style={{ border: activo ? "2px solid #f59e0b" : "1px dashed #d1d5db", borderRadius: 8, padding: "8px 10px", background: activo ? "#fffbeb" : undefined }}>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-label="¿De dónde sale la entrega?">
+        <button type="button" className={activo ? "btnGhost" : "btnSecondary"} aria-pressed={!activo} onClick={() => onActivo(false)}
+          style={{ fontSize: 12, padding: "4px 10px", fontWeight: activo ? 400 : 700 }}>💵🏦 Efectivo / Banco</button>
+        <button type="button" className={activo ? "btnSecondary" : "btnGhost"} aria-pressed={activo} onClick={() => onActivo(true)}
+          style={{ fontSize: 12, padding: "4px 10px", fontWeight: activo ? 700 : 400 }}>🏪 Crédito / Proveedor (Por Pagar)</button>
+      </div>
+      {activo && (
+        <>
+          <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginTop: 8 }}>¿Qué proveedor lo dio fiado? *
+            <input list="fomentoProveedoresList" value={proveedor} maxLength={160} onChange={(e) => onProveedor(e.target.value)}
+              placeholder="Ej: Insumo Lissette (si es nuevo se crea)" autoFocus
+              style={{ display: "block", width: "100%", padding: "7px 10px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 3 }} />
+            <datalist id="fomentoProveedoresList">{proveedores.map((p) => <option key={p.id} value={p.name} />)}</datalist>
+          </label>
+          <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginTop: 6 }}>¿Cuándo hay que pagarle? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span>
+            <input type="date" value={vence} onChange={(e) => onVence(e.target.value)}
+              style={{ display: "block", padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", marginTop: 3 }} />
+          </label>
+          <small className="muted" style={{ display: "block", marginTop: 6 }}>
+            No sale de Caja ni de Banco. Suma a la deuda del agricultor (con su gasto adm., o sin él si marcas «Sin gasto adm.») y queda en
+            <b> Cuentas → Por Pagar</b> al proveedor, con el agricultor en el detalle. Al pagarle al proveedor, recién sale el dinero.
+          </small>
+        </>
+      )}
+    </div>
+  );
+}
+
 function EntregaFomentoMedio({ medio, onMedio, mixta, transferidoA, onTransferidoA, onFangueada }: {
   medio: "EFECTIVO" | "BANCO" | null; onMedio: (m: "EFECTIVO" | "BANCO") => void; mixta: boolean;
   transferidoA: string; onTransferidoA: (v: string) => void; onFangueada: () => void;

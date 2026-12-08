@@ -3,6 +3,7 @@ import { pool } from "../../db/pool.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { marcaDeCambios } from "../../services/cambios.js";
 import type { AuthenticatedRequest } from "../../auth/require-auth.js";
+import { avisarChequesDelDia } from "./cheques-pagar.js";
 
 // Campanita del ERP: avisos del accionista ACTIVO (p. ej. "CEYRO registró tu
 // pago"). Solo lectura y marcar como leídas: los avisos los crean las
@@ -11,6 +12,8 @@ export const notificacionesRouter = Router();
 
 notificacionesRouter.get("/", asyncRoute(async (req, res) => {
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  // 🧾 Cheques a proveedores que llegaron a su fecha de cobro: un aviso por cheque (una sola vez).
+  await avisarChequesDelDia(pool, accionistaId).catch(() => undefined);
   const [items, noLeidas] = await Promise.all([
     pool.query(
       `SELECT id, tipo, titulo, mensaje, monto::float AS monto, referencia_tipo, referencia_id, leida_at, created_at

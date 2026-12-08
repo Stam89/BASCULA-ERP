@@ -19,6 +19,7 @@ import { hoyEc } from "../../utils/fechas.js";
 import { cruzarGastoPorSocio, validarSocioDelGasto } from "../../services/gasto-por-socio.js";
 import { registrarCobroEnBanco, registrarPagoConBanco } from "../../services/pagado-con-banco.js";
 import { dinero, notificar } from "../../services/notificaciones.js";
+import { resolverProveedor } from "../../services/proveedores.js";
 
 export const fomentosRouter = Router();
 
@@ -96,7 +97,14 @@ const entregaSchema = z.object({
   transferido_a:    z.string().trim().max(120).optional(),
   // "Saldos en contra": fila de saldo de cosecha pasada con interés fijo por meses.
   es_saldo_anterior: z.boolean().optional().default(false),
-  meses_interes_fijo: z.number().int().min(1).max(60).optional()
+  meses_interes_fijo: z.number().int().min(1).max(60).optional(),
+  // 🏪 Crédito de un PROVEEDOR (dueño 2026-12-08: insumos fiados, p. ej. Insumo Lissette): no sale de Caja ni de Banco;
+  // suma al fomento del agricultor y nace la Por Pagar al proveedor (del dueño del fomento).
+  credito_proveedor: z.object({
+    supplier_id: z.string().uuid().optional(),
+    nombre: z.string().trim().min(2).max(160).optional(),
+    vence: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+  }).refine((p) => !!p.supplier_id || !!p.nombre, { message: "Elige o escribe el proveedor del crédito." }).optional()
 });
 
 const pagoSchema = z.object({
@@ -1089,9 +1097,17 @@ fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
     if (!fomentoBloqueado.rowCount) throw new ApiError(404, "Fomento no encontrado");
     // Fomento de OTRO socio: solo lo entrega la caja de la Matriz (la plata sale de su caja y el socio se la debe).
     const duenoId = fomentoBloqueado.rows[0].accionista_id;
+    // 🏪 A crédito de un proveedor: sin caja ni banco (si vino una caja, se ignora).
+    const credito = data.credito_proveedor && !data.es_saldo_anterior ? data.credito_proveedor : null;
+    if (credito) data.cash_register_id = undefined;
     const socio = duenoId !== accionistaId
       ? await (async () => {
         if (!duenoId) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
+        if (credito) {
+          // No mueve la caja de nadie: basta con ver los fomentos de ese socio. La deuda con el proveedor es suya.
+          if (!(await accionistasVisibles(req)).includes(duenoId)) throw new ApiError(403, "No tienes acceso a los fomentos de ese socio.");
+          return null;
+        }
         if (!data.cash_register_id || data.es_saldo_anterior) {
           throw new ApiError(403, "Este fomento es de otro socio: solo se le puede entregar dinero desde la caja de la Matriz.");
         }
@@ -1138,9 +1154,12 @@ fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
     // Caja de efectivo: el banco no se lleva en el ERP, así que la gaveta no cambia. Caja mixta: sale de su lado de banco.
     const noTocaGaveta = transferencia && tipoCaja === "EFECTIVO";
     if (tipoCaja && !noTocaGaveta) await avisarSobregiro(client, data.cash_register_id!, data.valor, req);
+    const proveedor = credito ? await resolverProveedor(client, credito.supplier_id, credito.nombre) : null;
+    if (credito && !proveedor) throw new ApiError(400, "Elige o escribe el proveedor del crédito.");
     const conceptoEntrega = [
       data.concepto?.trim() || (data.es_saldo_anterior ? "Saldo en contra cosecha pasada" : null),
-      transferencia ? (data.transferido_a ? `Transferido a ${data.transferido_a}` : "Transferencia") : null
+      transferencia ? (data.transferido_a ? `Transferido a ${data.transferido_a}` : "Transferencia") : null,
+      proveedor ? `Crédito de ${proveedor.name} (Por Pagar)` : null
     ].filter(Boolean).join(" · ") || null;
     // El saldo arrastrado no depende de la fecha; se deja en CURRENT_DATE (default).
     const entrega = await client.query(
@@ -1154,6 +1173,24 @@ fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
 
     // Cuenta aprobada en cero: con su primera entrega ya está activa.
     await client.query("UPDATE fomentos SET status = 'ACTIVOS' WHERE id = $1 AND status = 'APROBADOS'", [fomentoId]);
+
+    // 🏪 Crédito de proveedor: la Por Pagar al proveedor nace aquí, del dueño del fomento, con el agricultor en el detalle.
+    if (credito && proveedor) {
+      const agricultor = fomentoBloqueado.rows[0]?.farmer_name ?? "agricultor";
+      const ap = (await client.query(
+        `INSERT INTO accounts_payable
+           (farmer_id, accionista_id, amount, balance, status, due_date, reference_type, reference_id, description, supplier_id, categoria, created_by, created_at)
+         VALUES (NULL, $1, $2, $2, 'CONFIRMED', $3, 'fomento_credito', $4, $5, $6, 'FOMENTO_ENTREGA', $7,
+                 CASE WHEN $8::date IS NULL OR $8::date >= (now() AT TIME ZONE 'America/Guayaquil')::date THEN now()
+                      ELSE ($8::date + time '12:00') AT TIME ZONE 'America/Guayaquil' END)
+         RETURNING id`,
+        [duenoId ?? accionistaId, data.valor, credito.vence ?? null, entrega.rows[0].id,
+         `${proveedor.name} — Fomento de ${agricultor}${data.concepto?.trim() ? `: ${data.concepto.trim()}` : ""}`.slice(0, 450),
+         proveedor.id, (req as AuthenticatedRequest).user?.id ?? null, data.fecha?.slice(0, 10) ?? null]
+      )).rows[0];
+      await client.query("UPDATE fomento_entregas SET payable_id = $2 WHERE id = $1", [entrega.rows[0].id, ap.id]);
+      return { ...entrega.rows[0], payable_id: ap.id, credito_proveedor: { proveedor: proveedor.name, payable_id: ap.id } };
+    }
 
     // Un saldo ARRASTRADO no es un desembolso nuevo de caja: no genera egreso.
     if (data.cash_register_id && !data.es_saldo_anterior) {
@@ -1228,6 +1265,20 @@ fomentosRouter.delete("/:fomentoId/entregas/:id", requirePermiso("FOMENTO_ELIMIN
     )).rows[0].t);
     if (pagado > 0.005 && entregasRestantes < pagado - 0.005) {
       throw new ApiError(400, "No se puede eliminar la entrega porque excede los pagos ya registrados en este fomento.");
+    }
+
+    // 🏪 Entrega a crédito de proveedor: su Por Pagar se va con ella, si todavía no se le ha pagado nada al proveedor.
+    const cxp = (await client.query(
+      `SELECT ap.id, ap.amount::float AS amount, ap.balance::float AS balance, ap.status FROM fomento_entregas e
+         JOIN accounts_payable ap ON ap.id = e.payable_id WHERE e.id = $1 FOR UPDATE OF ap`, [entregaId]
+    )).rows[0];
+    if (cxp && cxp.status !== "CANCELLED") {
+      if (Math.abs(cxp.amount - cxp.balance) > 0.005) {
+        throw new ApiError(409, "Al proveedor ya se le pagó parte de este crédito en Por Pagar: anula primero ese pago y luego elimina la entrega.");
+      }
+      const cheque = await client.query("SELECT 1 FROM cheques_por_pagar WHERE estado = 'PENDIENTE' AND $1 = ANY(payable_ids) LIMIT 1", [cxp.id]);
+      if (cheque.rowCount) throw new ApiError(409, "Hay un cheque pendiente para esta deuda con el proveedor: anúlalo primero en Por Pagar.");
+      await client.query("UPDATE accounts_payable SET balance = 0, status = 'CANCELLED' WHERE id = $1", [cxp.id]);
     }
 
     await client.query("DELETE FROM fomento_entregas WHERE id=$1 AND fomento_id=$2", [entregaId, fomentoId]);

@@ -54,6 +54,7 @@ import { costosRouter } from "./modules/costos.js";
 import { cobrosRouter } from "./modules/cobros.js";
 import { campoRouter } from "./modules/campo.js";
 import { notificacionesRouter } from "./modules/notificaciones.js";
+import { chequesPagarRouter } from "./modules/cheques-pagar.js";
 import { historialRouter } from "./modules/historial.js";
 import { resultadoMensualRouter } from "./modules/resultado-mensual.js";
 import { prestamosRouter } from "./modules/prestamos.js";
@@ -98,6 +99,8 @@ routes.use("/processing-batches", processingRouter);
 routes.use("/liquidations", liquidationsRouter);
 // 📒 Caja del día (antes que /cash: comparte su prefijo y sus permisos).
 routes.use("/cash/dia", cajaDiaRouter);
+// 🧾 Cheques a proveedores (Por Pagar): avisos por fecha de cobro; se descuentan al cobrarse. Antes que /cash (mismos permisos).
+routes.use("/cash/payables/cheques", chequesPagarRouter);
 routes.use("/cash", cashRouter);
 // 🎁 Cortesías: arroz regalado (baja stock, sin caja, gasto «Cortesías» del dueño). Antes que /sales (mismo permiso).
 routes.use("/sales/cortesias", cortesiasRouter);
