@@ -200,3 +200,155 @@ export function ConteoSacos({ sacos, avisar, onCambio }: { sacos: Saco[]; avisar
     </section>
   );
 }
+
+// 🔁 VOLVER A ENSACAR (paso 3 del arreglo de pedidos, dueño 2026-12-08: «cuando está en otro saco y se necesita armar un
+// pedido se reensaca»). Al preparar un pedido se reensaca solo; aquí es para hacerlo ANTES, sin pedido: se abren bultos
+// llenos de una marca y peso y ese arroz se llena en otra marca o peso del mismo arroz (o queda suelto).
+type Lleno = { product_id: string; product_name: string; sack_weight_lb: number | null; qq: number; qq_alla: number };
+type Reensacado = {
+  id: string; created_at: string; bultos: number; peso_lb: number; qq: number; marca: string; base: string; dueno: string;
+  destino_marca: string | null; destino_peso_lb: number | null; destino_bultos: number | null; destino_qq: number | null;
+  sacos_usados: number; anulado_at: string | null;
+};
+/** Desde este peso, el saco abierto vuelve como «Saco Usado (Arrocillo)» (igual que el servidor). */
+const PESO_SACO_GRANDE = 50;
+const bultosTxt = (n: number | null | undefined) => `${Number(n ?? 0)} ${Number(n) === 1 ? "bulto" : "bultos"}`;
+
+export function VolverAEnsacar({ sacos, duenos, duenoPropio, avisar, onCambio }: {
+  sacos: Saco[];
+  duenos: Array<{ id: string; name: string }>;
+  duenoPropio: string;
+  avisar: Aviso;
+  onCambio?: () => void;
+}) {
+  const deMarca = useMemo(() => sacos.filter((s) => s.activo !== false && s.categoria === "MARCA" && s.product_id && (s.calidad === "0.11" || s.calidad === "CORRIENTE"))
+    .sort((a, b) => String(a.marca ?? a.tipo).localeCompare(String(b.marca ?? b.tipo)) || num(b.peso_lb) - num(a.peso_lb)), [sacos]);
+  const [dueno, setDueno] = useState("");
+  const [llenos, setLlenos] = useState<Lleno[]>([]);
+  const [origen, setOrigen] = useState("");     // `${product_id}|${peso}`
+  const [bultos, setBultos] = useState("");
+  const [destinoId, setDestinoId] = useState(""); // saco de la marca que se llena ("" = queda suelto)
+  const [busy, setBusy] = useState(false);
+  const [lista, setLista] = useState<Reensacado[]>([]);
+  const nombreDueno = dueno ? duenos.find((d) => d.id === dueno)?.name ?? "socio" : duenoPropio;
+
+  const cargarLlenos = useCallback(async () => {
+    try { setLlenos(await apiGet<Lleno[]>("/inventory/empacado", { accionistaId: dueno || undefined })); } catch { setLlenos([]); }
+  }, [dueno]);
+  const cargarLista = useCallback(async () => {
+    try { setLista(await apiGet<Reensacado[]>("/sacks/reensacados")); } catch { /* sin lista */ }
+  }, []);
+  useEffect(() => { void cargarLlenos(); setOrigen(""); setDestinoId(""); }, [cargarLlenos]);
+  useEffect(() => { void cargarLista(); }, [cargarLista]);
+
+  // Bultos llenos EN LA PILADORA (los de allá no se abren aquí), con la calidad de su marca para ofrecer solo sacos del mismo arroz.
+  const opciones = useMemo(() => llenos
+    .map((l) => {
+      const peso = num(l.sack_weight_lb);
+      const qq = Math.round((num(l.qq) - num(l.qq_alla)) * 1000) / 1000;
+      const calidad = deMarca.find((s) => s.product_id === l.product_id)?.calidad ?? null;
+      return { k: `${l.product_id}|${peso}`, productId: l.product_id, marca: l.product_name, peso, qq, bultos: Math.floor((qq * 100) / peso + 1e-6), calidad };
+    })
+    .filter((o) => o.peso > 0 && o.bultos >= 1)
+    .sort((a, b) => a.marca.localeCompare(b.marca) || b.peso - a.peso), [llenos, deMarca]);
+  const o = opciones.find((x) => x.k === origen);
+  const destinos = deMarca.filter((s) => !o || ((!o.calidad || s.calidad === o.calidad) && !(s.product_id === o.productId && num(s.peso_lb) === o.peso)));
+  const destino = destinos.find((s) => s.id === destinoId);
+  const n = Math.floor(Number(bultos));
+  const qq = o && n > 0 ? Math.round((n * o.peso) / 100 * 1000) / 1000 : 0;
+  const nuevos = destino && qq > 0 ? Math.floor((qq * 100) / num(destino.peso_lb) + 1e-6) : 0;
+  const qqNuevos = destino ? Math.round((nuevos * num(destino.peso_lb)) / 100 * 1000) / 1000 : 0;
+  const suelto = Math.round((qq - qqNuevos) * 1000) / 1000;
+  const base = (o?.calidad ?? destino?.calidad) === "CORRIENTE" ? "Corriente" : "0.11";
+  const usados = o && o.peso >= PESO_SACO_GRANDE ? n : 0;
+
+  async function guardar() {
+    if (!o) { avisar("Elija los bultos que se abren", "error"); return; }
+    if (!(n > 0)) { avisar("Escriba cuántos bultos se abren", "error"); return; }
+    if (n > o.bultos) { avisar(`Solo hay ${o.bultos} bultos de ${o.marca} ${o.peso} lb en la piladora`, "error"); return; }
+    if (destino && nuevos < 1) { avisar(`Con ${fmt(qq)} QQ no se llena ni un saco de ${num(destino.peso_lb)} lb`, "error"); return; }
+    const texto = `🔁 ${nombreDueno}: se abren ${bultosTxt(n)} de ${o.marca} ${o.peso} lb (${fmt(qq)} QQ de ${base}).\n\n`
+      + (destino ? `• Se llenan ${bultosTxt(nuevos)} de ${destino.tipo}: bajan ${nuevos} sacos (quedan ${fmt(num(destino.stock) - nuevos)}).\n` : "")
+      + (suelto > 0.0005 ? `• ${fmt(suelto)} QQ quedan sueltos de ${base}.\n` : "")
+      + (usados > 0 ? `• Los ${usados} sacos abiertos van a «Saco Usado (Arrocillo)».\n` : o.peso < PESO_SACO_GRANDE ? "• Los sacos chicos abiertos quedan para la venta por libra (no se cuentan).\n" : "")
+      + "\nEl total de arroz no cambia: solo cambia de saco.";
+    if (!(await confirmar(texto))) return;
+    setBusy(true);
+    try {
+      const r = await apiPost<{ destino: { bultos: number; tipo: string; sacos_quedan: number | null } | null; suelto: number; sacos_usados: number }>("/sacks/reensacar", {
+        product_id: o.productId, peso_lb: o.peso, bultos: n, dueno_id: dueno || undefined, destino_sack_id: destino?.id
+      });
+      avisar(r.destino ? `🔁 Listo: ${bultosTxt(r.destino.bultos)} de ${r.destino.tipo}${r.suelto > 0.0005 ? ` y ${fmt(r.suelto)} QQ sueltos` : ""}.` : `🔁 Listo: ${fmt(r.suelto)} QQ quedaron sueltos.`, "success");
+      if (r.destino && r.destino.sacos_quedan != null && r.destino.sacos_quedan < 0) avisar(`Ojo: los sacos ${r.destino.tipo} quedaron en ${fmt(r.destino.sacos_quedan)}. Haga un conteo o registre la compra.`, "warn");
+      setBultos("");
+      await Promise.all([cargarLlenos(), cargarLista()]);
+      onCambio?.();
+    } catch (e) { avisar(e instanceof Error ? e.message : "No se pudo guardar", "error"); } finally { setBusy(false); }
+  }
+
+  async function anular(e: Reensacado) {
+    if (!(await confirmar(`¿Anular el reensacado de ${bultosTxt(e.bultos)} ${e.marca} ${fmt(e.peso_lb)} lb (${e.dueno})?\n\nVuelven a estar llenos como antes${e.destino_marca ? `, salen ${e.destino_bultos === 1 ? "el bulto" : `los ${e.destino_bultos} bultos`} de ${e.destino_marca} ${fmt(num(e.destino_peso_lb))} lb y vuelven sus sacos vacíos` : ""}.`))) return;
+    setBusy(true);
+    try {
+      await apiPost(`/sacks/reensacar/${e.id}/anular`, {});
+      avisar("Reensacado anulado: todo quedó como antes", "success");
+      await Promise.all([cargarLlenos(), cargarLista()]);
+      onCambio?.();
+    } catch (x) { avisar(x instanceof Error ? x.message : "No se pudo anular", "error"); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="sacxCard sacEmp">
+      <h3 className="sacxCard__titulo">🔁 Volver a ensacar</h3>
+      <p className="muted sacEmp__ayuda">Abrir bultos llenos de una marca o peso y llenar ese arroz en otra (o dejarlo suelto). Al preparar un pedido esto pasa solo; aquí es para hacerlo antes.</p>
+      {duenos.length > 0 && (
+        <div className="sacEmp__chips" role="radiogroup" aria-label="¿De quién es el arroz?">
+          <span>¿De quién es el arroz?</span>
+          <button type="button" className={dueno === "" ? "is-on" : ""} onClick={() => setDueno("")}>🏭 {duenoPropio}</button>
+          {duenos.map((d) => <button key={d.id} type="button" className={dueno === d.id ? "is-on" : ""} onClick={() => setDueno(d.id)}>🤝 {d.name}</button>)}
+        </div>
+      )}
+      <div className="sacEmp__fila">
+        <label>
+          <span>Se abren bultos de</span>
+          <select value={origen} onChange={(e) => { setOrigen(e.target.value); setDestinoId(""); }}>
+            <option value="">{opciones.length ? "— Elegir —" : `${nombreDueno} no tiene bultos llenos aquí`}</option>
+            {opciones.map((x) => <option key={x.k} value={x.k}>{x.marca} {x.peso} lb · hay {x.bultos} bultos ({fmt(x.qq)} QQ)</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Bultos que se abren</span>
+          <input type="number" inputMode="numeric" min="1" step="1" max={o?.bultos} value={bultos} onChange={(e) => setBultos(e.target.value)} placeholder="0" />
+        </label>
+      </div>
+      <div className="sacEmp__fila">
+        <label>
+          <span>Se llenan en</span>
+          <select value={destinoId} onChange={(e) => setDestinoId(e.target.value)}>
+            <option value="">— Quedan sueltos —</option>
+            {destinos.map((s) => <option key={s.id} value={s.id}>{s.tipo} · hay {fmt(num(s.stock))} sacos vacíos</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="sacEmp__total">
+        <span>{o && n > 0
+          ? <>= <b>{fmt(qq)} QQ</b> de {base}{destino ? <> → <b>{nuevos}</b> bultos de {destino.tipo}</> : null}{suelto > 0.0005 ? <> · {fmt(suelto)} QQ sueltos</> : null}{usados > 0 ? <> · {usados} sacos a «Saco Usado»</> : null}</>
+          : <span className="muted">Elija los bultos y cuántos se abren</span>}</span>
+        <button type="button" className="primary" disabled={busy} onClick={() => { void guardar(); }}>🔁 Reensacar</button>
+      </div>
+      {lista.length > 0 && (
+        <div className="sacEmp__lista">
+          <small className="muted">Últimos reensacados</small>
+          {lista.slice(0, 8).map((e) => (
+            <div key={e.id} className={`sacEmp__item ${e.anulado_at ? "is-anulado" : ""}`}>
+              <span>{new Date(e.created_at).toLocaleDateString("es-EC", { day: "2-digit", month: "2-digit" })} · {e.bultos} × {e.marca} {fmt(e.peso_lb)} lb → {e.destino_marca ? `${e.destino_bultos} × ${e.destino_marca} ${fmt(num(e.destino_peso_lb))} lb` : "suelto"} · {e.dueno}</span>
+              <span>{fmt(e.qq)} QQ</span>
+              {e.anulado_at ? <small className="muted">anulado</small>
+                : <button type="button" className="btnGhost" disabled={busy} onClick={() => { void anular(e); }}>Anular</button>}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

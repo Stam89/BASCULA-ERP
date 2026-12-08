@@ -10,6 +10,8 @@ import { round2 } from "../../utils/rice-formulas.js";
 import { requireAdmin, requirePermiso, type AuthenticatedRequest } from "../../auth/require-auth.js";
 import { consumeInventoryFIFO } from "../../services/inventory-consume.js";
 import { sacosPorComprar } from "../../services/sacos.js";
+import { marcasDelArrozBase } from "../../services/empacado.js";
+import { PESO_SACO_GRANDE } from "../../services/reensacado.js";
 import {
   altaMarcaOGenerico, desactivarMarcaSinSacos, reactivarMarcaDeSaco, renombrarProducto, tipoRenombrado
 } from "../../services/catalogo-productos.js";
@@ -647,6 +649,201 @@ sacksRouter.post("/empacar/:id/anular", requirePermiso("ANULAR"), asyncRoute(asy
       await client.query("UPDATE sack_inventory SET stock = stock + $2, updated_at = now() WHERE id = $1", [s.id, e.bultos]);
     }
     await client.query("UPDATE empacados_adelantados SET anulado_at = now(), anulado_por = $2 WHERE id = $1", [id, r.user?.id ?? null]);
+  });
+  res.json({ ok: true });
+}));
+
+// ════════════════════════════════════════════════════════════════════════════
+// 🔁 VOLVER A ENSACAR A MANO (paso 3 del arreglo de pedidos, dueño 2026-12-08: «cuando está en otro saco y se necesita
+// armar un pedido se reensaca»). Al preparar un pedido esto pasa solo (services/reensacado.ts); aquí es para hacerlo
+// antes, sin pedido: se abren N bultos llenos de una marca y peso del dueño (en la piladora) y ese arroz se llena en otra
+// marca o peso del MISMO arroz base, o queda suelto.
+//  · Movimientos directos: salen los bultos abiertos, entran los bultos nuevos (con su peso) y lo que sobra entra suelto
+//    al arroz base. El total del dueño no cambia.
+//  · Bajan los sacos vacíos de la marca nueva (pueden quedar en negativo: se avisa, no se bloquea).
+//  · Los sacos abiertos de 50 lb o más vuelven como «Saco Usado (Arrocillo)»; los chicos quedan para la venta por libra.
+// Solo la Matriz (sus sacos de marca); el arroz puede ser de la Matriz o de un socio.
+// ════════════════════════════════════════════════════════════════════════════
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+const CALIDAD_DE_BASE: Record<string, string> = { "ARROZ-PILADO-011": "0.11", "ARROZ-PILADO-CORRIENTE": "CORRIENTE" };
+const etiquetaReensacado = (id: string) => `[reensacado-manual:${id}]`;
+const bultosTxt = (n: number) => `${n} ${n === 1 ? "bulto" : "bultos"}`;
+
+sacksRouter.get("/reensacados", asyncRoute(async (req, res) => {
+  const ambito = await ambitoSacos(req as AuthenticatedRequest, { exigirManejo: false });
+  const r = await pool.query(
+    `SELECT e.id, e.created_at, e.bultos, e.peso_lb::float AS peso_lb, e.qq::float AS qq, e.nota, e.anulado_at, e.sacos_usados,
+            e.destino_bultos, e.destino_peso_lb::float AS destino_peso_lb, e.destino_qq::float AS destino_qq,
+            p.name AS marca, dp.name AS destino_marca, b.name AS base, a.name AS dueno
+       FROM reensacados_manuales e
+       JOIN products p ON p.id = e.product_id
+       JOIN products b ON b.id = e.base_product_id
+       LEFT JOIN products dp ON dp.id = e.destino_product_id
+       JOIN accionistas a ON a.id = e.accionista_id
+      WHERE ($1::boolean OR e.accionista_id = $2::uuid)
+      ORDER BY e.created_at DESC LIMIT 40`,
+    [ambito.esMatriz, ambito.accionistaId]
+  );
+  res.json(r.rows);
+}));
+
+sacksRouter.post("/reensacar", asyncRoute(async (req, res) => {
+  const r = req as AuthenticatedRequest;
+  const ambito = await ambitoSacos(r);
+  if (!ambito.esMatriz) throw new ApiError(403, "Se vuelve a ensacar desde la Matriz (son sus sacos de marca).");
+  const body = z.object({
+    product_id: z.string().uuid(),                 // la marca que se abre
+    peso_lb: z.number().positive().max(1000),      // su peso de saco
+    bultos: z.number().int().positive().max(100000),
+    dueno_id: z.string().uuid().optional(),
+    destino_sack_id: z.string().uuid().optional(), // saco de la marca que se llena; sin él, el arroz queda suelto
+    nota: z.string().trim().max(200).optional()
+  }).parse(req.body);
+  const dueno = body.dueno_id ?? ambito.accionistaId;
+  const result = await inTransaction(async (client) => {
+    const acc = (await client.query("SELECT id, name FROM accionistas WHERE id = $1 AND is_active = true", [dueno])).rows[0];
+    if (!acc) throw new ApiError(404, "El dueño del arroz no existe o está inactivo.");
+    const marca = (await client.query("SELECT id, name, product_type FROM products WHERE id = $1", [body.product_id])).rows[0];
+    if (!marca || marca.product_type !== "PACKAGED_GOOD") throw new ApiError(400, "Elija la marca de los bultos que se abren.");
+    let base: { id: string; name: string; code: string } | undefined;
+    for (const code of Object.keys(CALIDAD_DE_BASE)) {
+      if ((await marcasDelArrozBase(client, code)).includes(String(marca.id))) {
+        base = (await client.query("SELECT id, name, code FROM products WHERE code = $1", [code])).rows[0];
+        break;
+      }
+    }
+    if (!base) throw new ApiError(400, `«${marca.name}» no es una marca de 0.11 ni de Corriente.`);
+    const bodega = (await client.query("SELECT id FROM warehouses WHERE type = 'FINISHED_GOODS' ORDER BY name LIMIT 1")).rows[0];
+    if (!bodega) throw new ApiError(409, "No está configurada la bodega de producto terminado.");
+    const peso = Number(body.peso_lb);
+    const qq = round3((body.bultos * peso) / 100);
+    const hay = Number((await client.query(
+      `SELECT COALESCE(SUM(quantity), 0)::float AS q FROM inventory_movements
+        WHERE product_id = $1 AND warehouse_id = $2 AND accionista_id = $3 AND ownership = 'OWNED' AND sack_weight_lb = $4::numeric`,
+      [marca.id, bodega.id, dueno, peso])).rows[0].q);
+    if (hay + 0.0005 < qq) {
+      throw new ApiError(409, `${acc.name} tiene ${Math.max(0, Math.floor((hay * 100) / peso + 1e-6))} bultos de ${marca.name} ${peso} lb en la piladora (${hay.toFixed(2)} QQ): no alcanzan para abrir ${body.bultos}.`);
+    }
+    // La marca que se llena (opcional): un saco de marca del MISMO arroz.
+    let destino: { sackId: string; tipo: string; stock: number; productId: string; marca: string; peso: number; bultos: number; qq: number } | null = null;
+    if (body.destino_sack_id) {
+      await assertSacosDelAmbito(client, ambito, [body.destino_sack_id]);
+      const s = (await client.query("SELECT * FROM sack_inventory WHERE id = $1 FOR UPDATE", [body.destino_sack_id])).rows[0];
+      if (!s) throw new ApiError(404, "Saco no encontrado.");
+      if (s.categoria !== "MARCA" || !s.product_id || String(s.calidad) !== CALIDAD_DE_BASE[base.code]) {
+        throw new ApiError(400, `«${s.tipo}» no es un saco de marca de ${base.name}: no se puede llenar con este arroz.`);
+      }
+      const pesoD = Number(s.peso_lb);
+      if (!(pesoD > 0)) throw new ApiError(400, `«${s.tipo}» no tiene peso.`);
+      if (String(s.product_id) === String(marca.id) && pesoD === peso) throw new ApiError(400, "Es la misma marca y el mismo peso: no hay nada que reensacar.");
+      const bultosD = Math.floor((qq * 100) / pesoD + 1e-6);
+      if (bultosD < 1) throw new ApiError(400, `Con ${qq.toFixed(2)} QQ no se llena ni un saco de ${pesoD} lb.`);
+      const m2 = (await client.query("SELECT id, name FROM products WHERE id = $1", [s.product_id])).rows[0];
+      destino = { sackId: s.id, tipo: s.tipo, stock: Number(s.stock), productId: String(m2.id), marca: m2.name, peso: pesoD, bultos: bultosD, qq: round3((bultosD * pesoD) / 100) };
+    }
+    const suelto = round3(qq - (destino?.qq ?? 0));
+    const usado = peso >= PESO_SACO_GRANDE ? (await client.query(
+      `SELECT id FROM sack_inventory WHERE accionista_id IS NULL AND categoria = 'SUBPRODUCTO' AND tipo ILIKE 'Saco Usado%' AND activo IS NOT FALSE
+        ORDER BY tipo LIMIT 1 FOR UPDATE`)).rows[0] : undefined;
+    const sacosUsados = usado ? body.bultos : 0;
+    const e = (await client.query(
+      `INSERT INTO reensacados_manuales (accionista_id, product_id, peso_lb, bultos, qq, base_product_id, warehouse_id, destino_sack_id,
+                                         destino_product_id, destino_peso_lb, destino_bultos, destino_qq, sacos_usados, nota, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+      [dueno, marca.id, peso, body.bultos, qq, base.id, bodega.id, destino?.sackId ?? null, destino?.productId ?? null,
+       destino?.peso ?? null, destino?.bultos ?? null, destino?.qq ?? null, sacosUsados, body.nota || null, r.user?.id ?? null])).rows[0];
+    const texto = `🔁 Reensacado a mano: ${bultosTxt(body.bultos)} de ${marca.name} ${peso} lb abiertos`
+      + (destino ? ` → ${bultosTxt(destino.bultos)} de ${destino.marca} ${destino.peso} lb` : "")
+      + (suelto > 0.0005 ? ` · ${suelto.toFixed(2)} QQ quedan sueltos` : "") + ` (${acc.name})${body.nota ? ` · ${body.nota}` : ""}`;
+    // 1) Salen los bultos abiertos (con su peso de saco).
+    await consumeInventoryFIFO(client, {
+      productId: marca.id, warehouseId: bodega.id, accionistaId: dueno, quantity: qq, sackWeightLb: peso,
+      referenceType: "reensacado_manual", referenceId: e.id, createdBy: r.user?.id ?? null, notes: texto
+    });
+    // 2) Entran los bultos nuevos y lo que sobra, suelto.
+    if (destino) {
+      await client.query(
+        `INSERT INTO inventory_movements (product_id, warehouse_id, movement, quantity, reference_type, reference_id, ownership, notes, created_by, accionista_id, sack_weight_lb)
+         VALUES ($1, $2, 'IN', $3, 'reensacado_manual', $4, 'OWNED', $5, $6, $7, $8)`,
+        [destino.productId, bodega.id, destino.qq, e.id, texto, r.user?.id ?? null, dueno, destino.peso]);
+    }
+    if (suelto > 0.0005) {
+      await client.query(
+        `INSERT INTO inventory_movements (product_id, warehouse_id, movement, quantity, reference_type, reference_id, ownership, notes, created_by, accionista_id)
+         VALUES ($1, $2, 'IN', $3, 'reensacado_manual', $4, 'OWNED', $5, $6, $7)`,
+        [base.id, bodega.id, suelto, e.id, texto, r.user?.id ?? null, dueno]);
+    }
+    // 3) Sacos: bajan los vacíos de la marca nueva; los grandes abiertos vuelven como «Saco Usado (Arrocillo)».
+    let sacosQuedan: number | null = null;
+    if (destino) {
+      sacosQuedan = round2(destino.stock - destino.bultos);
+      await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'SALIDA', $2, $3)",
+        [destino.sackId, destino.bultos, `${texto} ${etiquetaReensacado(e.id)}`]);
+      await client.query("UPDATE sack_inventory SET stock = $2, updated_at = now() WHERE id = $1", [destino.sackId, sacosQuedan]);
+      await revisarMinimoSaco(client, destino.sackId, destino.bultos);
+    }
+    if (usado && sacosUsados > 0) {
+      await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, 'ENTRADA', $2, $3)",
+        [usado.id, sacosUsados, `Sacos abiertos · ${texto} ${etiquetaReensacado(e.id)}`]);
+      await client.query("UPDATE sack_inventory SET stock = stock + $2, updated_at = now() WHERE id = $1", [usado.id, sacosUsados]);
+    }
+    return {
+      id: e.id, dueno: acc.name, marca: marca.name, peso, bultos: body.bultos, qq, base: base.name, suelto, sacos_usados: sacosUsados,
+      destino: destino ? { marca: destino.marca, tipo: destino.tipo, peso: destino.peso, bultos: destino.bultos, qq: destino.qq, sacos_quedan: sacosQuedan } : null
+    };
+  });
+  res.status(201).json(result);
+}));
+
+// Anular (se equivocaron): vuelven los bultos abiertos, salen los nuevos y lo suelto, y los sacos quedan como estaban.
+// Solo si los bultos nuevos y lo que quedó suelto siguen ahí (si ya salieron en un pedido, no se puede).
+sacksRouter.post("/reensacar/:id/anular", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const r = req as AuthenticatedRequest;
+  const ambito = await ambitoSacos(r);
+  if (!ambito.esMatriz) throw new ApiError(403, "Se anula desde la Matriz.");
+  const id = z.string().uuid().parse(req.params.id);
+  await inTransaction(async (client) => {
+    const e = (await client.query("SELECT * FROM reensacados_manuales WHERE id = $1 FOR UPDATE", [id])).rows[0];
+    if (!e) throw new ApiError(404, "Ese reensacado no existe.");
+    if (e.anulado_at) throw new ApiError(409, "Ese reensacado ya estaba anulado.");
+    if (e.destino_product_id) {
+      const llenos = Number((await client.query(
+        `SELECT COALESCE(SUM(quantity), 0)::float AS q FROM inventory_movements
+          WHERE product_id = $1 AND warehouse_id = $2 AND accionista_id = $3 AND ownership = 'OWNED' AND sack_weight_lb = $4::numeric`,
+        [e.destino_product_id, e.warehouse_id, e.accionista_id, e.destino_peso_lb])).rows[0].q);
+      if (llenos + 0.0005 < Number(e.destino_qq)) {
+        throw new ApiError(409, `Ya no están todos los bultos nuevos (quedan ${llenos.toFixed(2)} QQ de ${Number(e.destino_qq).toFixed(2)}): ya salieron en un pedido.`);
+      }
+    }
+    const suelto = round3(Number(e.qq) - Number(e.destino_qq ?? 0));
+    if (suelto > 0.0005) {
+      const base = Number((await client.query(
+        `SELECT COALESCE(SUM(quantity), 0)::float AS q FROM inventory_movements
+          WHERE product_id = $1 AND warehouse_id = $2 AND accionista_id = $3 AND ownership = 'OWNED'`,
+        [e.base_product_id, e.warehouse_id, e.accionista_id])).rows[0].q);
+      if (base + 0.0005 < suelto) {
+        throw new ApiError(409, `El arroz que quedó suelto ya se usó (hay ${base.toFixed(2)} QQ y quedaron ${suelto.toFixed(2)} QQ): no se puede anular.`);
+      }
+    }
+    await client.query(
+      `INSERT INTO inventory_movements (product_id, warehouse_id, lot_id, movement, quantity, reference_type, reference_id,
+                                        ownership, notes, created_by, accionista_id, sack_weight_lb)
+       SELECT product_id, warehouse_id, lot_id, 'REVERSAL', -quantity, 'reensacado_manual', reference_id, ownership,
+              'Anulado el reensacado a mano', $2, accionista_id, sack_weight_lb
+         FROM inventory_movements WHERE reference_type = 'reensacado_manual' AND reference_id = $1 AND movement <> 'REVERSAL'`,
+      [id, r.user?.id ?? null]);
+    const netos = await client.query(
+      `SELECT sack_id, SUM(CASE WHEN movement = 'ENTRADA' THEN cantidad ELSE -cantidad END)::float AS neto
+         FROM sack_movements WHERE concepto LIKE $1 GROUP BY sack_id`,
+      [`%${etiquetaReensacado(id)}%`]);
+    for (const n of netos.rows) {
+      const neto = Number(n.neto);
+      if (Math.abs(neto) < 0.0005) continue;
+      await client.query("INSERT INTO sack_movements (sack_id, movement, cantidad, concepto) VALUES ($1, $2, $3, $4)",
+        [n.sack_id, neto > 0 ? "SALIDA" : "ENTRADA", Math.abs(neto), `Anulado el reensacado a mano ${etiquetaReensacado(id)}`]);
+      await client.query("UPDATE sack_inventory SET stock = stock - $2, updated_at = now() WHERE id = $1", [n.sack_id, neto]);
+    }
+    await client.query("UPDATE reensacados_manuales SET anulado_at = now(), anulado_por = $2 WHERE id = $1", [id, r.user?.id ?? null]);
   });
   res.json({ ok: true });
 }));

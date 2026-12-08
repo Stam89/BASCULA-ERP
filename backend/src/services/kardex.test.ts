@@ -10,6 +10,11 @@ describe("kardex", () => {
     expect(nombreMovimiento("ADJUSTMENT", "manual_adjustment", 5)).toBe("Ajuste manual");
     expect(nombreMovimiento("ADJUSTMENT", "algo_nuevo", -1)).toBe("Ajuste");
     expect(nombreMovimiento("IN", null, 3)).toBe("Entrada");
+    expect(nombreMovimiento("OUT", "reensacado", -2)).toBe("Reensacado · bultos abiertos");
+    expect(nombreMovimiento("IN", "reensacado", 2)).toBe("Reensacado · arroz suelto");
+    expect(nombreMovimiento("OUT", "reensacado_manual", -5)).toBe("Reensacado a mano · bultos abiertos");
+    expect(nombreMovimiento("IN", "reensacado_manual", 5)).toBe("Reensacado a mano · entrada");
+    expect(nombreMovimiento("REVERSAL", "reensacado_manual", -5)).toBe("Reensacado anulado");
   });
   it("calcula el saldo después de cada movimiento", () => {
     const r = conSaldo([{ cantidad: 100 }, { cantidad: -48.69 }, { cantidad: 5 }], 10);

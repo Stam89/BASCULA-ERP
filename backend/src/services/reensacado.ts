@@ -135,7 +135,7 @@ export async function ejecutarReensacado(client: PoolClient, opts: {
   const grandes = opts.bultos.filter((b) => b.peso >= PESO_SACO_GRANDE).reduce((s, b) => s + b.bultos, 0);
   if (grandes > 0) {
     const s = (await client.query(
-      `SELECT id FROM sack_inventory WHERE categoria = 'SUBPRODUCTO' AND tipo ILIKE 'Saco Usado%' AND activo IS NOT FALSE
+      `SELECT id FROM sack_inventory WHERE accionista_id IS NULL AND categoria = 'SUBPRODUCTO' AND tipo ILIKE 'Saco Usado%' AND activo IS NOT FALSE
         ORDER BY tipo LIMIT 1 FOR UPDATE`
     )).rows[0];
     if (s) {

@@ -48,7 +48,8 @@ import { DeudaManual } from "./components/DeudaManual";
 import { CuentasEntreSocios, type OpEntreSocios } from "./components/CuentasEntreSocios";
 import { VentasPorAsignar } from "./components/VentasPorAsignar";
 import { Cortesias } from "./components/Cortesias";
-import { ConteoSacos, EmpacarAdelantado } from "./components/SacosEmpacarConteo";
+import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
+import { PlanDelDia } from "./components/PlanDelDia";
 import { BannerConexion, PanelPedidosPendientes, useSincronizarPedidos } from "./components/PedidosSinConexion";
 import {
   clientesTemporales, enviarPendientes, ES_CLIENTE_TEMPORAL, guardarClienteTemporal, guardarPedidoPendiente, nuevaLlave, type ResultadoEnvio
@@ -4713,12 +4714,17 @@ export function App() {
     () => stock.filter((row) => row.warehouse_type !== "EXTERNO" && !["Cáscara", "Producto", "Subproducto", "Marca / Empacado"].includes(stockGroupLabel(row))),
     [stock]
   );
+  // Pedidos del accionista activo para el desglose de «Total para vender» (se leen al entrar a Inventario: los de Ventas
+  // solo se refrescan estando en Ventas y pueden ser de otro socio).
+  const [pedidosInv, setPedidosInv] = useState<SalesOrder[]>([]);
   // 🧮 Total para vender (pedido del dueño 2026-10-29): la vendedora ve cuántos QQ hay de cada producto SIN importar
   // dónde esté: la piladora más lo que quedó «Allá» con el proveedor de selección / envejecimiento (ya se vende).
   const totalParaVender = useMemo(() => {
     const tipoDe = new Map(visibleInventoryProducts.map((p) => [p.id, p.product_type]));
     const orden: Record<string, number> = { FINISHED_GOOD: 0, PACKAGED_GOOD: 1, BYPRODUCT: 2 };
-    const m = new Map<string, { nombre: string; tipo: string; piladora: number; alla: Array<{ donde: string; qq: number }> }>();
+    // Desglose (paso 3 del arreglo de pedidos, 2026-12-08): suelto · en bultos de sus marcas · allá, y lo que piden los
+    // pedidos pendientes SIN preparar (los preparados ya salieron del inventario) → lo libre o lo que hay que pilar.
+    const m = new Map<string, { nombre: string; tipo: string; piladora: number; suelto: number; bultos: number; alla: Array<{ donde: string; qq: number }> }>();
     for (const r of stock) {
       if (r.ownership !== "OWNED") continue;
       const tipo = String(r.product_type ?? tipoDe.get(r.product_id ?? "") ?? "");
@@ -4729,17 +4735,44 @@ export function App() {
       const baseId = tipo === "PACKAGED_GOOD" ? getInventoryProductForBrand(r.product_name) : null;
       const base = baseId ? products.find((p) => p.id === baseId && p.product_type === "FINISHED_GOOD") : undefined;
       const k = base?.id ?? r.product_id ?? r.product_name;
-      const x = m.get(k) ?? { nombre: base?.name ?? r.product_name, tipo: base ? "FINISHED_GOOD" : tipo, piladora: 0, alla: [] };
+      const x = m.get(k) ?? { nombre: base?.name ?? r.product_name, tipo: base ? "FINISHED_GOOD" : tipo, piladora: 0, suelto: 0, bultos: 0, alla: [] };
       if (r.warehouse_type === "EXTERNO") x.alla.push({ donde: r.warehouse_name.replace(/^Allá:\s*/i, ""), qq });
-      else x.piladora += qq;
+      else {
+        x.piladora += qq;
+        if (base) x.bultos += qq; else x.suelto += qq;
+      }
       m.set(k, x);
     }
-    return [...m.values()]
-      .map((x) => ({ ...x, total: x.piladora + x.alla.reduce((s, a) => s + a.qq, 0) }))
-      .filter((x) => Math.abs(x.total) > 0.0005)
+    const pedidos = new Map<string, { qq: number; ids: Set<string>; clientes: Set<string> }>();
+    for (const o of pedidosInv) {
+      if (o.status !== "PENDING" || o.prepared_at) continue;
+      for (const it of o.items) {
+        const k = it.inventory_product_id || getInventoryProductForBrand(it.product_name) || it.product_id;
+        if (!k) continue;
+        const acc = pedidos.get(k) ?? { qq: 0, ids: new Set<string>(), clientes: new Set<string>() };
+        acc.qq = round2(acc.qq + (Number(it.quantity) || 0));
+        acc.ids.add(o.id);
+        acc.clientes.add(o.customer_name ?? o.order_number ?? "pedido");
+        pedidos.set(k, acc);
+      }
+    }
+    // Un producto que piden los pedidos aunque no haya nada (para que se vea lo que falta).
+    for (const k of pedidos.keys()) {
+      if (m.has(k)) continue;
+      const p = products.find((pr) => pr.id === k);
+      if (!p || !(String(p.product_type) in orden)) continue;
+      m.set(k, { nombre: p.name, tipo: String(p.product_type), piladora: 0, suelto: 0, bultos: 0, alla: [] });
+    }
+    return [...m.entries()]
+      .map(([k, x]) => {
+        const total = x.piladora + x.alla.reduce((s, a) => s + a.qq, 0);
+        const ped = pedidos.get(k);
+        return { ...x, total, pedidosQq: ped?.qq ?? 0, nPedidos: ped?.ids.size ?? 0, clientes: ped ? [...ped.clientes] : [] };
+      })
+      .filter((x) => Math.abs(x.total) > 0.0005 || x.pedidosQq > 0.0005)
       .sort((a, b) => (orden[a.tipo] - orden[b.tipo]) || b.total - a.total);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stock, visibleInventoryProducts, products, sackInventory]);
+  }, [stock, visibleInventoryProducts, products, sackInventory, pedidosInv]);
   const criticalSupplies = useMemo(
     () => insumos.filter((item) => item.is_critical),
     [insumos]
@@ -10152,7 +10185,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       loadProductionHistory().catch(() => undefined);
       refreshCostos().catch(() => undefined);
     }
-    if (activeTab === "Inventario") { refreshSacks().catch(() => undefined); refreshInvMovs().catch(() => undefined); }
+    if (activeTab === "Inventario") {
+      refreshSacks().catch(() => undefined); refreshInvMovs().catch(() => undefined);
+      apiGet<SalesOrder[]>("/orders").then(setPedidosInv).catch(() => undefined);
+    }
     // Caja → Venta Detalle: clientes (con su descuento por QQ) y el descuento por defecto; también Configuración → Tarifas por libra.
     if (activeTab === "Caja" || activeTab === "Configuracion" || activeTab === "Mostrador") {
       apiGet<Customer[]>("/customers").then(setCustomers).catch(() => undefined);
@@ -18612,6 +18648,14 @@ Motivo (obligatorio):`, ""));
                       avisar={addToast}
                       onCambio={() => { refreshSacks().catch(() => undefined); refresh().catch(() => undefined); }} />
                   )}
+                  {/* 🔁 Volver a ensacar a mano (paso 3 del arreglo de pedidos, 2026-12-08). */}
+                  {esMatrizActiva && (
+                    <VolverAEnsacar sacos={sacosDelActivo}
+                      duenos={sociosDelGasto.map((a) => ({ id: a.id, name: a.name }))}
+                      duenoPropio={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "la Matriz"}
+                      avisar={addToast}
+                      onCambio={() => { refreshSacks().catch(() => undefined); refresh().catch(() => undefined); }} />
+                  )}
                   <ConteoSacos sacos={sacosDelActivo} avisar={addToast} onCambio={() => { refreshSacks().catch(() => undefined); }} />
                   <section className="sacxCard">
                     <h3 className="sacxCard__titulo">✍️ Movimiento manual <small>(ajuste de bodega)</small></h3>
@@ -18670,12 +18714,30 @@ Motivo (obligatorio):`, ""));
                   <small className="muted">QQ de cada producto sin importar dónde esté, con sus marcas sumadas (el detalle está abajo)</small>
                 </div>
                 <div className="invTotalVender__grid">
-                  {totalParaVender.map((x) => (
-                    <div key={x.nombre} className={`invTotalVender__item${x.total < 0 ? " is-neg" : ""}`}>
-                      <span className="invTotalVender__nombre">{x.nombre}</span>
-                      <strong>{cantidad(x.total)} QQ</strong>
-                    </div>
-                  ))}
+                  {totalParaVender.map((x) => {
+                    const enAlla = x.alla.reduce((s, a) => s + a.qq, 0);
+                    const desglose = x.bultos > 0.0005 || enAlla > 0.0005;
+                    const libre = round2(x.total - x.pedidosQq);
+                    return (
+                      <div key={x.nombre} className={`invTotalVender__item${x.total < 0 ? " is-neg" : ""}${desglose || x.pedidosQq > 0.0005 ? " is-ancho" : ""}`}>
+                        <span className="invTotalVender__nombre">{x.nombre}</span>
+                        <strong>{cantidad(x.total)} QQ</strong>
+                        {desglose && (
+                          <span className="invTotalVender__desglose">
+                            <span>🍚 suelto {cantidad(x.suelto)}</span>
+                            {x.bultos > 0.0005 && <span>🛍️ en bultos {cantidad(x.bultos)}</span>}
+                            {enAlla > 0.0005 && <span title={x.alla.map((a) => `${a.donde}: ${cantidad(a.qq)} QQ`).join(" · ")}>🚚 allá {cantidad(enAlla)}</span>}
+                          </span>
+                        )}
+                        {x.pedidosQq > 0.0005 && (
+                          <span className={`invTotalVender__pedidos ${libre < -0.0005 ? "is-falta" : "is-libre"}`} title={x.clientes.join(" · ")}>
+                            🧾 {x.nPedidos === 1 ? "1 pedido" : `${x.nPedidos} pedidos`} sin preparar: {cantidad(x.pedidosQq)} QQ
+                            {" → "}{libre < -0.0005 ? `⚠ faltan ${cantidad(-libre)} QQ (hay que pilar)` : `✅ libres ${cantidad(libre)} QQ`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -20577,6 +20639,14 @@ Motivo (obligatorio):`, ""));
                   <strong> 🚚 Despachar</strong>. Recién ahí sale el inventario y entra la plata (o se
                   genera el crédito).
                 </p>
+                {/* 📋 Plan del día (paso 3 del arreglo de pedidos, 2026-12-08): qué ensacar, reensacar, traer y pilar. */}
+                {pedidosPendientesCount > 0 && (
+                  <PlanDelDia pedidos={colaPendientes} sacos={sackInventory}
+                    baseDe={(it) => it.inventory_product_id || getInventoryProductForBrand(it.product_name) || null}
+                    pesoDe={(it) => (it.product_type === "PACKAGED_GOOD" && it.product_id ? pesoSacoDeLinea(it.peso_saco, it.presentation_name) : null)}
+                    baseDeMarca={(pid) => getInventoryProductForBrand(products.find((p) => p.id === pid)?.name ?? "") || null}
+                    nombreDe={(pid) => products.find((p) => p.id === pid)?.name ?? "producto"} />
+                )}
                 {pedidosPendientesCount === 0 ? (
                   <div style={{ padding: "40px 20px", textAlign: "center", color: "#9ca3af", background: "#f9fafb", border: "1px dashed #d1d5db", borderRadius: 12, marginTop: 8 }}>
                     <div style={{ fontSize: 40, marginBottom: 8 }}>✅</div>

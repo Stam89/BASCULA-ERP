@@ -25,6 +25,11 @@ export function nombreMovimiento(movement: string, referencia: string | null, ca
     case "compra_producto_socio": return "Compra a socio";
     case "drying_report": return cantidad < 0 ? "Secado · salida" : "Secado · entrada";
     case "reversal": return "Reversa";
+    // 🔁 Reensacar (2026-12-08): al preparar un pedido o a mano en Inventario › Sacos.
+    case "reensacado": return cantidad < 0 ? "Reensacado · bultos abiertos" : "Reensacado · arroz suelto";
+    case "reensacado_manual":
+      if (movement === "REVERSAL") return "Reensacado anulado";
+      return cantidad < 0 ? "Reensacado a mano · bultos abiertos" : "Reensacado a mano · entrada";
     default:
       if (movement === "ADJUSTMENT") return "Ajuste";
       if (movement === "REVERSAL") return "Reversa";

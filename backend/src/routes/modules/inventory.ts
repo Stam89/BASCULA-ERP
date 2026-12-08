@@ -351,6 +351,7 @@ inventoryRouter.get("/kardex", asyncRoute(async (req, res) => {
               CASE WHEN m.reference_type IN ('processing_batches', 'processing_batch') THEN 'lote ' || COALESCE(l.lot_code, pl.lot_code) END,
               CASE WHEN m.reference_type = 'sales_order' THEN concat_ws(' · ', so.order_number, soc.full_name) END,
               CASE WHEN m.reference_type = 'reensacado' THEN concat_ws(' · ', 'reensacado', so.order_number, soc.full_name) END,
+              CASE WHEN m.reference_type = 'reensacado_manual' THEN 'reensacado a mano (Inventario › Sacos)' END,
               CASE WHEN m.reference_type = 'sales' THEN concat_ws(' · ', sa.sale_number, sac.full_name) END,
               CASE WHEN m.reference_type = 'cortesia' THEN concat_ws(' · ', 'cortesía', co.a_quien) END
             ) AS detalle
