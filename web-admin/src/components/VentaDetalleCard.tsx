@@ -106,6 +106,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const [enviando, setEnviando] = useState(false);
   // 📝 ¿Cómo paga? (pedido del dueño 2026-10-21): todo ahora, fiado, o una parte y el resto queda debiendo.
   const [formaPago, setFormaPago] = useState<FormaPago>("todo");
+  const [faltaDueno, setFaltaDueno] = useState(false);
   const [pagadoTxt, setPagadoTxt] = useState("");
   // 💵🏦 Una parte en efectivo y otra por transferencia (pedido del dueño 2026-12-02).
   const [conTransferencia, setConTransferencia] = useState(false);
@@ -514,10 +515,29 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             // 🌱 Sin fomento todavía: se le abre uno solo al guardar (dueño 2026-12-04, FELIPE SALTO).
             ...(tieneFomento ? [["fomento", "🌱 Cargar a su fomento"]] : puedeAbrirFomento ? [["fomento", "🌱 Abrir fomento y cargar"]] : [])] as Array<[FormaPago, string]>).map(([k, t]) => (
             <button key={k} type="button" role="radio" aria-checked={formaPago === k} className={formaPago === k ? "is-on" : ""}
-              disabled={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR"} title={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR" ? "Para cargar a su cuenta elige de quién es el arroz" : undefined}
-              onClick={() => setFormaPago(k)}>{t}</button>
+              style={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR" ? { opacity: 0.55 } : undefined}
+              onClick={() => {
+                // 2026-12-08 (VALENTIN BANCHON): apagado no decía nada en el celular. Ahora avisa a la vista.
+                if ((k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR") { setFaltaDueno(true); onAviso("Para cargarlo a su cuenta, primero elige de quién es el arroz (no «Decidir después»)."); return; }
+                setFormaPago(k);
+              }}>{t}</button>
           ))}
         </div>
+        {dueno === "POR_ASIGNAR" && (faltaDueno || tieneFomento) && (tieneFomento || persona?.farmer_id) && (() => {
+          // Con quién tiene el fomento (del directorio: «Agricultor · Fomento con X»).
+          const con = (persona?.roles.find((r) => /fomento con/i.test(r)) ?? "").replace(/^.*fomento con\s*/i, "");
+          const socios = duenos.filter((a) => con.split(" y ").some((n) => n.trim().toUpperCase() === a.name.trim().toUpperCase()));
+          return (
+            <p className="vdPago__info" style={{ color: "#b45309" }}>
+              🌱 Para cargarlo a su {tieneFomento ? "fomento" : "cuenta"}, elige arriba <b>de quién es el arroz</b> (con «🕒 Decidir después» no se puede).
+              {socios.map((a) => (
+                <button key={a.id} type="button" style={{ marginLeft: 8 }} onClick={() => { onDueno?.(a.id); setFaltaDueno(false); if (tieneFomento) setFormaPago("fomento"); }}>
+                  🤝 Es arroz de {a.name}
+                </button>
+              ))}
+            </p>
+          );
+        })()}
         {formaPago === "parte" && (
           <label className="vdPago__monto">
             <span>¿Cuánto pagó ahora?</span>
