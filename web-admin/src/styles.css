@@ -5077,6 +5077,9 @@ input.montoAuto { background: #f1f5f9 !important; font-weight: 800; color: #0f17
 .vdFecha.is-otro { padding: 8px 10px; border-radius: 10px; background: rgba(217, 119, 6, .12); border: 1px solid #d97706; }
 .vdFecha.is-otro small { color: #b45309; }
 .vdCard__precio { margin: 0 0 12px; color: var(--c-success-text); font-size: 12px; }
+.vdCard__total { margin: 4px 0 6px; font-size: 15px; }
+.vdCard__total strong { font-size: 20px; color: var(--c-success-text); }
+.vdCard__total small { opacity: .75; margin-left: 6px; }
 .vdCard__aviso { margin: 0 0 12px; color: var(--c-warning-text); font-size: 12px; }
 .vdPersona { display: inline-flex; max-width: 100%; margin: -4px 0 12px; padding: 4px 8px; border: 1px solid var(--c-tint-3); border-radius: 5px; background: var(--c-tint-1); color: var(--c-brand-dark); font-size: 12px; font-weight: 650; }
 .vdResumen { background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; padding: 16px; margin-bottom: 16px; }

@@ -37,7 +37,7 @@ export function HistorialVentas({ socios, activo, puedeCorregir = false, avisar 
   const [hasta, setHasta] = useState(hoy);
   const [abierta, setAbierta] = useState<string | null>(null);
   // ✏️ Corrección de precio en curso: venta y precio por QQ escrito para cada producto.
-  const [corrigiendo, setCorrigiendo] = useState<{ id: string; precios: Record<string, string> } | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<{ id: string; precios: Record<string, string>; cantidades: Record<string, string> } | null>(null);
   const [guardando, setGuardando] = useState(false);
 
   const cargar = useCallback(async () => {
@@ -50,18 +50,25 @@ export function HistorialVentas({ socios, activo, puedeCorregir = false, avisar 
 
   async function guardarPrecio(v: Venta) {
     if (!corrigiendo) return;
-    const precios = Object.entries(corrigiendo.precios).map(([product_id, t]) => ({ product_id, unit_price: Math.round(Number(t) * 10000) / 10000 }));
+    const qqDe = (l: Venta["items"][number]) => Number(corrigiendo.cantidades[l.product_id ?? ""] ?? l.qq);
+    const precios = Object.entries(corrigiendo.precios).map(([product_id, t]) => {
+      const l = v.items.find((x) => x.product_id === product_id);
+      const q = Math.round(Number(corrigiendo.cantidades[product_id]) * 1000) / 1000;
+      return { product_id, unit_price: Math.round(Number(t) * 10000) / 10000, ...(l && Math.abs(q - Number(l.qq)) >= 0.0005 ? { quantity: q } : {}) };
+    });
     if (precios.some((p) => !(p.unit_price > 0))) { avisar?.("Escribe un precio mayor a $0", "error"); return; }
-    const nuevo = Math.round(v.items.reduce((s, l) => s + Number(l.qq) * Number(corrigiendo.precios[l.product_id ?? ""] ?? l.precio), 0) * 100) / 100;
+    if (Object.values(corrigiendo.cantidades).some((t) => !(Number(t) > 0))) { avisar?.("Escribe una cantidad mayor a 0", "error"); return; }
+    const cambiaQQ = precios.some((p) => "quantity" in p);
+    const nuevo = Math.round(v.items.reduce((s, l) => s + qqDe(l) * Number(corrigiendo.precios[l.product_id ?? ""] ?? l.precio), 0) * 100) / 100;
     if (!(await confirmar(`¿Corregir el precio de ${v.sale_number.replace(/^VEN-\d{8}/, "VEN-")} (${v.customer_name ?? "sin cliente"})?
 
 ` +
       `Total: ${money(Number(v.total_amount))} → ${money(nuevo)}
-Lo que debe el cliente cambia en la misma diferencia. No mueve caja ni inventario.`))) return;
+Lo que debe el cliente cambia en la misma diferencia. No mueve caja.${cambiaQQ ? " El inventario se ajusta a la cantidad nueva." : " No mueve inventario."}`))) return;
     setGuardando(true);
     try {
       const r = await apiPost<{ antes: number; ahora: number; diferencia: number }>(`/sales/${v.id}/corregir-precio`, { precios });
-      avisar?.(`✏️ Precio corregido: ${money(r.antes)} → ${money(r.ahora)}${r.diferencia ? ` (${r.diferencia > 0 ? "+" : ""}${money(r.diferencia)} en lo que debe el cliente)` : ""}`, "success");
+      avisar?.(`✏️ Venta corregida: ${money(r.antes)} → ${money(r.ahora)}${r.diferencia ? ` (${r.diferencia > 0 ? "+" : ""}${money(r.diferencia)} en lo que debe el cliente)` : ""}`, "success");
       setCorrigiendo(null);
       await cargar();
     } catch (e) {
@@ -171,23 +178,32 @@ Lo que debe el cliente cambia en la misma diferencia. No mueve caja ni inventari
                                 <button type="button" className="btnSecondary" style={{ marginTop: 6 }} onClick={(e) => {
                                   e.stopPropagation();
                                   const precios: Record<string, string> = {};
-                                  for (const l of v.items) precios[l.product_id!] = String(Number(l.precio));
-                                  setCorrigiendo({ id: v.id, precios });
-                                }}>✏️ Corregir precio</button>
+                                  const cantidades: Record<string, string> = {};
+                                  for (const l of v.items) { precios[l.product_id!] = String(Number(l.precio)); cantidades[l.product_id!] = String(Number(l.qq)); }
+                                  setCorrigiendo({ id: v.id, precios, cantidades });
+                                }}>✏️ Corregir cantidad o precio</button>
                               ) : (
                                 <div className="histVentas__corregir" onClick={(e) => e.stopPropagation()} style={{ marginTop: 6, display: "grid", gap: 6 }}>
                                   {[...new Map(v.items.map((l) => [l.product_id!, l])).values()].map((l) => (
-                                    <label key={l.product_id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                                      <span>{l.producto} · $/QQ</span>
-                                      <input type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 100 }} autoFocus
-                                        value={corrigiendo.precios[l.product_id!] ?? ""}
-                                        onChange={(e) => setCorrigiendo({ id: v.id, precios: { ...corrigiendo.precios, [l.product_id!]: e.target.value } })}
-                                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void guardarPrecio(v); } if (e.key === "Escape") setCorrigiendo(null); }} />
-                                    </label>
+                                    <div key={l.product_id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                                      <b>{l.producto}</b>
+                                      <label style={{ display: "flex", gap: 4, alignItems: "center" }}>QQ
+                                        <input type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 80 }} autoFocus
+                                          value={corrigiendo.cantidades[l.product_id!] ?? ""}
+                                          onChange={(e) => setCorrigiendo({ ...corrigiendo, cantidades: { ...corrigiendo.cantidades, [l.product_id!]: e.target.value } })}
+                                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void guardarPrecio(v); } if (e.key === "Escape") setCorrigiendo(null); }} />
+                                      </label>
+                                      <label style={{ display: "flex", gap: 4, alignItems: "center" }}>× $/QQ
+                                        <input type="number" min="0" step="0.01" inputMode="decimal" style={{ width: 90 }}
+                                          value={corrigiendo.precios[l.product_id!] ?? ""}
+                                          onChange={(e) => setCorrigiendo({ ...corrigiendo, precios: { ...corrigiendo.precios, [l.product_id!]: e.target.value } })}
+                                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void guardarPrecio(v); } if (e.key === "Escape") setCorrigiendo(null); }} />
+                                      </label>
+                                    </div>
                                   ))}
-                                  <small className="muted">Nuevo total: <b>{money(Math.round(v.items.reduce((s, l) => s + Number(l.qq) * (Number(corrigiendo.precios[l.product_id!]) || 0), 0) * 100) / 100)}</b> (antes {money(Number(v.total_amount))})</small>
+                                  <small className="muted">Nuevo total: <b>{money(Math.round(v.items.reduce((s, l) => s + (Number(corrigiendo.cantidades[l.product_id!] ?? l.qq) || 0) * (Number(corrigiendo.precios[l.product_id!]) || 0), 0) * 100) / 100)}</b> (antes {money(Number(v.total_amount))})</small>
                                   <div style={{ display: "flex", gap: 6 }}>
-                                    <button type="button" className="primary" disabled={guardando} onClick={() => void guardarPrecio(v)}>{guardando ? "Guardando…" : "✓ Guardar precio"}</button>
+                                    <button type="button" className="primary" disabled={guardando} onClick={() => void guardarPrecio(v)}>{guardando ? "Guardando…" : "✓ Guardar"}</button>
                                     <button type="button" className="btnGhost" disabled={guardando} onClick={() => setCorrigiendo(null)}>Cancelar</button>
                                   </div>
                                 </div>
@@ -233,7 +249,7 @@ Lo que debe el cliente cambia en la misma diferencia. No mueve caja ni inventari
         </div>
       )}
       <p className="muted" style={{ fontSize: 11.5, marginTop: 8 }}>
-        Toca una venta para ver el detalle{puedeCorregir ? " (con «✏️ Corregir precio» si se ingresó mal)" : ""}. Para imprimir el recibo, la guía o anular, usa «Ventas realizadas» al final de la Cola de Despachos con ese socio activo.
+        Toca una venta para ver el detalle{puedeCorregir ? " (con «✏️ Corregir cantidad o precio» si se ingresó mal)" : ""}. Para imprimir el recibo, la guía o anular, usa «Ventas realizadas» al final de la Cola de Despachos con ese socio activo.
       </p>
     </div>
   );

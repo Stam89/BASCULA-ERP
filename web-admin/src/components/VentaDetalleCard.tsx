@@ -113,8 +113,9 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const [bancoTxt, setBancoTxt] = useState("");
   // 🛒 Productos ya agregados a esta venta (el de arriba es el que se está escribiendo).
   const [lineas, setLineas] = useState<LineaVD[]>([]);
-  // ✍️ Total a mano de la línea (null = el que calcula la tarifa; pedido del dueño 2026-12-03).
-  const [totalTxt, setTotalTxt] = useState<string | null>(null);
+  // ✍️ Precio por unidad a mano (null = el de la tarifa). Antes era el total a mano (2026-12-03); el dueño pidió el
+  // 2026-12-08 escribir el valor por QQ o por libra y que el total salga abajo.
+  const [precioTxt, setPrecioTxt] = useState<string | null>(null);
   // 📅 Día de la venta (vacío = hoy). Se queda puesto para pasar varias ventas del mismo día.
   const [fecha, setFecha] = useState("");
   // 💵 ¿Quién recibió la plata? (arroz de otro socio): false = esta caja, true = el dueño del arroz.
@@ -135,7 +136,9 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const pillRefs = useRef<Partial<Record<ModoVentaDetalle, HTMLButtonElement | null>>>({});
 
   useEffect(() => { productoRef.current?.focus(); }, []);
-  useEffect(() => { setPesoTxt(null); setTotalTxt(null); }, [cantidad, productId, modo]);
+  useEffect(() => { setPesoTxt(null); }, [cantidad, productId, modo]);
+  // El precio escrito se queda al cambiar la cantidad; se borra al cambiar de producto o de modo.
+  useEffect(() => { setPrecioTxt(null); }, [productId, modo]);
   const hoy = diaEc(new Date());
   const fechaMin = abiertaEl ? diaEc(new Date(abiertaEl)) : undefined;
   const otroDia = fecha !== "" && fecha !== hoy;
@@ -161,14 +164,14 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     () => calcularVentaDetalle({ cantidad: cantidad === "" ? 0 : Number(cantidad), precioLibra, modo, descuentoQq, librasEntregadas: pesoTxt ? Number(pesoTxt) : undefined }),
     [cantidad, precioLibra, modo, descuentoQq, pesoTxt]
   );
-  // ✍️ Total escrito a mano (por libras o por QQ): manda sobre la tarifa y el precio por unidad sale de él.
-  const totalManual = !enDolares && totalTxt != null && totalTxt.trim() !== "" && Number(totalTxt) > 0 ? Math.round(Number(totalTxt) * 100) / 100 : null;
+  // ✍️ Precio por QQ o por libra escrito a mano: manda sobre la tarifa y el total = cantidad × precio.
+  const precioManual = !enDolares && precioTxt != null && precioTxt.trim() !== "" && Number(precioTxt) > 0 ? Math.round(Number(precioTxt) * 10000) / 10000 : null;
   const calculo = useMemo(() => {
-    if (!calculoTarifa || totalManual == null || !(calculoTarifa.cantidad > 0)) return calculoTarifa;
-    const precioAplicado = Math.round((totalManual / calculoTarifa.cantidad) * 10000) / 10000;
-    return { ...calculoTarifa, total: totalManual, precioAplicado, descuento: enQQ ? Math.max(0, Math.round((calculoTarifa.precioBase - precioAplicado) * 100) / 100) : 0 };
-  }, [calculoTarifa, totalManual, enQQ]);
-  const aMano = totalManual != null && calculoTarifa != null && Math.abs(totalManual - calculoTarifa.total) > 0.005;
+    if (!calculoTarifa || precioManual == null || !(calculoTarifa.cantidad > 0)) return calculoTarifa;
+    const total = Math.round(calculoTarifa.cantidad * precioManual * 100) / 100;
+    return { ...calculoTarifa, total, precioAplicado: precioManual, descuento: enQQ ? Math.max(0, Math.round((calculoTarifa.precioBase - precioManual) * 100) / 100) : 0 };
+  }, [calculoTarifa, precioManual, enQQ]);
+  const aMano = precioManual != null && calculoTarifa != null && Math.abs(precioManual - calculoTarifa.precioAplicado) > 0.00005;
   const hayCantidad = cantidad !== "" && Number(cantidad) > 0;
   const qqEmbarque = Math.round(([...lineas.map((l) => Number(l.qq) || 0), calculo && hayCantidad ? Number(calculo.qq) || 0 : 0]).reduce((t, x) => t + x, 0) * 100) / 100;
   const embarco: "CUADRILLA" | "ESTIBADOR" | "NADIE" = embarcoElegido ?? (qqEmbarque >= QQ_CUADRILLA ? "CUADRILLA" : "ESTIBADOR");
@@ -351,7 +354,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             onKeyDown={onKeyDownCantidad} />
         </label>
         <label>
-          <span>{enDolares ? "Peso a entregar (libras)" : "Total $ (Monto a cobrar)"}</span>
+          <span>{enDolares ? "Peso a entregar (libras)" : `Precio $ por ${enQQ ? "QQ" : "libra"}`}</span>
           {enDolares ? (
             <input name="peso_entregar" type="number" inputMode="decimal" min="0" step="any" autoComplete="off" placeholder="0"
               value={pesoTxt ?? (calculo && hayCantidad ? String(calculo.libras) : "")}
@@ -359,11 +362,11 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
               onBlur={() => { if (pesoTxt === "") setPesoTxt(null); }}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void registrar(); } }} />
           ) : (
-            <input name="total_dolares" className={`vdTotal ${aMano ? "is-amano" : ""}`} type="number" inputMode="decimal" min="0" step="0.01" autoComplete="off"
-              aria-live="polite" title="Calculado con la tarifa: puedes escribir otro valor"
-              value={totalTxt ?? (calculoTarifa && hayCantidad ? calculoTarifa.total.enReal() : "")} placeholder="0.00"
-              onChange={(e) => setTotalTxt(e.target.value)}
-              onBlur={() => { if (totalTxt === "") setTotalTxt(null); }}
+            <input name="precio_unidad" className={`vdTotal ${aMano ? "is-amano" : ""}`} type="number" inputMode="decimal" min="0" step="any" autoComplete="off"
+              title="El de la tarifa: puedes escribir otro valor"
+              value={precioTxt ?? (calculoTarifa && calculoTarifa.precioAplicado > 0 ? String(calculoTarifa.precioAplicado) : "")} placeholder="0.00"
+              onChange={(e) => setPrecioTxt(e.target.value)}
+              onBlur={() => { if (precioTxt === "") setPrecioTxt(null); }}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void registrar(); } }} />
           )}
         </label>
@@ -371,14 +374,20 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
 
       {aMano && calculoTarifa && (
         <p className="vdCard__precio vdCard__amano">
-          ✍️ Total a mano: con la tarifa eran <b>{money(calculoTarifa.total)}</b>; se cobra <b>{money(calculo!.total)}</b>.{" "}
-          <button type="button" className="btnGhost" onClick={() => setTotalTxt(null)}>Volver a la tarifa</button>
+          ✍️ Precio a mano: con la tarifa eran <b>{formatoPrecio(calculoTarifa.precioAplicado)}/{enQQ ? "QQ" : "lb"}</b> ({money(calculoTarifa.total)}).{" "}
+          <button type="button" className="btnGhost" onClick={() => setPrecioTxt(null)}>Volver a la tarifa</button>
+        </p>
+      )}
+      {!enDolares && calculo && hayCantidad && (
+        <p className="vdCard__total" aria-live="polite">
+          Total a cobrar: <strong>{money(calculo.total)}</strong>
+          <small> = {formatoCantidad(calculo.cantidad, 3)} {enQQ ? "QQ" : "lb"} × {formatoPrecio(calculo.precioAplicado)}</small>
         </p>
       )}
       {producto && calculo && (
         <p className="vdCard__precio">
           Precio aplicado: <strong>{formatoPrecio(calculo.precioAplicado)}/{enQQ ? "QQ" : "lb"}</strong>
-          {enQQ && !aMano && <> (base {formatoPrecio(calculo.precioBase)} − {money(calculo.descuento)} {origenDesc})</>}{aMano && <> (sale del total a mano)</>} ·{" "}
+          {enQQ && !aMano && <> (base {formatoPrecio(calculo.precioBase)} − {money(calculo.descuento)} {origenDesc})</>}{aMano && <> (escrito a mano)</>} ·{" "}
           {enlaceTarifas("Editar tarifa en Configuración") ?? "tarifa configurada en Administración."}
         </p>
       )}

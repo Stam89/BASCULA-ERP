@@ -984,7 +984,8 @@ salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(as
   const auth = req as AuthenticatedRequest;
   const saleId = z.string().uuid().parse(req.params.id);
   const body = z.object({
-    precios: z.array(z.object({ product_id: z.string().uuid(), unit_price: z.number().positive().max(100000) })).min(1).max(20)
+    // quantity (QQ): también la cantidad, si se ingresó mal (dueño 2026-12-08: «eran 0.25, no 0.23»).
+    precios: z.array(z.object({ product_id: z.string().uuid(), unit_price: z.number().positive().max(100000), quantity: z.number().positive().max(100000).optional() })).min(1).max(20)
   }).parse(req.body);
   const out = await inTransaction(async (client) => {
     const v = (await client.query(
@@ -998,6 +999,34 @@ salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(as
       if (!acceso.rowCount) throw new ApiError(403, "No tienes acceso a las ventas de ese socio.");
     }
     const orden = (await client.query("SELECT id FROM sales_orders WHERE sale_id = $1 LIMIT 1", [saleId])).rows[0];
+    const cambiosCantidad: string[] = [];
+    for (const p of body.precios) {
+      if (p.quantity === undefined) continue;
+      const items = (await client.query(
+        `SELECT si.id, si.quantity::float AS qq, si.warehouse_id, si.lot_id, pr.name FROM sale_items si JOIN products pr ON pr.id = si.product_id
+          WHERE si.sale_id = $1 AND si.product_id = $2 FOR UPDATE OF si`, [saleId, p.product_id]
+      )).rows;
+      if (items.length !== 1) throw new ApiError(400, "Ese producto va en varias líneas de la venta: para cambiar la cantidad anúlala y hazla de nuevo.");
+      const it = items[0];
+      const nueva = Math.round(p.quantity * 1000) / 1000;
+      if (Math.abs(nueva - it.qq) < 0.0005) continue;
+      if (orden) throw new ApiError(409, "Esta venta salió de un pedido: la cantidad se corrige en el pedido (o anulando el despacho), no aquí.");
+      // El inventario: se deshace la salida de este producto y se saca de nuevo con la cantidad correcta, el mismo día.
+      const dia = (await client.query(
+        `DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT' AND product_id = $2
+         RETURNING created_at`, [saleId, p.product_id]
+      )).rows[0]?.created_at ?? null;
+      await consumeInventoryFIFO(client, {
+        productId: p.product_id, warehouseId: it.warehouse_id, accionistaId: v.accionista_id, quantity: nueva,
+        referenceType: "sales", referenceId: saleId, createdBy: auth.user?.id, preferredLotId: it.lot_id ?? null, permitirNegativo: true
+      });
+      if (dia) {
+        await client.query("UPDATE inventory_movements SET created_at = $3 WHERE reference_type = 'sales' AND reference_id = $1 AND product_id = $2 AND created_at = now()",
+          [saleId, p.product_id, dia]);
+      }
+      await client.query("UPDATE sale_items SET quantity = $2 WHERE id = $1", [it.id, nueva]);
+      cambiosCantidad.push(`${it.name} ${it.qq} → ${nueva} QQ`);
+    }
     for (const p of body.precios) {
       const u = await client.query(
         "UPDATE sale_items SET unit_price = $3, total = round(quantity * $3::numeric, 2) WHERE sale_id = $1 AND product_id = $2", [saleId, p.product_id, p.unit_price]);
@@ -1009,10 +1038,13 @@ salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(as
     }
     const nuevo = round2(Number((await client.query("SELECT COALESCE(SUM(total), 0)::float AS t FROM sale_items WHERE sale_id = $1", [saleId])).rows[0].t));
     const delta = round2(nuevo - v.total);
-    if (Math.abs(delta) < 0.005) return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: 0 };
+    if (cambiosCantidad.length) {
+      res.locals.auditResumen = `Corrigió la venta ${v.sale_number}: ${cambiosCantidad.join(", ")} · total ${dinero(v.total)} → ${dinero(nuevo)}`;
+    }
+    if (Math.abs(delta) < 0.005) return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: 0, cantidades: cambiosCantidad };
     await client.query("UPDATE sales SET total_amount = $2 WHERE id = $1", [saleId, nuevo]);
     if (orden) await client.query("UPDATE sales_orders SET total_amount = (SELECT COALESCE(SUM(total), 0) FROM sales_order_items WHERE order_id = $1) WHERE id = $1", [orden.id]);
-    const nota = ` · ✏️ precio corregido el ${new Date().toLocaleDateString("es-EC", { timeZone: "America/Guayaquil" })}: ${dinero(v.total)} → ${dinero(nuevo)}`;
+    const nota = ` · ✏️ ${cambiosCantidad.length ? `cantidad (${cambiosCantidad.join(", ")}) y precio` : "precio"} corregido el ${new Date().toLocaleDateString("es-EC", { timeZone: "America/Guayaquil" })}: ${dinero(v.total)} → ${dinero(nuevo)}`;
     const ar = (await client.query(
       `SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable
         WHERE sale_id = $1 AND status <> 'CANCELLED' ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, [saleId]
@@ -1046,7 +1078,7 @@ salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(as
     } else {
       throw new ApiError(409, "Esta venta ya se cobró completa: para bajarle el precio hay que devolver plata. Anula el cobro (o la venta) y hazla de nuevo.");
     }
-    return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: delta, cuenta };
+    return { venta: v.sale_number, antes: v.total, ahora: nuevo, diferencia: delta, cuenta, cantidades: cambiosCantidad };
   });
   res.json(out);
 }));
