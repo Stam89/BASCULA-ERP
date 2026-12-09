@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcularNominaCampo, esSemanaLunesDomingo, tipoServicioPorActivo, totalFilaNomina, valeEsDeOperador } from "./campo.js";
+import { calcularNominaCampo, esSemanaLunesDomingo, pagoOperadorConDias, tipoServicioPorActivo, totalFilaNomina, valeEsDeOperador } from "./campo.js";
 
 describe("reglas de Transporte y Cosechadora", () => {
   it("clasifica cosechadoras como cosecha", () => {
@@ -37,5 +37,30 @@ describe("reglas de Transporte y Cosechadora", () => {
     expect(valeEsDeOperador("Anticipo Leonela", "LEONEL")).toBe(false);
     expect(valeEsDeOperador("Otros gastos", "OTROS")).toBe(false);
     expect(valeEsDeOperador(null, "HUGO")).toBe(false);
+  });
+});
+
+describe("pago por día del operador (día corto, causa mayor, mantenimiento)", () => {
+  const regla = { unidad: "DIA" as const, tarifa: 30, qqMinimo: 20, tarifaDiaCorto: 20, tarifaMantenimiento: 20 };
+  it("20 QQ o menos paga $20; más de 20 paga $30 (varios clientes el mismo día se suman)", () => {
+    const r = pagoOperadorConDias({ regla, causaMayor: [], mantenimiento: [],
+      partes: [{ fecha: "2026-12-01", qq: 20 }, { fecha: "2026-12-02", qq: 12 }, { fecha: "2026-12-02", qq: 10 }] });
+    expect(r).toMatchObject({ total: 50, completos: 1, cortos: 1 });
+  });
+  it("el día corto por causa mayor se paga completo", () => {
+    const r = pagoOperadorConDias({ regla, causaMayor: ["2026-12-01"], mantenimiento: [], partes: [{ fecha: "2026-12-01", qq: 8 }] });
+    expect(r).toMatchObject({ total: 30, por_causa: 1, cortos: 0 });
+    expect(r.desglose).toContain("causa mayor");
+  });
+  it("el día de mantenimiento paga $20; si ese día también cosechó, cuenta como causa mayor", () => {
+    expect(pagoOperadorConDias({ regla, causaMayor: [], mantenimiento: ["2026-12-03"], partes: [] }).total).toBe(20);
+    const r = pagoOperadorConDias({ regla, causaMayor: [], mantenimiento: ["2026-12-03"], partes: [{ fecha: "2026-12-03", qq: 5 }] });
+    expect(r).toMatchObject({ total: 30, mantenimiento: 0, por_causa: 1 });
+  });
+  it("sin regla de día corto paga la tarifa por día como antes; sin tarifa de mantenimiento usa la del día corto", () => {
+    const sin = { ...regla, qqMinimo: null, tarifaDiaCorto: null, tarifaMantenimiento: null };
+    expect(pagoOperadorConDias({ regla: sin, causaMayor: [], mantenimiento: [], partes: [{ fecha: "2026-12-01", qq: 5 }] }).total).toBe(30);
+    expect(pagoOperadorConDias({ regla: sin, causaMayor: [], mantenimiento: ["2026-12-04"], partes: [] })).toMatchObject({ total: null, sin_tarifa: true });
+    expect(pagoOperadorConDias({ regla: { ...regla, tarifaMantenimiento: null }, causaMayor: [], mantenimiento: ["2026-12-04"], partes: [] }).total).toBe(20);
   });
 });

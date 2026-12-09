@@ -23,7 +23,18 @@ type Cuenta = { id: string; nombre: string; saldo: number };
 type Unidad = "QQ" | "VIAJE" | "DIA";
 const unidadLabel = (u: Unidad) => u === "QQ" ? "$ / QQ" : u === "VIAJE" ? "$ / Viaje" : "$ / Día";
 const unidadCorta = (u: Unidad) => u === "QQ" ? "QQ" : u === "VIAJE" ? "viaje" : "día";
-type Tarifa = { id: string; operador: string; activo_id: string; tarifa: number; unidad: Unidad; activo: boolean; activo_nombre: string; activo_tipo: string };
+type Tarifa = {
+  id: string; operador: string; activo_id: string; tarifa: number; unidad: Unidad; activo: boolean; activo_nombre: string; activo_tipo: string;
+  /** 🌾 Día corto: «si ese día cosecha qq_minimo QQ o menos, se le paga tarifa_dia_corto». */
+  qq_minimo: number | null; tarifa_dia_corto: number | null;
+  /** 🔧 Día de mantenimiento (vacío = el del día corto). */
+  tarifa_mantenimiento: number | null;
+};
+const reglaTexto = (t: Pick<Tarifa, "unidad" | "qq_minimo" | "tarifa_dia_corto" | "tarifa_mantenimiento">) => [
+  t.unidad === "DIA" && t.qq_minimo != null && t.tarifa_dia_corto != null ? `${qqFmt(t.qq_minimo)} QQ o menos → ${money(t.tarifa_dia_corto)}` : "",
+  t.tarifa_mantenimiento != null ? `🔧 mant. ${money(t.tarifa_mantenimiento)}`
+    : t.unidad === "DIA" && t.tarifa_dia_corto != null ? `🔧 mant. ${money(t.tarifa_dia_corto)}` : ""
+].filter(Boolean).join(" · ");
 // Fila de la matriz (GET /campo/nomina-operadores/matriz): operador + máquina con
 // sus partes pendientes del periodo (o sin partes, para bonos) y sus vales por rendir.
 type Area = "cosechadora" | "transporte" | "otro";
@@ -36,10 +47,15 @@ type FilaMatriz = {
   sin_tarifa: boolean; parte_ids: string[]; desde: string | null; hasta: string | null;
   vales: Array<{ id: string; fecha: string; concepto: string | null; monto: number }>;
   /** 📄 Recibo: cada parte pendiente con su fecha, agricultor y QQ. */
-  detalle?: Array<{ fecha: string; qq: number; agricultor: string | null }>;
+  detalle?: Array<{ fecha: string; qq: number; agricultor: string | null; marca?: string | null }>;
   /** La tarifa es la del operador en OTRA máquina del mismo tipo (no tiene tarifa en esta). */
   tarifa_de_maquina?: string | null;
+  /** 🌾 Días marcados (mantenimiento / causa mayor) que se pagan con esta fila. */
+  dia_ids?: string[];
+  /** Cómo salió la base: «3 día(s) × $30 · 1 día(s) de 20 QQ o menos × $20 · …». */
+  desglose?: string;
 };
+const tieneTrabajo = (f: FilaMatriz) => f.parte_ids.length > 0 || (f.dia_ids?.length ?? 0) > 0;
 // Lo que el usuario escribió en la fila (vacío = valor sugerido).
 type Edicion = { base?: string; extras?: string; descuentos?: string; nota?: string; excluir?: boolean };
 type Columna = "base" | "extras" | "descuentos" | "nota";
@@ -52,7 +68,8 @@ export function TarifasOperadorCatalogo({ activos, operadores, onError, onChange
   activos: Activo[]; operadores: Operador[]; onError: (m: string) => void; onChanged?: (m: string) => void;
 }) {
   const [tarifas, setTarifas] = useState<Tarifa[]>([]);
-  const [f, setF] = useState({ operador: "", activo_id: "", tarifa: "", unidad: "QQ" as Unidad });
+  const vacio = { operador: "", activo_id: "", tarifa: "", unidad: "QQ" as Unidad, qq_minimo: "", tarifa_dia_corto: "", tarifa_mantenimiento: "" };
+  const [f, setF] = useState(vacio);
   const [busy, setBusy] = useState(false);
 
   const cargar = useCallback(async () => {
@@ -78,20 +95,28 @@ export function TarifasOperadorCatalogo({ activos, operadores, onError, onChange
       if (!f.activo_id) throw new Error("Elige la máquina");
       const tarifa = Number(f.tarifa);
       if (!(tarifa >= 0)) throw new Error("Tarifa inválida");
-      await apiPost("/campo/tarifas-operador", { operador, activo_id: f.activo_id, tarifa, unidad: f.unidad });
-      setF({ operador: "", activo_id: "", tarifa: "", unidad: "QQ" });
+      const opc = (v: string) => (v.trim() === "" ? null : Number(v));
+      const qqMin = f.unidad === "DIA" ? opc(f.qq_minimo) : null;
+      const corto = f.unidad === "DIA" ? opc(f.tarifa_dia_corto) : null;
+      const mant = opc(f.tarifa_mantenimiento);
+      if ((qqMin == null) !== (corto == null)) throw new Error("Para el día corto pon las dos cosas: hasta cuántos QQ y cuánto se le paga ese día.");
+      for (const v of [qqMin, corto, mant]) if (v != null && !(v >= 0)) throw new Error("Revisa los valores del día corto y del mantenimiento.");
+      await apiPost("/campo/tarifas-operador", {
+        operador, activo_id: f.activo_id, tarifa, unidad: f.unidad,
+        qq_minimo: qqMin, tarifa_dia_corto: corto, tarifa_mantenimiento: mant
+      });
+      setF(vacio);
       await cargar();
       onChanged?.("Tarifa guardada");
     } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
   }
 
-  async function editar(t: Tarifa) {
-    const val = (await pedirTexto(`Nueva tarifa para ${t.operador} · ${t.activo_nombre} ($ por ${unidadCorta(t.unidad)}):`, String(t.tarifa)));
-    if (val == null) return;
-    const tarifa = Number(val);
-    if (!(tarifa >= 0)) { onError("Tarifa inválida"); return; }
-    try { await req(`/campo/tarifas-operador/${t.id}`, "PATCH", { tarifa }); await cargar(); onChanged?.("Tarifa actualizada"); }
-    catch (e) { onError((e as Error).message); }
+  // ✎ Editar: sube la tarifa al formulario (guardar reemplaza la del mismo operador y máquina).
+  function editar(t: Tarifa) {
+    const txt = (n: number | null) => (n == null ? "" : String(n));
+    setF({ operador: t.operador, activo_id: t.activo_id, tarifa: String(t.tarifa), unidad: t.unidad,
+      qq_minimo: txt(t.qq_minimo), tarifa_dia_corto: txt(t.tarifa_dia_corto), tarifa_mantenimiento: txt(t.tarifa_mantenimiento) });
+    onChanged?.(`Editando la tarifa de ${t.operador} · ${t.activo_nombre}: cambia arriba y toca Guardar`);
   }
 
   async function eliminar(t: Tarifa) {
@@ -130,16 +155,37 @@ export function TarifasOperadorCatalogo({ activos, operadores, onError, onChange
         </label>
         <button type="button" className="primary" disabled={busy} onClick={guardar}>{busy ? "…" : "Guardar"}</button>
       </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 8, alignItems: "end", margin: "-4px 0 12px" }}>
+        {f.unidad === "DIA" && (<>
+          <label><span>🌾 Día corto: si cosecha hasta (QQ)</span>
+            <input type="number" min="0" step="0.01" value={f.qq_minimo} onChange={(e) => setF({ ...f, qq_minimo: e.target.value })} placeholder="Ej: 20 (vacío = sin regla)" />
+          </label>
+          <label><span>…ese día se le paga ($)</span>
+            <input type="number" min="0" step="0.01" value={f.tarifa_dia_corto} onChange={(e) => setF({ ...f, tarifa_dia_corto: e.target.value })} placeholder="Ej: 20" />
+          </label>
+        </>)}
+        <label><span>🔧 Día de mantenimiento ($)</span>
+          <input type="number" min="0" step="0.01" value={f.tarifa_mantenimiento} onChange={(e) => setF({ ...f, tarifa_mantenimiento: e.target.value })}
+            placeholder={f.unidad === "DIA" ? "Vacío = el del día corto" : "Ej: 20"} />
+        </label>
+      </div>
+      {f.unidad === "DIA" && (
+        <p className="muted" style={{ margin: "-6px 0 12px", fontSize: 12.5 }}>
+          Ej.: tarifa $30 / día, día corto hasta 20 QQ → $20. Si ese día cosechó poco por <strong>causa mayor</strong> (botada lejos, máquina dañada…),
+          márcalo en <strong>📝 Partes diarios</strong> y se le paga completo. El día de mantenimiento se registra también ahí.
+        </p>
+      )}
       <table className="cajaTable">
-        <thead><tr><th>Operador</th><th>Máquina</th><th style={{ textAlign: "right" }}>Tarifa</th><th>Unidad</th><th></th></tr></thead>
+        <thead><tr><th>Operador</th><th>Máquina</th><th style={{ textAlign: "right" }}>Tarifa</th><th>Unidad</th><th>Regla del día</th><th></th></tr></thead>
         <tbody>
-          {tarifas.length === 0 && <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: 12 }}>Sin tarifas registradas</td></tr>}
+          {tarifas.length === 0 && <tr><td colSpan={6} className="muted" style={{ textAlign: "center", padding: 12 }}>Sin tarifas registradas</td></tr>}
           {tarifas.map((t) => (
             <tr key={t.id} style={{ opacity: t.activo ? 1 : 0.5 }}>
               <td>{t.operador}</td>
               <td>{t.activo_nombre} <span className="muted" style={{ fontSize: 11 }}>({t.activo_tipo})</span></td>
               <td style={{ textAlign: "right" }}>{money(t.tarifa)}</td>
               <td>{unidadLabel(t.unidad)}</td>
+              <td style={{ fontSize: 12.5 }}>{reglaTexto(t) || <span className="muted">—</span>}</td>
               <td style={{ whiteSpace: "nowrap" }}>
                 <button type="button" onClick={() => editar(t)} title="Editar tarifa" style={{ marginRight: 6 }}>✎</button>
                 {adminPuedeCorregir() && <button type="button" onClick={() => eliminar(t)} title="Eliminar" style={{ color: "#dc2626" }}>🗑</button>}
@@ -182,9 +228,9 @@ function calcularFila(f: FilaMatriz, e: Edicion | undefined) {
   // sueldo fijo las filas secundarias esperan base cero: la semana se paga una
   // sola vez aunque el trabajador aparezca en varias máquinas.
   const baseEsperada = f.modalidad_fija ? (f.sueldo_semanal_principal ? f.sueldo_semanal : 0) : f.sugerido;
-  const pideNota = (baseEsperada != null && Math.abs(base - baseEsperada) > 0.005) || (!f.modalidad_fija && f.sin_tarifa && f.parte_ids.length > 0);
+  const pideNota = (baseEsperada != null && Math.abs(base - baseEsperada) > 0.005) || (!f.modalidad_fija && f.sin_tarifa && tieneTrabajo(f));
   const valesCubiertos = valesTotal > 0 && descuentos + 0.005 >= valesTotal;
-  const sugeridaIncluir = total > 0 || (f.modalidad_fija && f.parte_ids.length > 0) || (f.parte_ids.length > 0 && modificada);
+  const sugeridaIncluir = total > 0 || (f.modalidad_fija && tieneTrabajo(f)) || (tieneTrabajo(f) && modificada);
   const incluida = e?.excluir ? false : sugeridaIncluir;
   const error = total < 0 ? "Descuentos mayores que base + extras" : incluida && pideNota && !nota.trim() ? "Escribe la nota del ajuste" : "";
   return { baseTxt, extrasTxt, descTxt, nota, base, extras, descuentos, total, valesTotal, valesCubiertos, pideNota, incluida, sugeridaIncluir, error };
@@ -208,15 +254,15 @@ function ReciboOperador({ filas }: { filas: FilaMatriz[] }) {
   const qq = lineas.reduce((s, l) => s + Number(l.qq || 0), 0);
   return (
     <details className="nomMatriz__recibo campoNomina__recibo">
-      <summary>📄 Recibo · {dias} día(s) trabajado(s) · {lineas.length} parte(s) · {qqFmt(qq)} QQ</summary>
+      <summary>📄 Recibo · {dias} día(s) trabajado(s) · {lineas.filter((l) => l.qq > 0).length} parte(s) · {qqFmt(qq)} QQ</summary>
       <table>
         <tbody>
           {lineas.map((l, i) => (
             <tr key={i}>
               <td>{l.fecha.split("-").reverse().join("/")}</td>
               <td>{l.maquina}</td>
-              <td>{l.agricultor ?? "—"}</td>
-              <td className="num">{qqFmt(l.qq)} QQ</td>
+              <td>{l.agricultor ?? ""}{l.marca ? <small className="nomMatriz__sub">{l.marca}</small> : !l.agricultor ? "—" : null}</td>
+              <td className="num">{l.qq > 0 ? `${qqFmt(l.qq)} QQ` : ""}</td>
             </tr>
           ))}
         </tbody>
@@ -230,7 +276,7 @@ const FilaNomina = memo(function FilaNomina({ fila: f, idx, edit, onEdit }: {
   fila: FilaMatriz; idx: number; edit: Edicion | undefined; onEdit: (clave: string, cambio: Partial<Edicion>) => void;
 }) {
   const c = calcularFila(f, edit);
-  const prod = f.parte_ids.length === 0 ? null
+  const prod = f.parte_ids.length === 0 ? ((f.dia_ids?.length ?? 0) > 0 ? "🔧 Mantenimiento" : null)
     : f.unidad === "QQ" ? `${qqFmt(f.qq)} QQ` : f.unidad === "DIA" ? `${f.dias} día(s)` : `${f.viajes} viaje(s)`;
   const celda = (col: Columna, valor: string, extra?: { placeholder?: string; title?: string; alerta?: boolean; disabled?: boolean }) => (
     <input data-celda={`${idx}:${col}`} type={col === "nota" ? "text" : "number"} min={col === "nota" ? undefined : 0} step={col === "nota" ? undefined : "0.01"}
@@ -267,19 +313,22 @@ const FilaNomina = memo(function FilaNomina({ fila: f, idx, edit, onEdit }: {
           ? <small className="nomMatriz__sub">Pago fijo semanal</small>
           : f.sin_tarifa
             ? <small className="nomMatriz__alerta">⚠️ sin tarifa</small>
-            : <small className="nomMatriz__sub">× {money(f.tarifa ?? 0)} / {unidadCorta(f.unidad)}{f.tarifa_de_maquina ? ` (tarifa de ${f.tarifa_de_maquina})` : ""}</small>}</>
+            : f.desglose
+              ? <small className="nomMatriz__sub">{f.desglose}{f.tarifa_de_maquina ? ` (tarifa de ${f.tarifa_de_maquina})` : ""}</small>
+              : <small className="nomMatriz__sub">× {money(f.tarifa ?? 0)} / {unidadCorta(f.unidad)}{f.tarifa_de_maquina ? ` (tarifa de ${f.tarifa_de_maquina})` : ""}</small>}</>
           : <span className="muted">—</span>}
+        {f.sin_tarifa && f.desglose && <small className="nomMatriz__sub">{f.desglose}</small>}
         {f.modalidad_fija && f.produccion_sugerida != null && <small className="nomMatriz__sub">Referencia por producción: {money(f.produccion_sugerida)}</small>}
         {(f.detalle?.length ?? 0) > 0 && (
           <details className="nomMatriz__recibo">
-            <summary>📄 Recibo · {f.dias} día(s) · {f.detalle!.length} parte(s)</summary>
+            <summary>📄 Recibo · {f.dias} día(s) · {f.parte_ids.length} parte(s){(f.dia_ids?.length ?? 0) > 0 ? " · días marcados" : ""}</summary>
             <table>
               <tbody>
                 {f.detalle!.map((d, i) => (
                   <tr key={i}>
                     <td>{d.fecha.split("-").reverse().join("/")}</td>
-                    <td>{d.agricultor ?? "—"}</td>
-                    <td className="num">{qqFmt(d.qq)} QQ</td>
+                    <td>{d.agricultor ?? ""}{d.marca ? <small className="nomMatriz__sub">{d.marca}</small> : !d.agricultor ? "—" : null}</td>
+                    <td className="num">{d.qq > 0 ? `${qqFmt(d.qq)} QQ` : ""}</td>
                   </tr>
                 ))}
               </tbody>
@@ -290,7 +339,7 @@ const FilaNomina = memo(function FilaNomina({ fila: f, idx, edit, onEdit }: {
       <td className="num">{celda("base", c.baseTxt, {
         alerta: c.pideNota,
         title: f.modalidad_fija ? `Sueldo configurado: ${money(f.sueldo_semanal)}` : f.sugerido != null ? `Sugerido: ${money(f.sugerido)}` : undefined,
-        placeholder: f.parte_ids.length || f.modalidad_fija ? "0.00" : "—",
+        placeholder: tieneTrabajo(f) || f.modalidad_fija ? "0.00" : "—",
         disabled: f.modalidad_fija && !f.sueldo_semanal_principal
       })}</td>
       <td className="num">{celda("extras", c.extrasTxt)}</td>
@@ -463,7 +512,7 @@ export default function NominaOperadores() {
       const r = await apiPost<{ total: number; pagos: unknown[] }>("/campo/nomina-operadores/lote", {
         cuenta_id: cuentaId, desde: rango.from || undefined, hasta: rango.to || undefined,
         filas: lote.map(({ f, c }) => ({
-          operador_id: f.operador_id, operador: f.operador, activo_id: f.activo_id, parte_ids: f.parte_ids,
+          operador_id: f.operador_id, operador: f.operador, activo_id: f.activo_id, parte_ids: f.parte_ids, dia_ids: f.dia_ids ?? [],
           base: c.base, extras: c.extras, descuentos: c.descuentos,
           es_sueldo_semanal: f.sueldo_semanal_principal,
           // Los vales se rinden solo si el descuento los cubre; si no, quedan pendientes.
@@ -558,6 +607,7 @@ Motivo (obligatorio):`, ""));
                   <strong>{g.operador}</strong>
                   <small>{g.cargo || "Operador"} · {g.areas.join(" / ")}</small>
                   <small>{g.maquinas.length ? g.maquinas.join(", ") : "Sin máquina asignada"}</small>
+                  {g.filas.some((f) => f.desglose) && <small>🌾 {g.filas.map((f) => f.desglose).filter(Boolean).join(" · ")}</small>}
                 </div>
                 <div className="campoNomina__monto"><span>Ganó</span><b>{money(g.base)}</b></div>
                 <label className="campoNomina__adicional"><span>Adicional / Bono</span>

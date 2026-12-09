@@ -9,6 +9,7 @@ import { hoyLocal, money } from "../format";
 import { useAutoRefresh } from "./autoRefresh";
 import { ClienteSearchInput } from "../components/ClienteSearchInput";
 import { confirmar } from "../components/Dialogo";
+import DiasOperador, { MOTIVOS_CAUSA_MAYOR } from "./DiasOperador";
 
 const hoy = () => hoyLocal();
 const qqFmt = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -114,10 +115,12 @@ export default function PartesModule() {
   // Lo cobrado o registrado en otro equipo (celular / PC) aparece solo.
   useAutoRefresh(cargarPartes);
   // Pestañas: el formulario y el historial por separado (la página no se hace larga).
-  const [vista, setVista] = useState<"nuevo" | "historial">(() => {
-    try { return localStorage.getItem("bascula-erp:partes-vista") === "historial" ? "historial" : "nuevo"; } catch { return "nuevo"; }
+  const [vista, setVista] = useState<"nuevo" | "historial" | "dias">(() => {
+    try { const v = localStorage.getItem("bascula-erp:partes-vista"); return v === "historial" || v === "dias" ? v : "nuevo"; } catch { return "nuevo"; }
   });
-  const cambiarVista = (v: "nuevo" | "historial") => { setVista(v); try { localStorage.setItem("bascula-erp:partes-vista", v); } catch { /* sin almacenamiento */ } };
+  // ⚠️ Causa mayor del día (dueño 2026-12-09): cosechó poco por algo ajeno al operador → se le paga el día completo.
+  const [causa, setCausa] = useState({ si: false, motivo: "", nota: "" });
+  const cambiarVista = (v: "nuevo" | "historial" | "dias") => { setVista(v); try { localStorage.setItem("bascula-erp:partes-vista", v); } catch { /* sin almacenamiento */ } };
   const porCobrar = partes.filter((p) => p.estado === "por_cobrar").length;
   // Cobrar varios de una vez: los marcados de lo que se ve, con un precio por QQ para cosecha y otro para flete.
   const [marcados, setMarcados] = useState<Set<string>>(new Set());
@@ -169,8 +172,18 @@ export default function PartesModule() {
         return { cliente, cliente_id: l.cliente_id || undefined, is_nuevo_externo: !l.cliente_id, qq, observaciones: l.observaciones.trim() || undefined };
       });
       const cab = { fecha: f.fecha, activo_id: f.activo_id, operador: f.operador.trim() || undefined };
+      const conCausa = nuevoEsCosecha && causa.si;
+      if (conCausa && !cab.operador) throw new Error("Para marcar causa mayor elige el operador");
+      if (conCausa && !causa.motivo) throw new Error("Elige el motivo de la causa mayor");
       if (payload.length === 1) await apiPost("/campo/partes", { ...cab, ...payload[0] });
       else await apiPost("/campo/partes/varios", { ...cab, lineas: payload });
+      if (conCausa) {
+        try {
+          await apiPost("/campo/dias-operador", { tipo: "CAUSA_MAYOR", fecha: f.fecha, activo_id: f.activo_id, operador: cab.operador,
+            motivo: causa.motivo, nota: causa.nota.trim() || undefined });
+        } catch (e) { notify(`El parte se guardó, pero la causa mayor no: ${(e as Error).message}`, "err"); }
+        setCausa({ si: false, motivo: "", nota: "" });
+      }
       setLineas([lineaVacia()]);
       await refrescar();
       notify(payload.length > 1
@@ -196,6 +209,7 @@ export default function PartesModule() {
           <button type="button" className={vista === "historial" ? "active" : ""} onClick={() => cambiarVista("historial")}>
             📋 Historial{porCobrar > 0 ? ` · ${porCobrar} por cobrar` : ""}
           </button>
+          <button type="button" className={vista === "dias" ? "active" : ""} onClick={() => cambiarVista("dias")}>🔧 Mantenimiento y causa mayor</button>
         </nav>
         {porAsignar.pendientes.length > 0 && (
           <div className="partesPorAsignar">
@@ -281,6 +295,28 @@ export default function PartesModule() {
         <button type="button" className="btnSecondary" onClick={() => setLineas((ls) => [...ls, lineaVacia()])}>
           ➕ Otro cliente del mismo día
         </button>
+        {nuevoEsCosecha && (
+          <div className="parteLinea" style={{ marginTop: 4 }}>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
+              <input type="checkbox" checked={causa.si} onChange={(e) => setCausa({ ...causa, si: e.target.checked })} style={{ width: 16, height: 16, minHeight: 0 }} />
+              ⚠️ Ese día cosechó poco por causa mayor
+            </label>
+            <small className="muted">Si cosecha el mínimo o menos (ej. 20 QQ) se le paga el día corto; con causa mayor se le paga el día completo.</small>
+            {causa.si && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr", gap: 10, marginTop: 6 }}>
+                <label><span>Motivo</span>
+                  <select value={causa.motivo} onChange={(e) => setCausa({ ...causa, motivo: e.target.value })}>
+                    <option value="">Seleccione</option>
+                    {MOTIVOS_CAUSA_MAYOR.map((x) => <option key={x} value={x}>{x}</option>)}
+                  </select>
+                </label>
+                <label><span>Detalle (opcional)</span>
+                  <input type="text" value={causa.nota} onChange={(e) => setCausa({ ...causa, nota: e.target.value })} placeholder="Ej: la botada estaba a 3 km" />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
         {lineas.length > 1 && (
           <p className="muted" style={{ margin: "2px 0 0", fontSize: 12.5 }}>
             Se guarda <strong>un parte por cliente</strong> ({lineas.length} · {qqFmt(qqLineas)} QQ en total), con la misma fecha, máquina y operador.
@@ -293,6 +329,8 @@ export default function PartesModule() {
         )}
       </form>
       )}
+
+      {vista === "dias" && <DiasOperador activos={activos} operadores={operadores} notify={notify} />}
 
       {/* B · Historial */}
       {vista === "historial" && (

@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🌾 Operador de cosechadora: día corto, causa mayor y día de mantenimiento — PUBLICADO
+- Regla del dueño: tarifa por día $30; si ese día cosecha 20 QQ o menos → $20 (día corto); si fue corto por CAUSA MAYOR (botada lejos, máquina dañada, revisar/desarmar…) → se paga completo; DÍA DE MANTENIMIENTO (no cosechó) → $20.
+- Migración `20261171_operador_dia_corto_mantenimiento.sql`: `campo_tarifas_operador.qq_minimo/tarifa_dia_corto/tarifa_mantenimiento` (null = sin regla; mantenimiento vacío usa el del día corto) y tabla `campo_dias_operador` (MANTENIMIENTO | CAUSA_MAYOR, uno por operador y fecha, con marcas de pago como los partes).
+- Regla pura `pagoOperadorConDias` (utils/campo.ts, pruebas); carga en `services/nomina-dias-operador.ts`. `gruposNominaPendiente` y `/nomina-operadores/lote` calculan igual (QQ del día = suma de los partes del operador en esa máquina); el lote recibe `dia_ids` y los marca pagados (también las causas mayores de esos días); anular el pago los devuelve. Mantenimiento en un día con partes cuenta como causa mayor. Rutas GET/POST/DELETE `/campo/dias-operador` (GET trae «cortos» sin pagar).
+- Pantallas: ⚙️ Tarifas de operadores (campos del día corto y mantenimiento, ✎ sube la tarifa al formulario); 📝 Partes diarios → pestaña «🔧 Mantenimiento y causa mayor» (día de mantenimiento, días cortos con «⚠️ Fue causa mayor», días marcados) y casilla «⚠️ causa mayor» en el parte de cosechadora; la nómina muestra el desglose. QA copia `_qa-dia-operador.mjs` (20 ✅).
+
 ## ▶ 09/12 · 🧪 Fomentos › Stock de insumos por nombre (compras con plata personal) — PUBLICADO
 - Pestaña «🧪 Stock de insumos» en Fomentos (`web-admin/src/components/StockInsumosFomento.tsx`), rutas `/fomentos/insumos-stock` (`routes/modules/fomento-insumos.ts`, montada antes de /fomentos), lógica en `services/stock-insumos-fomento.ts`, migración `20261170_stock_insumos_fomento.sql` (`fomento_insumos` por socio+proveedor+nombre, `fomento_insumo_movs` COMPRA/ENTREGA/AJUSTE con cantidad con signo; stock = suma sin anulados).
 - 🛒 Compra: suma al stock y crea UNA Por Pagar `reference_type='fomento_insumo_compra'` (categoría FOMENTO_ENTREGA al pagarla) a favor del proveedor, sin caja. 🌱 Entrega: solo a fomentos del mismo socio, valida stock y precio>0, crea `fomento_entregas` (se carga al agricultor) sin deuda nueva; borrar la entrega en el fomento borra su salida (FK ON DELETE CASCADE) y el stock vuelve. 🔢 Ajuste por conteo y anular compra (sin pagos y con stock suficiente) con ANULAR.

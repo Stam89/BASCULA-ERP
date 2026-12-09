@@ -12,6 +12,7 @@ import { repartirCompensacion, saldoNeto } from "../../utils/campo-cuentas.js";
 import { armarResultado, informativo, lineasDelPeriodo, notasDelPeriodo, porMaquinaDesdeLineas, qqPorActivo, rangoMes } from "../../services/campo-resultados.js";
 import { alertasDeCampo } from "../../services/campo-alertas.js";
 import { hoyEc } from "../../utils/fechas.js";
+import { calcularFilaOperador, causasMayores, diasMarcadosPendientes, reglaDe, tarifaPara, tarifasActivas, type DiaMarcado } from "../../services/nomina-dias-operador.js";
 import { compensarClienteCampo, cruzarMatrizConTransporte } from "../../services/campo-compensar.js";
 
 // MÓDULO INDEPENDIENTE: Caja de Campo (cosechadora + transporte/fletes).
@@ -1667,12 +1668,27 @@ campoRouter.post("/partes/varios", asyncRoute(async (req, res) => {
   res.status(201).json({ partes, total_qq: Math.round(partes.reduce((s, p) => s + Number(p.qq), 0) * 100) / 100 });
 }));
 
+// 🌾 Regla del día (dueño 2026-12-09): «si ese día cosecha qq_minimo QQ o menos, se le paga tarifa_dia_corto»
+// (solo con $ / Día) y el día de mantenimiento se paga tarifa_mantenimiento. null = sin esa regla.
+const reglaDiaSchema = {
+  qq_minimo: z.number().positive().max(100000).nullable().optional(),
+  tarifa_dia_corto: z.number().nonnegative().max(100000).nullable().optional(),
+  tarifa_mantenimiento: z.number().nonnegative().max(100000).nullable().optional()
+};
+function validarReglaDia(b: { qq_minimo?: number | null; tarifa_dia_corto?: number | null }) {
+  if ((b.qq_minimo == null) !== (b.tarifa_dia_corto == null) && (b.qq_minimo !== undefined || b.tarifa_dia_corto !== undefined)) {
+    throw new ApiError(400, "Para el día corto pon las dos cosas: hasta cuántos QQ y cuánto se le paga ese día.");
+  }
+}
+
 // ── Tarifas de operadores (por operador + máquina) ──────────────────────────
 // Alimentan el motor de nómina de operadores. unidad: 'QQ' (cosecha, $/QQ) o
 // 'VIAJE' (transporte/flete, $/viaje = $/parte).
 campoRouter.get("/tarifas-operador", asyncRoute(async (_req, res) => {
   const rows = (await pool.query(
     `SELECT t.id, t.operador, t.activo_id, t.tarifa::float AS tarifa, t.unidad, t.activo,
+            t.qq_minimo::float AS qq_minimo, t.tarifa_dia_corto::float AS tarifa_dia_corto,
+            t.tarifa_mantenimiento::float AS tarifa_mantenimiento,
             a.nombre AS activo_nombre, a.tipo AS activo_tipo
        FROM campo_tarifas_operador t
        JOIN campo_activos a ON a.id = t.activo_id
@@ -1686,18 +1702,24 @@ campoRouter.post("/tarifas-operador", asyncRoute(async (req, res) => {
     operador: z.string().min(1).max(140),
     activo_id: z.string().uuid(),
     tarifa: z.number().nonnegative(),
-    unidad: z.enum(["QQ", "VIAJE", "DIA"]).default("QQ")
+    unidad: z.enum(["QQ", "VIAJE", "DIA"]).default("QQ"),
+    ...reglaDiaSchema
   }).parse(req.body);
+  validarReglaDia(body);
   const act = await pool.query("SELECT 1 FROM campo_activos WHERE id = $1", [body.activo_id]);
   if (!act.rowCount) throw new ApiError(404, "Máquina no encontrada");
   // Upsert por (operador, máquina): reasignar la tarifa no crea duplicados.
   const row = (await pool.query(
-    `INSERT INTO campo_tarifas_operador (operador, activo_id, tarifa, unidad)
-     VALUES (trim($1), $2, $3, $4)
+    `INSERT INTO campo_tarifas_operador (operador, activo_id, tarifa, unidad, qq_minimo, tarifa_dia_corto, tarifa_mantenimiento)
+     VALUES (trim($1), $2, $3, $4, $5, $6, $7)
      ON CONFLICT (lower(operador), activo_id)
-       DO UPDATE SET tarifa = EXCLUDED.tarifa, unidad = EXCLUDED.unidad, activo = true
+       DO UPDATE SET tarifa = EXCLUDED.tarifa, unidad = EXCLUDED.unidad, activo = true,
+                     qq_minimo = EXCLUDED.qq_minimo, tarifa_dia_corto = EXCLUDED.tarifa_dia_corto,
+                     tarifa_mantenimiento = EXCLUDED.tarifa_mantenimiento
      RETURNING *`,
-    [body.operador, body.activo_id, body.tarifa, body.unidad]
+    [body.operador, body.activo_id, body.tarifa, body.unidad,
+     body.unidad === "DIA" ? body.qq_minimo ?? null : null, body.unidad === "DIA" ? body.tarifa_dia_corto ?? null : null,
+     body.tarifa_mantenimiento ?? null]
   )).rows[0];
   res.status(201).json(row);
 }));
@@ -1706,12 +1728,14 @@ campoRouter.patch("/tarifas-operador/:id", asyncRoute(async (req, res) => {
   const body = z.object({
     tarifa: z.number().nonnegative().optional(),
     unidad: z.enum(["QQ", "VIAJE", "DIA"]).optional(),
-    activo: z.boolean().optional()
+    activo: z.boolean().optional(),
+    ...reglaDiaSchema
   }).parse(req.body);
+  validarReglaDia(body);
   const fields: string[] = [];
   const values: unknown[] = [];
   let i = 1;
-  for (const k of ["tarifa", "unidad", "activo"] as const) {
+  for (const k of ["tarifa", "unidad", "activo", "qq_minimo", "tarifa_dia_corto", "tarifa_mantenimiento"] as const) {
     if (body[k] !== undefined) { fields.push(`${k} = $${i++}`); values.push(body[k]); }
   }
   if (!fields.length) throw new ApiError(400, "Sin cambios");
@@ -1724,6 +1748,84 @@ campoRouter.patch("/tarifas-operador/:id", asyncRoute(async (req, res) => {
 campoRouter.delete("/tarifas-operador/:id", requireAdmin, asyncRoute(async (req, res) => {
   const r = await pool.query("DELETE FROM campo_tarifas_operador WHERE id = $1", [req.params.id]);
   if (!r.rowCount) throw new ApiError(404, "Tarifa no encontrada");
+  res.json({ ok: true });
+}));
+
+// ── 🔧 Días del operador (dueño 2026-12-09): DÍA DE MANTENIMIENTO (no cosechó, arregló la máquina: se le paga
+// su tarifa de mantenimiento) y CAUSA MAYOR (el día que cosechó poco por algo ajeno a él se le paga completo).
+// GET: los días marcados y los «días cortos» sin pagar que todavía no tienen causa mayor.
+campoRouter.get("/dias-operador", asyncRoute(async (req, res) => {
+  const q = z.object({ from: fechaSchema.optional(), to: fechaSchema.optional() }).parse(req.query);
+  const desde = q.from ?? (await pool.query("SELECT (CURRENT_DATE - 60)::text AS d")).rows[0].d;
+  const params: unknown[] = [desde];
+  if (q.to) params.push(q.to);
+  const [dias, partes, tarifas] = await Promise.all([
+    pool.query(
+      `SELECT d.id, to_char(d.fecha, 'YYYY-MM-DD') AS fecha, d.operador, d.activo_id, a.nombre AS activo_nombre, d.tipo,
+              d.motivo, d.nota, d.operador_pagado_at IS NOT NULL AS pagado, d.operador_pago_monto::float AS pago_monto
+         FROM campo_dias_operador d LEFT JOIN campo_activos a ON a.id = d.activo_id
+        WHERE d.fecha >= $1 ${q.to ? "AND d.fecha <= $2" : ""}
+        ORDER BY d.fecha DESC, d.created_at DESC`, params),
+    pool.query(
+      `SELECT to_char(p.fecha, 'YYYY-MM-DD') AS fecha, p.operador, p.activo_id, a.nombre AS activo_nombre, a.tipo AS activo_tipo,
+              SUM(p.qq)::float AS qq, count(*)::int AS partes
+         FROM campo_partes p JOIN campo_activos a ON a.id = p.activo_id
+        WHERE p.operador IS NOT NULL AND trim(p.operador) <> '' AND p.operador_pagado_at IS NULL
+          AND p.fecha >= $1 ${q.to ? "AND p.fecha <= $2" : ""}
+        GROUP BY 1, 2, 3, 4, 5
+        ORDER BY 1 DESC, 2`, params),
+    tarifasActivas(pool)
+  ]);
+  const marcado = new Set(dias.rows.map((d) => `${String(d.operador).trim().toLowerCase()}::${d.fecha}`));
+  const cortos = partes.rows.flatMap((p) => {
+    const regla = reglaDe(tarifaPara(tarifas, p.operador, p.activo_id, p.activo_tipo), p.activo_tipo);
+    if (regla.unidad !== "DIA" || regla.qqMinimo == null || regla.tarifaDiaCorto == null || regla.tarifa == null) return [];
+    if (Number(p.qq) > regla.qqMinimo + 1e-9 || marcado.has(`${String(p.operador).trim().toLowerCase()}::${p.fecha}`)) return [];
+    return [{ ...p, qq_minimo: regla.qqMinimo, tarifa: regla.tarifa, tarifa_dia_corto: regla.tarifaDiaCorto }];
+  });
+  res.json({ dias: dias.rows, cortos });
+}));
+
+campoRouter.post("/dias-operador", asyncRoute(async (req, res) => {
+  const body = z.object({
+    tipo: z.enum(["MANTENIMIENTO", "CAUSA_MAYOR"]),
+    fecha: fechaSchema,
+    operador: z.string().trim().min(1).max(140),
+    activo_id: z.string().uuid().nullable().optional(),
+    motivo: z.string().trim().max(80).optional(),
+    nota: z.string().trim().max(400).optional()
+  }).parse(req.body);
+  if (body.fecha > hoyEc()) throw new ApiError(400, "La fecha no puede ser futura.");
+  if (body.tipo === "CAUSA_MAYOR" && !body.motivo) throw new ApiError(400, "Elige el motivo de la causa mayor.");
+  if (body.tipo === "MANTENIMIENTO" && !body.activo_id) throw new ApiError(400, "Elige la máquina que se arregló.");
+  const row = await inTransaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`campo-dia-op:${body.operador.toLowerCase()}:${body.fecha}`]);
+    const ya = (await client.query(
+      `SELECT tipo FROM campo_dias_operador WHERE lower(btrim(operador)) = lower(btrim($1)) AND fecha = $2`, [body.operador, body.fecha]
+    )).rows[0];
+    if (ya) throw new ApiError(409, `${body.operador} ya tiene ese día marcado como ${ya.tipo === "MANTENIMIENTO" ? "mantenimiento" : "causa mayor"}. Quítalo primero si te equivocaste.`);
+    const partes = (await client.query(
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE operador_pagado_at IS NOT NULL)::int AS pagados
+         FROM campo_partes WHERE lower(btrim(operador)) = lower(btrim($1)) AND fecha = $2`, [body.operador, body.fecha]
+    )).rows[0];
+    if (body.tipo === "MANTENIMIENTO" && partes.n > 0) {
+      throw new ApiError(409, `${body.operador} ya tiene partes de cosecha ese día: no es día de mantenimiento. Si cosechó poco porque arregló la máquina, márcalo como ⚠️ causa mayor y se le paga el día completo.`);
+    }
+    if (body.tipo === "CAUSA_MAYOR" && partes.n === 0) throw new ApiError(409, `${body.operador} no tiene partes ese día: la causa mayor es para un día que cosechó poco.`);
+    if (partes.pagados > 0) throw new ApiError(409, `Ese día de ${body.operador} ya se pagó en la nómina. Anula ese pago si hay que corregirlo.`);
+    return (await client.query(
+      `INSERT INTO campo_dias_operador (fecha, operador, activo_id, tipo, motivo, nota, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [body.fecha, body.operador, body.activo_id ?? null, body.tipo, body.motivo || null, body.nota || null, userId(req)]
+    )).rows[0];
+  });
+  res.status(201).json(row);
+}));
+
+campoRouter.delete("/dias-operador/:id", asyncRoute(async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const r = await pool.query("DELETE FROM campo_dias_operador WHERE id = $1 AND operador_pagado_at IS NULL RETURNING id", [id]);
+  if (!r.rowCount) throw new ApiError(409, "Ese día ya se pagó en la nómina (o ya no existe). Anula el pago si hay que corregirlo.");
   res.json({ ok: true });
 }));
 
@@ -1765,6 +1867,7 @@ async function gruposNominaPendiente(db: Q, q: { from?: string; to?: string }) {
       ORDER BY p.operador, a.nombre`,
     params
   )).rows;
+  type Detalle = { fecha: string; qq: number; agricultor: string | null; marca?: string | null };
   const grupos = rows.map((r) => {
     const unidad = r.unidad ?? (r.activo_tipo === "cosechadora" ? "QQ" : "VIAJE");
     const tarifa = r.tarifa;
@@ -1774,12 +1877,59 @@ async function gruposNominaPendiente(db: Q, q: { from?: string; to?: string }) {
                : Number(r.viajes || 0);
     const total = tarifa != null ? Math.round(base * Number(tarifa) * 100) / 100 : null;
     return {
-      operador: r.operador, activo_id: r.activo_id, activo_nombre: r.activo_nombre, activo_tipo: r.activo_tipo,
-      viajes: r.viajes, qq: Number(r.qq || 0), dias: r.dias, desde: r.desde, hasta: r.hasta,
-      unidad, tarifa, base, sin_tarifa: r.tarifa == null, total, parte_ids: r.parte_ids as string[],
+      operador: r.operador as string, activo_id: r.activo_id as string | null, activo_nombre: r.activo_nombre as string | null,
+      activo_tipo: r.activo_tipo as string | null,
+      viajes: r.viajes as number, qq: Number(r.qq || 0), dias: r.dias as number, desde: r.desde, hasta: r.hasta,
+      unidad, tarifa, base, sin_tarifa: r.tarifa == null, total: total as number | null, parte_ids: r.parte_ids as string[],
       tarifa_de_maquina: (r.maquina_tarifa ?? null) as string | null,
-      detalle: (r.detalle ?? []) as Array<{ fecha: string; qq: number; agricultor: string | null }>
+      detalle: (r.detalle ?? []) as Detalle[],
+      dia_ids: [] as string[], desglose: "" as string
     };
+  });
+
+  // 🌾 Día corto / causa mayor / mantenimiento (dueño 2026-12-09).
+  const [tarifas, marcados] = await Promise.all([tarifasActivas(db), diasMarcadosPendientes(db, q)]);
+  const k = (s: string | null | undefined) => String(s ?? "").trim().toLowerCase();
+  const causa = new Map<string, DiaMarcado>(); // operador::fecha
+  for (const d of marcados) if (d.tipo === "CAUSA_MAYOR") causa.set(`${k(d.operador)}::${d.fecha}`, d);
+  const mantDe = new Map<number, DiaMarcado[]>();
+  const diasCosecha = new Map<string, number>(); // operador::fecha → índice del grupo con ese día
+  grupos.forEach((g, i) => { for (const d of g.detalle) if (!diasCosecha.has(`${k(g.operador)}::${d.fecha}`)) diasCosecha.set(`${k(g.operador)}::${d.fecha}`, i); });
+  const activosMant = new Map<string, { nombre: string; tipo: string }>();
+  const ids = [...new Set(marcados.filter((d) => d.tipo === "MANTENIMIENTO" && d.activo_id).map((d) => d.activo_id as string))];
+  if (ids.length) for (const a of (await db.query("SELECT id, nombre, tipo FROM campo_activos WHERE id = ANY($1::uuid[])", [ids])).rows) activosMant.set(a.id, a);
+  for (const d of marcados) {
+    if (d.tipo !== "MANTENIMIENTO") continue;
+    let i = diasCosecha.get(`${k(d.operador)}::${d.fecha}`) ?? grupos.findIndex((g) => k(g.operador) === k(d.operador) && g.activo_id === d.activo_id);
+    if (i < 0) {
+      const a = d.activo_id ? activosMant.get(d.activo_id) ?? null : null;
+      const t = tarifaPara(tarifas, d.operador, d.activo_id, a?.tipo ?? null);
+      grupos.push({
+        operador: d.operador, activo_id: d.activo_id, activo_nombre: a?.nombre ?? null, activo_tipo: a?.tipo ?? null,
+        viajes: 0, qq: 0, dias: 0, desde: d.fecha, hasta: d.fecha, unidad: t?.unidad ?? "DIA", tarifa: t?.tarifa ?? null, base: 0,
+        sin_tarifa: false, total: null, parte_ids: [], tarifa_de_maquina: t && t.activo_id !== d.activo_id ? t.activo_nombre : null,
+        detalle: [], dia_ids: [], desglose: ""
+      });
+      i = grupos.length - 1;
+    }
+    mantDe.set(i, [...(mantDe.get(i) ?? []), d]);
+  }
+  grupos.forEach((g, i) => {
+    const regla = reglaDe(tarifaPara(tarifas, g.operador, g.activo_id, g.activo_tipo), g.activo_tipo);
+    const mants = mantDe.get(i) ?? [];
+    const causasG = [...new Set(g.detalle.map((d) => d.fecha))].map((f) => causa.get(`${k(g.operador)}::${f}`)).filter((d): d is DiaMarcado => !!d);
+    const calc = calcularFilaOperador({ regla, partes: g.detalle, causas: causasG.map((d) => d.fecha), mantenimientos: mants });
+    g.total = calc.total; g.sin_tarifa = calc.sin_tarifa; g.desglose = calc.desglose;
+    g.dia_ids = [...causasG, ...mants].map((d) => d.id);
+    const motivoDe = new Map(causasG.map((d) => [d.fecha, `⚠️ Causa mayor: ${d.motivo ?? ""}${d.nota ? ` (${d.nota})` : ""}`]));
+    for (const m of mants) if (g.detalle.some((d) => d.fecha === m.fecha)) motivoDe.set(m.fecha, `🔧 Mantenimiento ese día${m.nota ? `: ${m.nota}` : ""} (cuenta como causa mayor)`);
+    g.detalle = g.detalle.map((d) => (motivoDe.has(d.fecha) ? { ...d, marca: motivoDe.get(d.fecha) } : d));
+    for (const m of mants) if (!g.detalle.some((d) => d.fecha === m.fecha)) {
+      g.detalle.push({ fecha: m.fecha, qq: 0, agricultor: null, marca: `🔧 Día de mantenimiento${m.nota ? `: ${m.nota}` : ""}` });
+    }
+    g.detalle.sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const fechas = g.detalle.map((d) => d.fecha);
+    if (fechas.length) { g.desde = fechas[0]; g.hasta = fechas[fechas.length - 1]; }
   });
   return grupos;
 }
@@ -1846,8 +1996,9 @@ campoRouter.get("/nomina-operadores/matriz", asyncRoute(async (req, res) => {
     sueldo_semanal_principal: boolean; sueldo_semanal_pagado: boolean; periodo_semanal: boolean;
     sin_tarifa: boolean; parte_ids: string[]; desde: string | null; hasta: string | null;
     vales: Array<{ id: string; fecha: string; concepto: string | null; monto: number }>;
-    detalle: Array<{ fecha: string; qq: number; agricultor: string | null }>;
+    detalle: Array<{ fecha: string; qq: number; agricultor: string | null; marca?: string | null }>;
     tarifa_de_maquina?: string | null;
+    dia_ids: string[]; desglose: string;
   };
   type OperadorNomina = { id: string; nombre: string; cargo: string | null; sueldo_semanal: number };
   const operadoresNomina = operadores.rows as OperadorNomina[];
@@ -1860,7 +2011,8 @@ campoRouter.get("/nomina-operadores/matriz", asyncRoute(async (req, res) => {
     sueldo_semanal: 0, modalidad_fija: false, sueldo_semanal_principal: false,
     sueldo_semanal_pagado: false, periodo_semanal: periodoSemanal,
     sin_tarifa: g.sin_tarifa, parte_ids: g.parte_ids,
-    desde: g.desde, hasta: g.hasta, vales: [], detalle: g.detalle, tarifa_de_maquina: g.tarifa_de_maquina
+    desde: g.desde, hasta: g.hasta, vales: [], detalle: g.detalle, tarifa_de_maquina: g.tarifa_de_maquina,
+    dia_ids: g.dia_ids, desglose: g.desglose
   }));
   const conFilas = new Set(filas.map((f) => f.operador.trim().toLowerCase()));
   const habitual = new Map(habituales.rows.map((h) => [String(h.operador).trim().toLowerCase(), h]));
@@ -1875,7 +2027,7 @@ campoRouter.get("/nomina-operadores/matriz", asyncRoute(async (req, res) => {
       tarifa: null, qq: 0, viajes: 0, dias: 0, sugerido: null, produccion_sugerida: null,
       sueldo_semanal: Number(o.sueldo_semanal || 0), modalidad_fija: Number(o.sueldo_semanal || 0) > 0,
       sueldo_semanal_principal: false, sueldo_semanal_pagado: false, periodo_semanal: periodoSemanal,
-      sin_tarifa: false, parte_ids: [], desde: null, hasta: null, vales: [], detalle: []
+      sin_tarifa: false, parte_ids: [], desde: null, hasta: null, vales: [], detalle: [], dia_ids: [], desglose: ""
     });
     conFilas.add(k);
   }
@@ -1919,6 +2071,7 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
       operador: z.string().trim().min(1).max(120),
       activo_id: z.string().uuid().nullable().optional(),
       parte_ids: z.array(z.string().uuid()).default([]),
+      dia_ids: z.array(z.string().uuid()).default([]),
       base: z.number().nonnegative().max(1_000_000),
       extras: z.number().nonnegative().max(1_000_000).default(0),
       descuentos: z.number().nonnegative().max(1_000_000).default(0),
@@ -1931,6 +2084,8 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
   const todosVales = body.filas.flatMap((f) => f.vale_ids);
   if (new Set(todosPartes).size !== todosPartes.length) throw new ApiError(400, "Un parte aparece en dos filas.");
   if (new Set(todosVales).size !== todosVales.length) throw new ApiError(400, "Un vale aparece en dos filas.");
+  const todosDias = body.filas.flatMap((f) => f.dia_ids);
+  if (new Set(todosDias).size !== todosDias.length) throw new ApiError(400, "Un día marcado aparece en dos filas.");
   const filasSueldo = body.filas.filter((f) => f.es_sueldo_semanal);
   if (filasSueldo.length && !esSemanaLunesDomingo(body.desde, body.hasta)) {
     throw new ApiError(400, "El sueldo fijo se procesa por semana completa, de lunes a domingo.");
@@ -1955,6 +2110,7 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
     }
 
     const pagos: Array<{ operador: string; activo_nombre: string | null; monto: number; pago_id: string; partes: number; vales: number }> = [];
+    const tarifasOp = await tarifasActivas(client);
     for (const [i, f] of body.filas.entries()) {
       const monto = montos[i];
       const operador = f.operador.trim();
@@ -2020,12 +2176,20 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
       const activo = activoId
         ? (await client.query("SELECT nombre, tipo FROM campo_activos WHERE id = $1", [activoId])).rows[0] ?? null
         : null;
-      const tarifa = partes[0]?.tarifa == null ? null : Number(partes[0].tarifa);
-      const unidad = (partes[0]?.unidad ?? (activo?.tipo === "cosechadora" ? "QQ" : activo ? "VIAJE" : "DIA")) as CampoUnidadNomina;
-      const calculo = partes.length && tarifa != null
-        ? calcularNominaCampo({ unidad, qq: partes.reduce((s, p) => s + Number(p.qq || 0), 0), viajes: partes.length,
-          dias: new Set(partes.map((p) => String(p.fecha).slice(0, 10))).size, tarifa })
+      // 🌾 Días marcados de esta fila (mantenimiento y causa mayor) y causas mayores de los días de sus partes.
+      const diasFila = f.dia_ids.length ? await diasMarcadosPendientes(client, { ids: f.dia_ids, forUpdate: true }) : [];
+      if (diasFila.length !== f.dia_ids.length) throw new ApiError(409, `${operador}: un día de mantenimiento o causa mayor ya se pagó o se quitó. Actualiza la matriz.`);
+      if (diasFila.some((d) => d.operador.trim().toLowerCase() !== operador.toLowerCase())) throw new ApiError(409, `${operador}: hay días marcados de otro operador en esta fila.`);
+      const fechaDe = (x: unknown) => (x instanceof Date ? x.toISOString() : String(x)).slice(0, 10);
+      const partesDia = partes.map((p) => ({ fecha: fechaDe(p.fecha), qq: Number(p.qq || 0) }));
+      const causas = await causasMayores(client, operador, [...new Set(partesDia.map((p) => p.fecha))]);
+      const regla = reglaDe(tarifaPara(tarifasOp, operador, activoId, activo?.tipo ?? null), activo?.tipo ?? null);
+      const tarifa = regla.tarifa;
+      const unidad = regla.unidad;
+      const calc = partes.length || diasFila.length
+        ? calcularFilaOperador({ regla, partes: partesDia, causas: causas.keys(), mantenimientos: diasFila })
         : null;
+      const calculo = calc && calc.total != null ? { total: calc.total } : null;
       const nota = f.nota?.trim() || "";
       const baseEsperada = f.es_sueldo_semanal ? sueldoSemanal : modalidadFija ? 0 : calculo?.total ?? null;
       const baseAjustada = baseEsperada != null ? Math.abs(f.base - baseEsperada) > 0.005 : partes.length > 0;
@@ -2046,12 +2210,13 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
       if (f.descuentos + 0.005 < totalVales) {
         throw new ApiError(400, `${operador}: el descuento (${usd(f.descuentos)}) no cubre sus vales (${usd(totalVales)}). Sube el descuento o quita los vales.`);
       }
-      if (!partes.length && !vales.length && !(monto > 0)) continue; // fila sin nada que pagar
+      if (!partes.length && !diasFila.length && !vales.length && !(monto > 0)) continue; // fila sin nada que pagar
 
       const motivo = [
         nota,
         baseAjustada && baseEsperada != null ? `Base ajustada de ${usd(baseEsperada)} a ${usd(f.base)}` : "",
         f.es_sueldo_semanal ? `Sueldo semanal ${usd(f.base)}` : `Base ${usd(f.base)}`,
+        !modalidadFija && calc?.desglose ? calc.desglose : "",
         f.extras > 0 ? `Extras/bonos ${usd(f.extras)}` : "",
         f.descuentos > 0 ? `Descuentos ${usd(f.descuentos)}${vales.length ? ` (${vales.length} vale(s) ${usd(totalVales)})` : ""}` : ""
       ].filter(Boolean).join(" · ");
@@ -2064,8 +2229,8 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
          RETURNING id`,
         [operadorCfg?.id ?? null, operador, pagoActivoId, unidad, f.base, modalidadFija ? null : tarifa, baseEsperada, monto,
          baseAjustada || f.extras > 0 || f.descuentos > 0, motivo,
-         f.es_sueldo_semanal ? body.desde : partes[0]?.fecha ?? body.desde ?? null,
-         f.es_sueldo_semanal ? body.hasta : partes[partes.length - 1]?.fecha ?? body.hasta ?? null,
+         f.es_sueldo_semanal ? body.desde : [...partesDia.map((p) => p.fecha), ...diasFila.map((d) => d.fecha)].sort()[0] ?? body.desde ?? null,
+         f.es_sueldo_semanal ? body.hasta : [...partesDia.map((p) => p.fecha), ...diasFila.map((d) => d.fecha)].sort().pop() ?? body.hasta ?? null,
          partes.length, body.cuenta_id, userId(req), vales.map((v) => v.id), f.es_sueldo_semanal]
       )).rows[0];
       if (monto > 0) {
@@ -2087,6 +2252,14 @@ campoRouter.post("/nomina-operadores/lote", asyncRoute(async (req, res) => {
           `UPDATE campo_partes SET operador_pagado_at = now(), operador_pago_monto = $2, operador_pago_id = $3
             WHERE id = ANY($1::uuid[]) AND operador_pagado_at IS NULL`,
           [f.parte_ids, monto, pago.id]
+        );
+      }
+      const diasPagados = [...new Set([...diasFila.map((d) => d.id), ...[...causas.values()].map((d) => d.id)])];
+      if (diasPagados.length) {
+        await client.query(
+          `UPDATE campo_dias_operador SET operador_pagado_at = now(), operador_pago_monto = $2, operador_pago_id = $3
+            WHERE id = ANY($1::uuid[]) AND operador_pagado_at IS NULL`,
+          [diasPagados, monto, pago.id]
         );
       }
       // Vales descontados en la nómina: quedan rendidos por su monto (sin ajuste de caja).
@@ -2149,10 +2322,14 @@ campoRouter.post("/nomina-operadores/liquidar", asyncRoute(async (req, res) => {
     }
     const tarifa = partes[0].tarifa == null ? null : Number(partes[0].tarifa);
     if (tarifa == null) throw new ApiError(409, "Configura la tarifa del operador y la maquina antes de liquidar.");
-    const unidad = (partes[0].unidad ?? (partes[0].activo_tipo === "cosechadora" ? "QQ" : "VIAJE")) as CampoUnidadNomina;
-    const qq = partes.reduce((sum, p) => sum + Number(p.qq || 0), 0);
-    const dias = new Set(partes.map((p) => String(p.fecha).slice(0, 10))).size;
-    const calculo = calcularNominaCampo({ unidad, qq, viajes: partes.length, dias, tarifa });
+    const fechaDe = (x: unknown) => (x instanceof Date ? x.toISOString() : String(x)).slice(0, 10);
+    const partesDia = partes.map((p) => ({ fecha: fechaDe(p.fecha), qq: Number(p.qq || 0) }));
+    const regla = reglaDe(tarifaPara(await tarifasActivas(client), operador, activoId, partes[0].activo_tipo), partes[0].activo_tipo);
+    const unidad = regla.unidad;
+    const causas = await causasMayores(client, operador, [...new Set(partesDia.map((p) => p.fecha))]);
+    const calc = calcularFilaOperador({ regla, partes: partesDia, causas: causas.keys(), mantenimientos: [] });
+    const calculo = { base: unidad === "QQ" ? partesDia.reduce((s, p) => s + p.qq, 0) : unidad === "DIA" ? new Set(partesDia.map((p) => p.fecha)).size : partes.length,
+      total: calc.total ?? 0 };
     const ajustado = Math.abs(body.monto - calculo.total) > 0.005;
     const motivo = body.motivo?.trim() || null;
     if (ajustado && !motivo) throw new ApiError(400, "Indica el motivo del ajuste del pago.");
@@ -2254,6 +2431,11 @@ campoRouter.post("/nomina-operadores/pagos/:id/anular", requirePermiso("ANULAR")
     const partes = await client.query(
       `UPDATE campo_partes SET operador_pagado_at = NULL, operador_pago_monto = NULL, operador_pago_id = NULL
         WHERE operador_pago_id = $1 RETURNING id`,
+      [pago.id]
+    );
+    await client.query(
+      `UPDATE campo_dias_operador SET operador_pagado_at = NULL, operador_pago_monto = NULL, operador_pago_id = NULL
+        WHERE operador_pago_id = $1`,
       [pago.id]
     );
     let vales = 0;

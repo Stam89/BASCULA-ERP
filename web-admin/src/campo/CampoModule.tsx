@@ -3497,6 +3497,8 @@ function OperadoresCatalogo({ operadores, onChanged, onError }: {
       <p className="muted" style={{ marginTop: -4, fontSize: 12.5 }}>
         📅 <strong>¿Cobra por día?</strong> Deja el sueldo en $0 y ponle su pago en <strong>⚙️ Configuración → 💵 Tarifas de operadores</strong>: operador, máquina, valor y «$ / Día».
         La nómina cuenta los días distintos que tiene partes (si maneja otra máquina del mismo tipo, usa esa misma tarifa).
+        Ahí mismo puedes poner el <strong>día corto</strong> (ej. hasta 20 QQ se le paga $20) y el <strong>día de mantenimiento</strong>;
+        la causa mayor y el mantenimiento se marcan en 📝 Partes diarios → 🔧 Mantenimiento y causa mayor.
       </p>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
         <label><span>Nombre</span><input type="text" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} placeholder="Ej: Juan Pérez" /></label>
