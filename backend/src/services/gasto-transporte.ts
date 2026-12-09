@@ -68,6 +68,8 @@ export type GastoTransporteInput = {
   fecha?: string | null;
   /** Día en que se hizo el trabajo, si no es el del pago (hoja de vida). */
   fechaTrabajo?: string | null;
+  /** 🏦 Caja MIXTA: salió del banco de esa caja (dueño 2026-12-08: accesorios de la PLATAFORMA pagados por el banco de STALYN). */
+  medio?: "EFECTIVO" | "BANCO" | null;
 };
 
 export async function registrarGastoTransporte(client: PoolClient, i: GastoTransporteInput) {
@@ -82,9 +84,11 @@ export async function registrarGastoTransporte(client: PoolClient, i: GastoTrans
   const matriz = (await client.query("SELECT id, name, tipo FROM accionistas WHERE id = $1", [i.matrizId])).rows[0];
   // La Matriz o un socio (dueño 2026-12-08: la caja de ROVINSON igual a la de CEYRO): Transporte le queda debiendo a quien pagó.
   if (matriz?.tipo !== "MATRIZ" && matriz?.tipo !== "SOCIO") throw new ApiError(403, "Solo la caja de la Matriz o de un socio paga gastos de Transporte.");
-  const caja = (await client.query("SELECT id, status FROM cash_registers WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [i.cashRegisterId, i.matrizId])).rows[0];
+  const caja = (await client.query("SELECT id, status, tipo FROM cash_registers WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [i.cashRegisterId, i.matrizId])).rows[0];
   if (!caja) throw new ApiError(404, "Caja no disponible para la Matriz.");
   if (caja.status !== "OPEN") throw new ApiError(409, "La caja no está abierta.");
+  if (i.medio === "BANCO" && caja.tipo !== "MIXTO") throw new ApiError(400, "Esta caja no lleva banco: el gasto sale de la gaveta.");
+  const medio = caja.tipo === "MIXTO" ? (i.medio ?? "EFECTIVO") : null;
   const activo = i.activoId
     ? (await client.query("SELECT id, nombre, tipo FROM campo_activos WHERE id = $1 AND activo = true", [i.activoId])).rows[0]
     : null;
@@ -141,9 +145,9 @@ export async function registrarGastoTransporte(client: PoolClient, i: GastoTrans
   // 3) Matriz: sale la plata de su caja (no es gasto suyo) y le queda por cobrar a Transporte.
   const desc = `Transporte y Cosechadora · ${concepto}`.slice(0, 480);
   await client.query(
-    `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by)
-     VALUES ($1, 'EXPENSE', 'GASTO_DE_TRANSPORTE', 'campo_cxp', $2, $3, $4, $5)`,
-    [i.cashRegisterId, cxp.id, total, `${desc}${detalleItems ? ` · ${detalleItems}` : ""}`.slice(0, 500), i.userId ?? null]
+    `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by, medio)
+     VALUES ($1, 'EXPENSE', 'GASTO_DE_TRANSPORTE', 'campo_cxp', $2, $3, $4, $5, $6)`,
+    [i.cashRegisterId, cxp.id, total, `${desc}${detalleItems ? ` · ${detalleItems}` : ""}`.slice(0, 500), i.userId ?? null, medio]
   );
   const ar = (await client.query(
     `INSERT INTO accounts_receivable (accionista_id, reference_type, reference_id, description, amount, balance, status)

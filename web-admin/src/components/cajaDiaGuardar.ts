@@ -191,12 +191,14 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
       p.activoId = act?.id;
       p.catTransporte = b.catTransporte ?? CAT_TR[l.cat ?? ""] ?? "OTROS";
       chip(`🚜 ${act?.nombre ?? "Transporte general"}`, "tr");
-      chip("sale de esta gaveta y Transporte lo queda debiendo (o se cruza)");
+      chip(b.medio === "BANCO" || b.pago === "BANCO" ? "sale del banco de esta caja y Transporte lo queda debiendo (o se cruza)" : "sale de esta gaveta y Transporte lo queda debiendo (o se cruza)");
       if (act && p.catTransporte === "REPARACION_MANT") { p.pide.push("fecha"); chip("🔧 entra a su hoja de vida", "ma"); p.ultima = ultimaVez(act.ultimos, txt); }
+      p.pagos.push(...banco);
       break;
     }
     case "operador":
       p.pide.push("operador");
+      p.pagos.push(...banco);
       p.operador = b.operador ?? operador;
       if (!p.operador) falta("¿Cuál operador?"); else chip(`👷 anticipo a ${p.operador}: se descuenta en su nómina`, "tr");
       break;
@@ -284,11 +286,11 @@ export async function guardarRenglon({ id, fecha, bloque, b, plan, apoyo }: { id
       return;
     case "transporte": {
       const obra = plan.activoId && plan.catTransporte === "REPARACION_MANT" ? { maintenance_type: "CORRECTIVO", mano_obra: monto, fecha_trabajo: fechaTrabajo } : { monto };
-      await enviar("/equipment/transporte/gasto", { cash_register_id: caja.id, activo_id: plan.activoId, categoria: plan.catTransporte, description: descripcion, fecha, ...obra });
+      await enviar("/equipment/transporte/gasto", { cash_register_id: caja.id, activo_id: plan.activoId, categoria: plan.catTransporte, description: descripcion, fecha, ...obra, ...medio });
       return;
     }
     case "operador":
-      await enviar("/equipment/transporte/gasto", { cash_register_id: caja.id, anticipo_operador: plan.operador, description: descripcion, monto, fecha });
+      await enviar("/equipment/transporte/gasto", { cash_register_id: caja.id, anticipo_operador: plan.operador, description: descripcion, monto, fecha, ...medio });
       return;
     case "socio": await movimiento({ por_cuenta_de: plan.socioId }); return;
     case "fondo": await movimiento({ es_fondo: true, responsable: (q || plan.reportar || "").slice(0, 120) }); return;

@@ -451,6 +451,8 @@ equipmentRouter.post("/transporte/gasto", asyncRoute(async (req, res) => {
     anticipo_operador: z.string().trim().min(2).max(120).optional(),
     // 💳 Pagado con el banco / tarjeta de débito de la Matriz (no sale de la gaveta).
     pagado_con_banco: z.boolean().optional(),
+    // 🏦 Caja MIXTA (socios): salió del banco de esa caja, no de la gaveta.
+    medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional(),
     // Día del gasto, si no es hoy (la hoja de Caja).
     fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     // 📅 Día en que se hizo el trabajo, si no es el mismo en que se pagó (va a la hoja de vida de la máquina).
@@ -466,7 +468,8 @@ equipmentRouter.post("/transporte/gasto", asyncRoute(async (req, res) => {
     matrizId: auth.accionistaId!, cashRegisterId: body.cash_register_id, activoId: body.activo_id ?? null, tipo: body.maintenance_type,
     categoria: body.categoria ?? null, monto: body.monto ?? null, pagadoA: body.pagado_a ?? null,
     descripcion: body.description, provider: body.provider, hechoPorTipo: body.hecho_por_tipo ?? null, compradoPor: body.comprado_por,
-    manoObra: body.mano_obra, items: body.items, factura: body.invoice_number, userId: auth.user?.id ?? null
+    manoObra: body.mano_obra, items: body.items, factura: body.invoice_number, userId: auth.user?.id ?? null,
+    medio: body.medio_pago ?? null
    });
    if (body.pagado_con_banco) {
      const gasto = (await client.query("SELECT id, description FROM cash_movements WHERE reference_type = 'campo_cxp' AND reference_id = $1", [r.cxp_id])).rows[0];

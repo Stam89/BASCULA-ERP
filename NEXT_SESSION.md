@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · 🚜 Gasto de Transporte por 🏦 Banco en caja MIXTA — PUBLICADO
+- Hoja del día › «🚜 Egreso transporte» (y anticipo a operador) acepta 🏦 Banco en cajas MIXTAS (socios): `medio_pago` en POST /equipment/transporte/gasto → `registrarGastoTransporte({ medio })` pone `cash_movements.medio`. Caja no MIXTA + BANCO = 400. Prueba: `_qa-transporte-banco.mjs` (copia, 3 ✅).
+- Datos reales por orden del dueño (caja STALYN vs su Excel PICHINCHA CTA CTE): accesorios PLATAFORMA $300 (06/12) pasados a BANCO; cobro $10 de JESÚS GUERRERO el 07/12 (saldo 0). Respaldo `respaldo-stalyn-0712.json` en el scratchpad. Quedó banco $2,524.02 = Excel; efectivo $2,924.73 vs Excel $2,934.74 (faltan $10.01: Excel cobra $140 a Jesús y el sistema solo tenía $130 de deuda; pregunta abierta).
+
 ## ▶ 08/12 · 📥 Informe del agroquímico (retiros de fomentados) — pestaña propia en Fomentos — PUBLICADO
 - Fomentos › «📥 Informe del agroquímico» (sub-pestaña `SUB:Fomentos:agroquimico`; el dueño la pidió aparte, ya NO está en Por Pagar): tabla rápida (fecha, agricultor·socio, producto, valor; Enter = otro renglón). Proveedor por defecto el que se llame exactamente INSUMO LISSETTE.
 - Debajo «📋 Lo cargado a crédito»: `GET /fomentos/informe-proveedor/recientes` (entregas con CxP `fomento_credito` de los últimos 45 días + todo lo que aún se debe, con su saldo) y cuánto se le debe a cada agroquímico por socio. Se paga en Por Pagar como siempre.
