@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armarResultado, etiquetaGasto, notasDelPeriodo, rangoMes, type LineaCruda } from "./campo-resultados.js";
+import { armarResultado, etiquetaGasto, notasDelPeriodo, porMaquinaDesdeLineas, rangoMes, type LineaCruda } from "./campo-resultados.js";
 
 const activos = [
   { id: "cos8", nombre: "COS.8", tipo: "cosechadora" },
@@ -98,5 +98,33 @@ describe("notasDelPeriodo", () => {
   });
   it("sin movimientos", () => {
     expect(notasDelPeriodo(armarResultado([], activos), null, info)).toEqual(["Sin movimientos en el período."]);
+  });
+});
+
+describe("porMaquinaDesdeLineas (reporte «Por máquina» = mismas cuentas del estado de resultados)", () => {
+  const lineas = [
+    L("ingreso", "Servicios de flete y transporte", "plat", 100),
+    L("gasto", "DIESEL", "plat", 30),
+    L("gasto", "REPARACION_MANT", "plat", 50),
+    L("gasto", "OPERA", null, 25),
+    L("gasto", "DIESEL", "cos8", 40)
+  ];
+  const filas = porMaquinaDesdeLineas(lineas, activos, new Map([["cos8", 12]]));
+  it("cada máquina con su ingreso, gasto y lo que queda; los gastos sin máquina al final", () => {
+    expect(filas.map((f) => f.activo_nombre)).toEqual(["PLATAFORMA", "COS.8", "Gastos generales (sin máquina)"]);
+    expect(filas[0]).toMatchObject({ ingresos: 100, gastos: 80, ganancia: 20 });
+    expect(filas[1]).toMatchObject({ gastos: 40, ganancia: -40, qq: 12 });
+    expect(filas[2]).toMatchObject({ activo_id: null, gastos: 25 });
+  });
+  it("suma lo mismo que el estado de resultados", () => {
+    const er = armarResultado(lineas, activos);
+    const total = filas.reduce((t, f) => t + f.gastos, 0);
+    expect(total).toBeCloseTo(er.costos_directos.total + er.gastos_generales.total, 2);
+  });
+  it("desglosa por categoría con nombres legibles", () => {
+    expect(filas[0].gastos_por_categoria).toEqual([
+      { categoria: "Reparaciones y mantenimiento", gasto: 50 },
+      { categoria: "Combustible · diésel", gasto: 30 }
+    ]);
   });
 });

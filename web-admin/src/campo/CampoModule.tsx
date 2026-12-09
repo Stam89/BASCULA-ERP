@@ -19,6 +19,7 @@ import { hoyLocal, money } from "../format";
 import { useAutoRefresh } from "./autoRefresh";
 import PartesModule from "./PartesModule";
 import EstadoResultadosCampo from "./EstadoResultadosCampo";
+import ResumenTransporte from "./ResumenTransporte";
 import NominaOperadores, { TarifasOperadorCatalogo } from "./NominaOperadores";
 import { BuscadorHistorial } from "../components/BuscadorHistorial";
 import { BuscadorCombo, type OpcionCombo } from "../components/BuscadorCombo";
@@ -735,6 +736,8 @@ export default function CampoModule({ section = "caja", nombre, matrizName = "Ma
           onSaved={() => onCajaSaved("Transferencia registrada")} onError={(m) => notify(m, "err")} />
       )}
       {cajaTab === "cierres" && <CierresCajaView />}
+
+      {cajaTab === "libro" && <ResumenTransporte version={libroVersion} onIr={onIrSeccion} />}
 
       {cajaTab !== "cierres" && <LibroView cuentas={cuentas} version={libroVersion}
         onReversed={() => onCajaSaved("Movimiento reversado y registrado en el libro")}
@@ -2250,6 +2253,12 @@ function LibroView({ cuentas, version, onReversed, onError }: {
   const [filtro, setFiltro] = useState({ cuenta_id: "", from: "", to: "" });
   const [rows, setRows] = useState<LibroRow[]>([]);
   const [reversando, setReversando] = useState<string | null>(null);
+  // Los cruces con CEYRO o los socios son pares entrada/salida en la cuenta puente: no es dinero y llenaban el libro.
+  const [verCruces, setVerCruces] = useState(false);
+  const cuentaCruce = cuentas.find((c) => c.nombre === "CRUCE PILADORA")?.id;
+  const esCruce = (r: LibroRow) => r.cuenta_nombre === "CRUCE PILADORA";
+  const cruces = rows.filter(esCruce).length;
+  const visibles = verCruces || filtro.cuenta_id === cuentaCruce ? rows : rows.filter((r) => !esCruce(r));
   const cargar = useCallback(async () => {
     try {
       const qs = new URLSearchParams();
@@ -2286,7 +2295,18 @@ function LibroView({ cuentas, version, onReversed, onError }: {
         </label>
         <label style={{ margin: 0 }}><span>Desde</span><input type="date" value={filtro.from} onChange={(e) => setFiltro({ ...filtro, from: e.target.value })} /></label>
         <label style={{ margin: 0 }}><span>Hasta</span><input type="date" value={filtro.to} onChange={(e) => setFiltro({ ...filtro, to: e.target.value })} /></label>
+        {cruces > 0 && filtro.cuenta_id !== cuentaCruce && (
+          <label style={{ margin: 0, display: "flex", alignItems: "center", gap: 6, cursor: "pointer", whiteSpace: "nowrap", alignSelf: "center" }}>
+            <input type="checkbox" checked={verCruces} onChange={(e) => setVerCruces(e.target.checked)} style={{ width: 16, height: 16, minHeight: 0, margin: 0, padding: 0 }} />
+            <span style={{ margin: 0 }}>Ver cruces con los socios ({cruces})</span>
+          </label>
+        )}
       </div>
+      {!verCruces && cruces > 0 && filtro.cuenta_id !== cuentaCruce && (
+        <p className="muted" style={{ margin: "6px 0 0", fontSize: 12 }}>
+          🤝 {cruces} movimientos de cruce escondidos: son gastos que pagaron CEYRO o los socios y se descontaron de lo que deben (no es dinero de la caja). Se ven en el resumen de arriba.
+        </p>
+      )}
       <div style={{ overflowX: "auto" }}>
         <table className="cajaTable" style={{ marginTop: 8 }}>
           <thead><tr>
@@ -2294,10 +2314,10 @@ function LibroView({ cuentas, version, onReversed, onError }: {
             <th className="num">Entrada</th><th className="num">Salida</th><th className="num">Saldo</th><th>Accion</th>
           </tr></thead>
           <tbody>
-            {rows.length === 0 ? <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 14 }}>Sin movimientos.</td></tr>
-              : rows.map((r) => (
+            {visibles.length === 0 ? <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 14 }}>Sin movimientos{cruces > 0 && !verCruces ? " de dinero (solo cruces)" : ""}.</td></tr>
+              : visibles.map((r) => (
               <tr key={r.id}>
-                <td style={{ whiteSpace: "nowrap" }}>{String(r.fecha).slice(0, 10)}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{String(r.fecha).slice(0, 10).split("-").reverse().join("/")}</td>
                 <td>
                   {r.concepto || "—"}
                   {r.activo_nombre ? <span className="chip" style={{ marginLeft: 6, background: "#065f46", color: "#fff" }}>🚜 {r.activo_nombre}</span> : null}
@@ -2311,7 +2331,7 @@ function LibroView({ cuentas, version, onReversed, onError }: {
                   {r.motivo_reversion ? <small className="muted" style={{ display: "block", marginTop: 3 }}>Motivo: {r.motivo_reversion}</small> : null}
                 </td>
                 <td>{r.categoria_nombre || "—"}</td>
-                <td>{r.cuenta_nombre}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{r.cuenta_nombre === "CRUCE PILADORA" ? "🤝 Cruce" : r.cuenta_nombre === "CAJA" ? "Gaveta" : r.cuenta_nombre}</td>
                 <td className="num" style={{ color: r.entrada > 0 ? "#15803d" : undefined }}>{r.entrada > 0 ? money(r.entrada) : "—"}</td>
                 <td className="num" style={{ color: r.salida > 0 ? "#b91c1c" : undefined }}>{r.salida > 0 ? money(r.salida) : "—"}</td>
                 <td className="num" style={{ fontWeight: 700, color: r.saldo_corrido < 0 ? "#b91c1c" : undefined }}>{money(r.saldo_corrido)}</td>

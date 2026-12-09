@@ -129,6 +129,40 @@ export function armarResultado(lineas: LineaCruda[], activos: Activo[], qqPorAct
   };
 }
 
+export type FilaMaquina = {
+  activo_id: string | null; activo_nombre: string; activo_tipo: string | null;
+  ingresos: number; gastos: number; ganancia: number; qq: number;
+  gastos_por_categoria: Array<{ categoria: string; gasto: number }>;
+};
+/**
+ * 🚜 Reporte «Por máquina» con las MISMAS cuentas del estado de resultados (2026-12-09). Antes salía de los movimientos
+ * de caja y contaba los cruces con los socios como gasto sin categoría, y no veía los gastos que pagaron CEYRO o un
+ * socio (esos viven en campo_cxp). La fila sin máquina (activo_id null) son los gastos generales. Puro: sin BD.
+ */
+export function porMaquinaDesdeLineas(lineas: LineaCruda[], activos: Activo[], qq: Map<string, number> = new Map()): FilaMaquina[] {
+  const filas = new Map<string, { ingresos: number; gastos: number; cats: Map<string, number> }>();
+  const fila = (k: string) => { if (!filas.has(k)) filas.set(k, { ingresos: 0, gastos: 0, cats: new Map() }); return filas.get(k)!; };
+  for (const l of lineas) {
+    const f = fila(l.activo_id ?? "");
+    const monto = Number(l.monto) || 0;
+    if (l.clase === "ingreso") f.ingresos += monto;
+    else { f.gastos += monto; const et = etiquetaGasto(l.clave); f.cats.set(et, (f.cats.get(et) ?? 0) + monto); }
+  }
+  for (const id of qq.keys()) fila(id);
+  return [...filas.entries()].map(([k, v]) => {
+    const a = k ? activos.find((x) => x.id === k) : undefined;
+    return {
+      activo_id: k || null,
+      activo_nombre: k ? (a?.nombre ?? "Máquina eliminada") : "Gastos generales (sin máquina)",
+      activo_tipo: a?.tipo ?? null,
+      ingresos: r2(v.ingresos), gastos: r2(v.gastos), ganancia: r2(v.ingresos - v.gastos), qq: r2(k ? qq.get(k) ?? 0 : 0),
+      gastos_por_categoria: [...v.cats.entries()].map(([categoria, gasto]) => ({ categoria, gasto: r2(gasto) }))
+        .filter((c) => Math.abs(c.gasto) >= 0.005).sort((a2, b2) => b2.gasto - a2.gasto)
+    };
+  }).filter((f) => f.activo_id !== null || Math.abs(f.gastos) >= 0.005 || Math.abs(f.ingresos) >= 0.005)
+    .sort((a, b) => (a.activo_id === null ? 1 : 0) - (b.activo_id === null ? 1 : 0) || b.ganancia - a.ganancia);
+}
+
 /** Rango [desde, hasta] del mes YYYY-MM y del mes anterior. */
 export function rangoMes(mes: string): { desde: string; hasta: string; anterior: { mes: string; desde: string; hasta: string } } {
   const [y, m] = mes.split("-").map(Number);
@@ -204,11 +238,19 @@ export async function informativo(db: Db, desde: string, hasta: string) {
        (SELECT COALESCE(SUM(m.monto), 0)::float FROM campo_movimientos m
          WHERE m.fecha BETWEEN $1 AND $2 AND m.signo = 'entrada' AND m.naturaleza = 'operativo'
            AND (m.servicio_id IS NOT NULL OR m.cliente_id IS NOT NULL)) AS cobrado,
+       -- Parte de lo cobrado que NO entró en dinero: se descontó de lo que pagó un socio o CEYRO (cuenta CRUCE PILADORA).
+       (SELECT COALESCE(SUM(m.monto), 0)::float FROM campo_movimientos m JOIN campo_cuentas k ON k.id = m.cuenta_id
+         WHERE m.fecha BETWEEN $1 AND $2 AND m.signo = 'entrada' AND m.naturaleza = 'operativo' AND k.nombre = 'CRUCE PILADORA'
+           AND (m.servicio_id IS NOT NULL OR m.cliente_id IS NOT NULL)) AS cobrado_cruce,
        (SELECT COALESCE(SUM(m.monto), 0)::float FROM campo_movimientos m
          WHERE m.fecha <= $2 AND m.signo = 'salida' AND m.estado = 'PENDIENTE_RENDICION') AS vales_por_rendir,
        (SELECT COUNT(*)::int FROM campo_movimientos m
          WHERE m.fecha <= $2 AND m.signo = 'salida' AND m.estado = 'PENDIENTE_RENDICION') AS vales_cantidad,
-       (SELECT COALESCE(SUM(c.monto), 0)::float FROM campo_cxp c WHERE c.fecha BETWEEN $1 AND $2 AND COALESCE(c.origen, '') <> 'SALDO_INICIAL') AS compras_credito,
+       -- A crédito de verdad (se le debe al proveedor). Lo que pagaron CEYRO o un socio va aparte: no es una deuda nueva.
+       (SELECT COALESCE(SUM(c.monto), 0)::float FROM campo_cxp c WHERE c.fecha BETWEEN $1 AND $2
+         AND COALESCE(c.origen, '') NOT IN ('SALDO_INICIAL', 'GASTO_PAGADO_MATRIZ', 'ANTICIPO_MATRIZ')) AS compras_credito,
+       (SELECT COALESCE(SUM(c.monto), 0)::float FROM campo_cxp c WHERE c.fecha BETWEEN $1 AND $2
+         AND c.origen IN ('GASTO_PAGADO_MATRIZ', 'ANTICIPO_MATRIZ')) AS pagado_socios,
        (SELECT COALESCE(SUM(p.qq), 0)::float FROM campo_partes p WHERE p.fecha BETWEEN $1 AND $2) AS qq_trabajados,
        (SELECT COUNT(*)::int FROM campo_partes p WHERE p.fecha BETWEEN $1 AND $2 AND p.estado = 'por_cobrar') AS partes_sin_facturar,
        (SELECT COALESCE(SUM(p.qq), 0)::float FROM campo_partes p WHERE p.fecha BETWEEN $1 AND $2 AND p.estado = 'por_cobrar') AS qq_sin_facturar`,
@@ -226,7 +268,9 @@ export async function qqPorActivo(db: Db, desde: string, hasta: string): Promise
 }
 
 type Info = {
-  cobrado: number; vales_por_rendir: number; vales_cantidad: number; compras_credito: number; qq_trabajados: number;
+  cobrado: number; cobrado_cruce?: number; pagado_socios?: number;
+  /** El mes todavía no termina: las notas dicen «va» y no «cerró». */
+  en_curso?: boolean; vales_por_rendir: number; vales_cantidad: number; compras_credito: number; qq_trabajados: number;
   partes_sin_facturar?: number; qq_sin_facturar?: number;
 };
 const usd = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -240,9 +284,10 @@ export function notasDelPeriodo(a: ResultadoPeriodo, anterior: { resultado: numb
     ? `Hay ${info.partes_sin_facturar} parte(s) por cobrar (${Number(info.qq_sin_facturar ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })} QQ) que todavía NO cuentan como ingreso: el resultado sube cuando se facturen.`
     : null;
   if (a.ingresos.total <= 0.005 && gastosTot <= 0.005) return sinFacturar ? [sinFacturar] : ["Sin movimientos en el período."];
+  const va = info.en_curso ? "va" : "cerró";
   notas.push(a.resultado >= 0
-    ? `El período cerró con GANANCIA de ${usd(a.resultado)}${a.margen_pct != null ? ` (margen ${a.margen_pct}%)` : ""}.`
-    : `El período cerró con PÉRDIDA de ${usd(-a.resultado)}: los costos y gastos (${usd(gastosTot)}) superaron a los ingresos (${usd(a.ingresos.total)}).`);
+    ? `El período ${va} con GANANCIA de ${usd(a.resultado)}${a.margen_pct != null ? ` (margen ${a.margen_pct}%)` : ""}.`
+    : `El período ${va} con PÉRDIDA de ${usd(-a.resultado)}: los costos y gastos (${usd(gastosTot)}) superaron a los ingresos (${usd(a.ingresos.total)}).`);
   if (anterior && (anterior.ingresos > 0.005 || Math.abs(anterior.resultado) > 0.005)) {
     const dif = r2(a.resultado - anterior.resultado);
     if (Math.abs(dif) >= 0.01) notas.push(`Frente al mes anterior el resultado ${dif > 0 ? "mejoró" : "empeoró"} en ${usd(Math.abs(dif))} (antes: ${usd(anterior.resultado)}).`);
@@ -260,7 +305,11 @@ export function notasDelPeriodo(a: ResultadoPeriodo, anterior: { resultado: numb
     notas.push(`Hay ${usd(info.vales_por_rendir)} en ${info.vales_cantidad} vale(s) por rendir que todavía NO cuentan como gasto: cuando se rindan (o se descuenten en la nómina) bajarán el resultado.`);
   }
   if (a.ingresos.total > 0.005) {
-    notas.push(`Se facturó ${usd(a.ingresos.total)} y entró a caja por cobros ${usd(info.cobrado)} (puede incluir cobros de meses anteriores). Lo que falta cobrar está en Cuentas por Cobrar.`);
+    const cruce = Number(info.cobrado_cruce ?? 0);
+    const dinero = r2(info.cobrado - cruce);
+    notas.push(cruce > 0.005
+      ? `Se facturó ${usd(a.ingresos.total)}. Se cobró ${usd(info.cobrado)}: ${usd(dinero)} entró en dinero y ${usd(cruce)} se descontó de gastos que pagaron los socios o CEYRO (cruce, no es dinero en caja). Puede incluir cobros de meses anteriores.`
+      : `Se facturó ${usd(a.ingresos.total)} y entró a caja por cobros ${usd(info.cobrado)} (puede incluir cobros de meses anteriores). Lo que falta cobrar está en Cuentas por Cobrar.`);
   }
   notas.push("No incluye la depreciación (desgaste) de las máquinas: la ganancia real es algo menor.");
   return notas;

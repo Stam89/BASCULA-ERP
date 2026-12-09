@@ -14,10 +14,12 @@ const TABLAS = [
   "accounts_payable", "equipment_maintenance", "campo_movimientos", "campo_servicios", "campo_cxp", "fomento_entregas", "fomento_pagos",
   "worker_payments", "worker_advances", "cuadrilla_entries", "dinero_entre_socios", "cruces_entre_socios", "cortesias", "expenses",
   "repuesto_movimientos", "sack_movements", "insumo_movements", "advance_applications", "prestamo_descuentos", "matriz_packaging_charges",
-  "matriz_service_charges", "deudas_manuales", "caja_renglones"
+  "matriz_service_charges", "deudas_manuales", "caja_renglones", "campo_mantenimientos"
 ] as const;
 /** Además del created_at, su columna `fecha` es el día de la operación. */
-const CON_FECHA = new Set(["fomento_entregas", "fomento_pagos", "campo_movimientos", "caja_renglones"]);
+// Transporte (2026-12-09): el gasto (campo_cxp), el servicio y la hoja de vida de la máquina también llevan su `fecha`;
+// antes solo se movía el created_at y el gasto quedaba en un día y su cruce en otro.
+const CON_FECHA = new Set(["fomento_entregas", "fomento_pagos", "campo_movimientos", "caja_renglones", "campo_cxp", "campo_servicios", "campo_mantenimientos"]);
 /** Columnas que guardan el momento del pago con el mismo now() de la operación. */
 const OTRAS = [["worker_payments", "paid_at"], ["cuadrilla_entries", "paid_at"], ["farmer_advances", "issued_at"]] as const;
 

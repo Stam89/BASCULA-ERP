@@ -9,7 +9,7 @@ import { asignarCosecha, cosechasPorAsignar } from "../../services/cosecha-por-a
 import { crearParteDesdeBascula } from "../../services/campo-flete-bascula.js";
 import { calcularNominaCampo, esSemanaLunesDomingo, tipoServicioPorActivo, totalFilaNomina, valeEsDeOperador, type CampoUnidadNomina } from "../../utils/campo.js";
 import { repartirCompensacion, saldoNeto } from "../../utils/campo-cuentas.js";
-import { armarResultado, informativo, lineasDelPeriodo, notasDelPeriodo, qqPorActivo, rangoMes } from "../../services/campo-resultados.js";
+import { armarResultado, informativo, lineasDelPeriodo, notasDelPeriodo, porMaquinaDesdeLineas, qqPorActivo, rangoMes } from "../../services/campo-resultados.js";
 import { alertasDeCampo } from "../../services/campo-alertas.js";
 import { hoyEc } from "../../utils/fechas.js";
 import { compensarClienteCampo, cruzarMatrizConTransporte } from "../../services/campo-compensar.js";
@@ -2822,74 +2822,63 @@ campoRouter.get("/reportes/por-maquina", asyncRoute(async (req, res) => {
   }).parse(req.query);
   const { desde, hasta } = rangoPeriodo(q);
 
-  // Ingresos y gastos por activo + ganancia, en un solo FULL JOIN (todo SQL).
-  const filas = (await pool.query(
-    `WITH ing AS (
-       SELECT activo_id, SUM(valor) AS v
-       FROM campo_servicios WHERE fecha BETWEEN $1 AND $2 AND COALESCE(origen_tipo, '') <> 'saldo_inicial' GROUP BY activo_id
-     ), gas AS (
-       -- Gasto REAL por activo. Las TRANSFERENCIAS se excluyen. Los AJUSTES de
-       -- vale (naturaleza 'ajuste_vale') netean: la devolución (entrada) baja el
-       -- gasto y el reembolso (salida) lo sube. Los abonos (operativo/entrada)
-       -- no son gasto.
-       SELECT activo_id, SUM(CASE WHEN signo = 'salida' THEN monto ELSE -monto END) AS g
-       FROM campo_movimientos
-       WHERE fecha BETWEEN $1 AND $2
-         AND ((naturaleza IN ('operativo', 'mantenimiento_flota') AND signo = 'salida'
-               AND COALESCE(estado, '') <> 'PENDIENTE_RENDICION')   -- un vale sin rendir aún no es gasto
-              OR naturaleza IN ('ajuste_vale', 'reversion_gasto'))
-       GROUP BY activo_id
-     ), prod AS (
-       -- QQ trabajados por máquina (de los Partes Diarios) en el rango.
-       SELECT activo_id, SUM(qq) AS qq
-       FROM campo_partes WHERE fecha BETWEEN $1 AND $2 GROUP BY activo_id
-     )
-     SELECT COALESCE(ing.activo_id, gas.activo_id, prod.activo_id) AS activo_id,
-            a.nombre AS activo_nombre, a.tipo AS activo_tipo,
-            COALESCE(ing.v, 0)::float AS ingresos,
-            COALESCE(gas.g, 0)::float AS gastos,
-            (COALESCE(ing.v, 0) - COALESCE(gas.g, 0))::float AS ganancia,
-            COALESCE(prod.qq, 0)::float AS qq
-     FROM ing
-       FULL OUTER JOIN gas ON ing.activo_id = gas.activo_id
-       FULL OUTER JOIN prod ON COALESCE(ing.activo_id, gas.activo_id) = prod.activo_id
-     LEFT JOIN campo_activos a ON a.id = COALESCE(ing.activo_id, gas.activo_id, prod.activo_id)
-     ORDER BY (COALESCE(ing.activo_id, gas.activo_id, prod.activo_id) IS NULL), ganancia DESC`,
-    [desde, hasta]
-  )).rows;
-
-  // Desglose de gastos por categoría y activo (incluye activo_id NULL = SIN ASIGNAR).
-  const desglose = (await pool.query(
-    `SELECT m.activo_id, COALESCE(cat.nombre, 'SIN CATEGORÍA') AS categoria,
-            SUM(CASE WHEN m.signo = 'salida' THEN m.monto ELSE -m.monto END)::float AS gasto
-     FROM campo_movimientos m
-     LEFT JOIN campo_categorias_gasto cat ON cat.id = m.categoria_id
-     WHERE m.fecha BETWEEN $1 AND $2
-       AND ((m.naturaleza IN ('operativo', 'mantenimiento_flota') AND m.signo = 'salida'
-             AND COALESCE(m.estado, '') <> 'PENDIENTE_RENDICION')
-            OR m.naturaleza IN ('ajuste_vale', 'reversion_gasto'))
-     GROUP BY m.activo_id, cat.nombre`,
-    [desde, hasta]
-  )).rows;
-
-  // Armado (no cálculo): pegar el desglose de categorías a cada fila.
-  const catPorActivo = new Map<string, Array<{ categoria: string; gasto: number }>>();
-  for (const d of desglose) {
-    const k = d.activo_id ?? "SIN_ASIGNAR";
-    if (!catPorActivo.has(k)) catPorActivo.set(k, []);
-    catPorActivo.get(k)!.push({ categoria: d.categoria, gasto: d.gasto });
-  }
-  const maquinas = filas.map((f) => ({
-    activo_id: f.activo_id,
-    activo_nombre: f.activo_id ? f.activo_nombre : "Gastos Generales / Administración",
-    activo_tipo: f.activo_tipo ?? null,
-    ingresos: f.ingresos,
-    gastos: f.gastos,
-    ganancia: f.ganancia,
-    qq: f.qq,
-    gastos_por_categoria: (catPorActivo.get(f.activo_id ?? "SIN_ASIGNAR") ?? []).sort((a, b) => b.gasto - a.gasto)
-  }));
+  // Mismas cuentas que el Estado de resultados (services/campo-resultados.ts): ingresos devengados, gastos de caja,
+  // compras a crédito y lo que pagaron CEYRO o un socio. Los cruces no son gasto.
+  const activos = (await pool.query("SELECT id, nombre, tipo FROM campo_activos")).rows;
+  const [lineas, qq] = await Promise.all([lineasDelPeriodo(pool, desde, hasta), qqPorActivo(pool, desde, hasta)]);
+  const maquinas = porMaquinaDesdeLineas(lineas, activos, qq);
   res.json({ periodo: { desde, hasta }, maquinas });
+}));
+
+// 📊 RESUMEN de Transporte (2026-12-09, «que se vea más claro»): en una sola llamada lo que el dueño mira primero en
+// la caja: el dinero (sin la cuenta puente de cruces), quién le debe y a quién le debe Transporte, la posición neta,
+// cómo va el mes (mismas cuentas del Estado de resultados), lo que pagaron CEYRO o los socios por Transporte en el
+// mes (se descuenta de lo que le deben) y el resultado por máquina.
+campoRouter.get("/resumen", asyncRoute(async (req, res) => {
+  const q = z.object({ mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }).parse(req.query);
+  const hoy = hoyEc();
+  const mes = q.mes ?? hoy.slice(0, 7);
+  const { desde, hasta } = rangoMes(mes);
+  const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+  const [cuentas, cobrar, pagar, socios, activos, lineas, qq] = await Promise.all([
+    pool.query(
+      `SELECT c.nombre, COALESCE(SUM(CASE WHEN m.signo = 'entrada' THEN m.monto ELSE -m.monto END), 0)::float AS saldo
+         FROM campo_cuentas c LEFT JOIN campo_movimientos m ON m.cuenta_id = c.id
+        WHERE c.nombre <> 'CRUCE PILADORA' GROUP BY c.nombre ORDER BY c.nombre`),
+    pool.query(
+      `SELECT cl.id AS cliente_id, cl.nombre, SUM(v.saldo_pendiente)::float AS saldo, MAX(CURRENT_DATE - v.fecha)::int AS dias
+         FROM campo_servicios_saldo v JOIN campo_clientes cl ON cl.id = v.cliente_id
+        WHERE v.saldo_pendiente > 0.005 GROUP BY cl.id, cl.nombre ORDER BY saldo DESC`),
+    pool.query(
+      `SELECT x.acreedor, SUM(x.saldo)::float AS saldo, COUNT(*)::int AS cuentas
+         FROM (${CXP_SELECT}) x WHERE x.saldo > 0.005 GROUP BY x.acreedor ORDER BY saldo DESC`),
+    pool.query(
+      `SELECT c.acreedor, COUNT(*)::int AS veces, SUM(c.monto)::float AS total,
+              SUM(CASE WHEN c.origen = 'ANTICIPO_MATRIZ' THEN c.monto ELSE 0 END)::float AS anticipos
+         FROM campo_cxp c
+        WHERE c.fecha BETWEEN $1 AND $2 AND c.origen IN ('GASTO_PAGADO_MATRIZ', 'ANTICIPO_MATRIZ')
+        GROUP BY c.acreedor ORDER BY total DESC`, [desde, hasta]),
+    pool.query("SELECT id, nombre, tipo FROM campo_activos"),
+    lineasDelPeriodo(pool, desde, hasta),
+    qqPorActivo(pool, desde, hasta)
+  ]);
+  const dinero = {
+    cuentas: cuentas.rows.map((c: { nombre: string; saldo: number }) => ({ nombre: c.nombre, saldo: r2(c.saldo) })),
+    total: r2(cuentas.rows.reduce((t: number, c: { saldo: number }) => t + Number(c.saldo || 0), 0))
+  };
+  const porCobrar = { total: r2(cobrar.rows.reduce((t: number, c: { saldo: number }) => t + Number(c.saldo || 0), 0)), clientes: cobrar.rows };
+  const porPagar = { total: r2(pagar.rows.reduce((t: number, c: { saldo: number }) => t + Number(c.saldo || 0), 0)), acreedores: pagar.rows };
+  const resultado = armarResultado(lineas, activos.rows, qq);
+  const gastos = r2(resultado.costos_directos.total + resultado.gastos_generales.total);
+  res.json({
+    hoy, mes, periodo: { desde, hasta }, en_curso: hasta >= hoy,
+    dinero, por_cobrar: porCobrar, por_pagar: porPagar,
+    posicion: r2(dinero.total + porCobrar.total - porPagar.total),
+    del_mes: { ingresos: resultado.ingresos.total, gastos, resultado: resultado.resultado },
+    pagado_por_socios: { total: r2(socios.rows.reduce((t: number, c: { total: number }) => t + Number(c.total || 0), 0)), socios: socios.rows },
+    por_maquina: porMaquinaDesdeLineas(lineas, activos.rows, qq)
+      .filter((m) => Math.abs(m.ingresos) >= 0.005 || Math.abs(m.gastos) >= 0.005 || m.qq > 0)
+  });
 }));
 
 // 4) ESTADO DE RESULTADOS del mes (base devengada): ingresos, costos directos por
@@ -2906,6 +2895,7 @@ campoRouter.get("/reportes/estado-resultados", asyncRoute(async (req, res) => {
     qqPorActivo(pool, desde, hasta)
   ]);
   const actual = armarResultado(lineas, activos, qq);
+  info.en_curso = hasta >= hoyEc();
   const previo = armarResultado(lineasAnt, activos);
   const gastos = Math.round((actual.costos_directos.total + actual.gastos_generales.total) * 100) / 100;
   const porQq = (v: number) => (info.qq_trabajados > 0.005 ? Math.round((v / info.qq_trabajados) * 100) / 100 : null);
@@ -3171,12 +3161,12 @@ campoRouter.get("/caja/libro", asyncRoute(async (req, res) => {
   const rows = (await pool.query(
     `WITH libro AS (
        SELECT m.id, m.fecha, m.created_at, m.cuenta_id, m.signo, m.monto, m.concepto, m.proveedor,
-              m.categoria_id, m.naturaleza, m.par_id, m.estado,
+              m.categoria_id, m.naturaleza, m.par_id, m.estado, m.cliente_id,
               m.servicio_id, m.cxp_id, m.vale_id, m.caja_sesion_id,
               m.movimiento_origen_id, m.motivo_reversion, m.reversado_at,
               c.nombre AS cuenta_nombre, cat.nombre AS categoria_nombre, a.nombre AS activo_nombre,
               SUM(CASE WHEN m.signo = 'entrada' THEN m.monto ELSE -m.monto END)
-                OVER (PARTITION BY m.cuenta_id ORDER BY m.fecha, m.created_at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS saldo_corrido
+                OVER (PARTITION BY m.cuenta_id ORDER BY m.fecha, m.created_at, (m.signo = 'salida'), m.id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS saldo_corrido
        FROM campo_movimientos m
        JOIN campo_cuentas c ON c.id = m.cuenta_id
        LEFT JOIN campo_categorias_gasto cat ON cat.id = m.categoria_id
@@ -3198,7 +3188,8 @@ campoRouter.get("/caja/libro", asyncRoute(async (req, res) => {
              AND l.cuenta_nombre <> 'CRUCE PILADORA') AS reversible
      FROM libro l
      WHERE 1 = 1 ${fromCond} ${toCond}
-     ORDER BY l.fecha DESC, l.created_at DESC
+     -- Mismo orden que el saldo corrido (al revés): en un cruce la entrada va antes que su salida y el saldo no salta a negativo.
+     ORDER BY l.fecha DESC, l.created_at DESC, (l.signo = 'salida') DESC, l.id DESC
      LIMIT 1000`,
     params
   )).rows;

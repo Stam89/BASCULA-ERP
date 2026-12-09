@@ -24,7 +24,7 @@ type Resp = {
   total_gastos: number;
   por_maquina: Maquina[];
   anterior: { mes: string; ingresos: number; gastos: number; resultado: number };
-  informativo: { cobrado: number; vales_por_rendir: number; vales_cantidad: number; compras_credito: number; qq_trabajados: number };
+  informativo: { cobrado: number; cobrado_cruce?: number; pagado_socios?: number; vales_por_rendir: number; vales_cantidad: number; compras_credito: number; qq_trabajados: number };
   indicadores: { qq_trabajados: number; ingreso_por_qq: number | null; costo_por_qq: number | null; combustible_por_qq: number | null };
   notas: string[];
 };
@@ -148,7 +148,9 @@ export default function EstadoResultadosCampo({ nombre, onError }: { nombre: str
               <div className="cj-card-title">🧭 Lectura del mes</div>
               <ul>{d.notas.map((n) => <li key={n}>{n}</li>)}</ul>
               <div className="er-mini">
-                <div><span>Cobrado en el mes</span><b>{money(d.informativo.cobrado)}</b></div>
+                <div><span>Cobrado en dinero</span><b>{money(d.informativo.cobrado - (d.informativo.cobrado_cruce ?? 0))}</b></div>
+                <div><span>Cobrado por cruce</span><b>{money(d.informativo.cobrado_cruce ?? 0)}</b></div>
+                <div><span>Pagado por CEYRO / socios</span><b>{money(d.informativo.pagado_socios ?? 0)}</b></div>
                 <div><span>Compras a crédito del mes</span><b>{money(d.informativo.compras_credito)}</b></div>
                 <div><span>Vales por rendir</span><b>{money(d.informativo.vales_por_rendir)}</b></div>
                 <div><span>Combustible por QQ</span><b>{d.indicadores.combustible_por_qq != null ? money(d.indicadores.combustible_por_qq) : "—"}</b></div>

@@ -1,6 +1,15 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-12-08
+Actualizado: 2026-12-09
+
+## ▶ 09/12 · 🚜 Revisión de Transporte y Cosechadora: resumen claro en la Caja + 4 fallas — PUBLICADO
+- Caja de Transporte: panel «📊 ¿Cómo está Transporte?» (`web-admin/src/campo/ResumenTransporte.tsx`, GET /campo/resumen): dinero (sin la cuenta puente CRUCE PILADORA), le deben (por cliente, días), debe (por acreedor), posición neta, cómo va el mes, lo que pagaron CEYRO/socios este mes y resultado por máquina. Se oculta con un botón (localStorage `campo:resumen-cerrado`).
+- Libro: fechas dd/mm/aaaa, cuenta «🤝 Cruce»/«Gaveta»; los 39 cruces se esconden por defecto («Ver cruces con los socios»). Falla: el saldo corrido saltaba a negativo en un cruce (entrada y salida con el mismo created_at) → desempate `(signo='salida'), id` en la ventana y en el ORDER.
+- Falla: Reportes › Por máquina salía de campo_movimientos y contaba los cruces como «SIN CATEGORÍA» ($1,539.50) e ignoraba lo pagado por CEYRO/socios. Ahora usa `porMaquinaDesdeLineas` (services/campo-resultados.ts) = mismas cuentas del Estado de resultados (prueba en campo-resultados.test.ts).
+- Falla: Estado de resultados decía «entró a caja por cobros $1,539.50» contando los cruces; ahora separa cobrado en dinero / por cruce (`informativo.cobrado_cruce`) y «Pagado por CEYRO/socios» (`pagado_socios`) de «Compras a crédito» (antes las sumaba). Mes en curso: «va con» en vez de «cerró con».
+- Falla: 📅 corregir la fecha de un movimiento no movía `campo_cxp.fecha`, `campo_servicios.fecha` ni la hoja de vida (`campo_mantenimientos`) → fecha-movimiento.ts los incluye. Datos reales: 4 gastos de CEYRO del 07/12 tenían el gasto en 08/12 → alineados (respaldo `respaldo-transporte-fechas-0712.json` + dump 20261209-0812). Prueba copia `_qa-transporte-fecha.mjs` (7 ✅).
+- Vistos y sin falla: espejos servicios↔Por Pagar de socios y gastos pagados↔Por Cobrar de CEYRO cuadran; CxC STALYN $10,572.08, CEYRO $1,241.37; LOZANO $176.40 por pagar. Pendiente del dueño: matrícula PLATAFORMA vencida (09/06/2026); clientes con nombre mal escrito («OPERTACION ROVINSON», «Papa Jesus Gerrero»); Partes diarios y Nómina de operadores sin uso (los operadores se pagan como gasto «Opera» desde la caja de CEYRO).
+- Jesús Guerrero (caja STALYN): deuda vieja $20 (deuda_manual), abonó $10 el 07/12, debe $10. Caja STALYN = Excel salvo 1¢.
 
 ## ▶ 08/12 · 🚜 Gasto de Transporte por 🏦 Banco en caja MIXTA — PUBLICADO
 - Hoja del día › «🚜 Egreso transporte» (y anticipo a operador) acepta 🏦 Banco en cajas MIXTAS (socios): `medio_pago` en POST /equipment/transporte/gasto → `registrarGastoTransporte({ medio })` pone `cash_movements.medio`. Caja no MIXTA + BANCO = 400. Prueba: `_qa-transporte-banco.mjs` (copia, 3 ✅).
