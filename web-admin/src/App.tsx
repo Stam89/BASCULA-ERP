@@ -49,6 +49,7 @@ import { CuentasEntreSocios, type OpEntreSocios } from "./components/CuentasEntr
 import { VentasPorAsignar } from "./components/VentasPorAsignar";
 import { VentasPorConfirmar } from "./components/VentasPorConfirmar";
 import { ChequesAvisos, ChequeNuevo, useCheques } from "./components/ChequesPorPagar";
+import { InformeAgroquimico } from "./components/InformeAgroquimico";
 import { Cortesias } from "./components/Cortesias";
 import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
 import { PlanDelDia } from "./components/PlanDelDia";
@@ -26191,6 +26192,7 @@ Motivo (obligatorio):`, ""));
               <ChequesAvisos cheques={chequesPP.cheques} cajaId={dashboard.current_cash_register?.id ?? null} puedeAnular={canAnular}
                 avisar={(m, t) => addToast(m, t)}
                 onCambio={() => { void chequesPP.cargar(); refreshPayables().catch(() => undefined); const id = dashboard.current_cash_register?.id; if (id) refreshCaja(id).catch(() => undefined); }} />
+              <InformeAgroquimico avisar={(m, t) => addToast(m, t)} onCargado={() => { refreshPayables().catch(() => undefined); }} />
               {conMesAMes && deAgricultores.length > 0 && (
                 <div className="apAgricultoresNota">
                   🌾 Las cuentas de agricultores ({gruposAgricultores.length}) — liquidaciones, compras y su saldo inicial — están abajo en

@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { apiGet, apiPost } from "../api";
+import { money } from "../format";
+import { confirmar } from "./Dialogo";
+
+// 📥 INFORME DEL AGROQUÍMICO (dueño 2026-12-08): a los fomentados se les da una orden para retirar insumos en el
+// agroquímico (INSUMO LISSETTE). Cuando llega su informe (foto u hoja escrita a mano) se pasa aquí renglón por renglón:
+// cada uno se suma al fomento de ese agricultor y queda como deuda al agroquímico en Por Pagar. Sin caja ni banco.
+
+type Fomento = { id: string; farmer_name: string; accionista_id: string; socio: string };
+type Fila = { k: number; fecha: string; agricultor: string; fomento_id: string; producto: string; valor: string };
+type Avisar = (m: string, t: "success" | "error" | "warn") => void;
+
+const norm = (s: string) => s.toUpperCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim();
+const etiqueta = (f: Fomento) => `${f.farmer_name} · ${f.socio}`;
+const hoyEc = () => new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+let sig = 1;
+const filaNueva = (fecha: string): Fila => ({ k: sig++, fecha, agricultor: "", fomento_id: "", producto: "", valor: "" });
+
+export function InformeAgroquimico({ avisar, onCargado }: { avisar: Avisar; onCargado: () => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const [fomentos, setFomentos] = useState<Fomento[]>([]);
+  const [proveedores, setProveedores] = useState<Array<{ id: string; name: string }>>([]);
+  const [proveedor, setProveedor] = useState("");
+  const [informe, setInforme] = useState("");
+  const [vence, setVence] = useState("");
+  const [filas, setFilas] = useState<Fila[]>(() => [filaNueva(hoyEc())]);
+  const [enviando, setEnviando] = useState(false);
+  const agricultorRefs = useRef(new Map<number, HTMLInputElement | null>());
+  const enfocar = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!abierto) return;
+    apiGet<Fomento[]>("/fomentos/para-informe").then(setFomentos).catch(() => setFomentos([]));
+    apiGet<Array<{ id: string; name: string }>>("/suppliers?all=1").then((r) => {
+      setProveedores(r);
+      setProveedor((p) => p || r.find((s) => /LISSETTE/i.test(s.name))?.name || "");
+    }).catch(() => undefined);
+  }, [abierto]);
+  useEffect(() => {
+    if (enfocar.current != null) { agricultorRefs.current.get(enfocar.current)?.focus(); enfocar.current = null; }
+  });
+
+  // Agricultor escrito → su fomento: por la etiqueta «NOMBRE · SOCIO», o por el nombre si tiene uno solo.
+  const resolver = (texto: string): { id: string; opciones: Fomento[] } => {
+    const t = norm(texto);
+    if (!t) return { id: "", opciones: [] };
+    const exacto = fomentos.find((f) => norm(etiqueta(f)) === t);
+    if (exacto) return { id: exacto.id, opciones: [exacto] };
+    const porNombre = fomentos.filter((f) => norm(f.farmer_name) === t);
+    return { id: porNombre.length === 1 ? porNombre[0].id : "", opciones: porNombre };
+  };
+  const cambiar = (k: number, cambio: Partial<Fila>) => setFilas((fs) => fs.map((f) => {
+    if (f.k !== k) return f;
+    const n = { ...f, ...cambio };
+    if (cambio.agricultor !== undefined) n.fomento_id = resolver(cambio.agricultor).id;
+    return n;
+  }));
+  const agregar = () => setFilas((fs) => { const n = filaNueva(fs[fs.length - 1]?.fecha || hoyEc()); enfocar.current = n.k; return [...fs, n]; });
+  const quitar = (k: number) => setFilas((fs) => (fs.length > 1 ? fs.filter((f) => f.k !== k) : [filaNueva(hoyEc())]));
+
+  const llenas = filas.filter((f) => f.agricultor.trim() || f.producto.trim() || f.valor.trim());
+  const problemas = llenas.map((f) => {
+    if (!f.fomento_id) return resolver(f.agricultor).opciones.length > 1 ? "elige con qué socio" : "no tiene fomento abierto";
+    if (!f.producto.trim()) return "falta el producto";
+    if (!(Number(f.valor) > 0)) return "falta el valor";
+    if (!f.fecha || f.fecha > hoyEc()) return "fecha inválida";
+    return "";
+  });
+  const listas = llenas.filter((_, i) => !problemas[i]);
+  const total = Math.round(listas.reduce((s, f) => s + Number(f.valor), 0) * 100) / 100;
+  const porSocio = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const f of listas) { const fo = fomentos.find((x) => x.id === f.fomento_id); if (fo) m.set(fo.socio, (m.get(fo.socio) ?? 0) + Number(f.valor)); }
+    return [...m];
+  }, [listas, fomentos]);
+
+  const cargar = async () => {
+    if (!proveedor.trim()) { avisar("Elige el agroquímico.", "error"); return; }
+    if (!llenas.length) { avisar("Escribe al menos un renglón del informe.", "error"); return; }
+    const malos = problemas.filter(Boolean).length;
+    if (malos) { avisar(`Revisa ${malos} renglón${malos === 1 ? "" : "es"} marcados en rojo.`, "error"); return; }
+    const ok = await confirmar({
+      titulo: `📥 Cargar informe de ${proveedor}`,
+      mensaje: `${listas.length} retiro${listas.length === 1 ? "" : "s"} por ${money(total)}. Cada uno se suma al fomento del agricultor y queda como deuda a ${proveedor} en Por Pagar. No mueve caja ni banco.`,
+      confirmar: "Sí, cargar"
+    });
+    if (!ok) return;
+    setEnviando(true);
+    try {
+      const sup = proveedores.find((s) => norm(s.name) === norm(proveedor));
+      const r = await apiPost<{ creados: unknown[]; repetidos: Array<{ agricultor: string; valor: number }>; total: number; proveedor: string }>("/fomentos/informe-proveedor", {
+        ...(sup ? { supplier_id: sup.id } : { nombre: proveedor.trim() }),
+        ...(informe.trim() ? { informe: informe.trim() } : {}),
+        ...(vence ? { vence } : {}),
+        filas: listas.map((f) => ({ fomento_id: f.fomento_id, fecha: f.fecha, valor: Number(f.valor), concepto: f.producto.trim() }))
+      });
+      avisar(`📥 ${r.creados.length} retiro${r.creados.length === 1 ? "" : "s"} de fomentados cargados a ${r.proveedor} por ${money(r.total)}` +
+        (r.repetidos.length ? ` · ${r.repetidos.length} ya estaban y no se repitieron (${r.repetidos.map((x) => `${x.agricultor} ${money(x.valor)}`).join(", ")})` : ""),
+        r.repetidos.length ? "warn" : "success");
+      setFilas([filaNueva(listas[listas.length - 1]?.fecha || hoyEc())]);
+      setInforme("");
+      onCargado();
+    } catch (e) { avisar((e as Error).message, "error"); } finally { setEnviando(false); }
+  };
+
+  if (!abierto) {
+    return (
+      <button type="button" className="btnSecondary" style={{ margin: "6px 0" }} onClick={() => setAbierto(true)}>
+        📥 Informe del agroquímico (retiros de fomentados)
+      </button>
+    );
+  }
+  return (
+    <div style={{ border: "2px solid #16a34a", borderRadius: 12, padding: 12, margin: "8px 0", background: "rgba(22,163,74,0.06)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <b>📥 Informe del agroquímico · retiros de los fomentados</b>
+        <button type="button" className="btnSecondary" onClick={() => setAbierto(false)}>Cerrar</button>
+      </div>
+      <p style={{ margin: "6px 0", fontSize: 13, opacity: 0.85 }}>
+        Pasa aquí los renglones del informe (foto u hoja a mano). Cada retiro se <b>suma al fomento del agricultor</b> y queda como
+        <b> deuda al agroquímico en Por Pagar</b> (del socio dueño del fomento). No mueve caja ni banco. Si un renglón ya se cargó, no se repite.
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        <label>Agroquímico{" "}
+          <input list="informe-agro-prov" value={proveedor} onChange={(e) => setProveedor(e.target.value)} placeholder="INSUMO LISSETTE" />
+          <datalist id="informe-agro-prov">{proveedores.map((s) => <option key={s.id} value={s.name} />)}</datalist>
+        </label>
+        <label>Nota del informe{" "}<input value={informe} onChange={(e) => setInforme(e.target.value)} placeholder="Ej.: hoja del 08/12" maxLength={80} /></label>
+        <label>Vence (opcional){" "}<input type="date" value={vence} onChange={(e) => setVence(e.target.value)} /></label>
+      </div>
+      <datalist id="informe-agro-fom">{fomentos.map((f) => <option key={f.id} value={etiqueta(f)} />)}</datalist>
+      <div style={{ overflowX: "auto" }}>
+        <table className="cajaTable" style={{ minWidth: 640 }}>
+          <thead><tr><th>Fecha</th><th>Agricultor (fomento)</th><th>Producto</th><th>Valor</th><th /></tr></thead>
+          <tbody>
+            {filas.map((f) => {
+              const i = llenas.indexOf(f);
+              const prob = i >= 0 ? problemas[i] : "";
+              const opciones = !f.fomento_id ? resolver(f.agricultor).opciones : [];
+              return (
+                <tr key={f.k} style={prob ? { background: "rgba(239,68,68,0.08)" } : undefined}>
+                  <td><input type="date" value={f.fecha} max={hoyEc()} onChange={(e) => cambiar(f.k, { fecha: e.target.value })} /></td>
+                  <td>
+                    <input list="informe-agro-fom" value={f.agricultor} ref={(el) => { agricultorRefs.current.set(f.k, el); }}
+                      onChange={(e) => cambiar(f.k, { agricultor: e.target.value })} placeholder="Nombre del agricultor" style={{ minWidth: 220 }} />
+                    {opciones.length > 1 && (
+                      <div style={{ fontSize: 12 }}>¿Con qué socio?{" "}
+                        {opciones.map((o) => <button key={o.id} type="button" style={{ marginLeft: 4 }} onClick={() => cambiar(f.k, { agricultor: etiqueta(o) })}>{o.socio}</button>)}
+                      </div>
+                    )}
+                    {prob && <div style={{ fontSize: 12, color: "#dc2626" }}>⚠️ {prob}</div>}
+                  </td>
+                  <td><input value={f.producto} onChange={(e) => cambiar(f.k, { producto: e.target.value })} placeholder="Ej.: 2 sacos de urea" style={{ minWidth: 180 }} /></td>
+                  <td>
+                    <input type="number" step="0.01" min="0" inputMode="decimal" value={f.valor} style={{ width: 100 }}
+                      onChange={(e) => cambiar(f.k, { valor: e.target.value })}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); agregar(); } }} />
+                  </td>
+                  <td><button type="button" title="Quitar renglón" onClick={() => quitar(f.k)}>✖</button></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+        <button type="button" className="btnSecondary" onClick={agregar}>+ Renglón (o Enter en el valor)</button>
+        <span style={{ marginLeft: "auto" }}>
+          Total: <b>{money(total)}</b>
+          {porSocio.length > 1 && <> · {porSocio.map(([s, v]) => `${s}: ${money(v)}`).join(" · ")}</>}
+        </span>
+        <button type="button" className="btnPrimary" disabled={enviando || !listas.length} onClick={() => void cargar()}>
+          {enviando ? "Cargando…" : `✅ Cargar ${listas.length} retiro${listas.length === 1 ? "" : "s"} a Por Pagar`}
+        </button>
+      </div>
+    </div>
+  );
+}

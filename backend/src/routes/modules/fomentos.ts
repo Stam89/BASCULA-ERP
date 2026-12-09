@@ -192,6 +192,19 @@ const upload = multer({ storage: multer.memoryStorage() });
 // cuenta (misma fórmula que la deuda: por días desde cada entrega; el saldo arrastrado, por meses fijos).
 // El saldo en contra que pasa a un fomento nuevo incluye ese interés como capital: allí NO se vuelve a
 // contar (solo su interés nuevo, cuando a ese fomento se le haga la cuenta).
+// 📥 Fomentos que se pueden cargar desde el informe del agroquímico (de todos los socios visibles).
+fomentosRouter.get("/para-informe", asyncRoute(async (req, res) => {
+  const ids = await accionistasVisibles(req);
+  const r = await pool.query(
+    `SELECT f.id, f.farmer_name, f.accionista_id, a.name AS socio, f.status
+       FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id
+      WHERE f.accionista_id = ANY($1::uuid[]) AND f.status IN ('ACTIVOS', 'APROBADOS') AND f.liquidado_at IS NULL
+      ORDER BY f.farmer_name, a.name`,
+    [ids]
+  );
+  res.json(r.rows);
+}));
+
 fomentosRouter.get("/intereses", asyncRoute(async (req, res) => {
   const accionistaId = getAccionistaId(req);
   const q = z.object({
@@ -1076,6 +1089,107 @@ fomentosRouter.delete("/:id", requirePermiso("FOMENTO_ELIMINAR"), asyncRoute(asy
 }));
 
 // ── Entregas (dinero entregado al agricultor) ────────────────────────────────
+// 🏪 La Por Pagar al proveedor de una entrega a crédito: del dueño del fomento, con el agricultor en el detalle y con la
+// fecha de la entrega (si es de otro día). Se usa al registrar una entrega y al cargar el informe del agroquímico.
+async function porPagarDeCredito(client: PoolClient, o: {
+  entregaId: string; accionistaId: string; valor: number; vence: string | null; proveedor: { id: string; name: string };
+  agricultor: string; concepto?: string | null; userId: string | null; fecha: string | null;
+}): Promise<string> {
+  const ap = (await client.query(
+    `INSERT INTO accounts_payable
+       (farmer_id, accionista_id, amount, balance, status, due_date, reference_type, reference_id, description, supplier_id, categoria, created_by, created_at)
+     VALUES (NULL, $1, $2, $2, 'CONFIRMED', $3, 'fomento_credito', $4, $5, $6, 'FOMENTO_ENTREGA', $7,
+             CASE WHEN $8::date IS NULL OR $8::date >= (now() AT TIME ZONE 'America/Guayaquil')::date THEN now()
+                  ELSE ($8::date + time '12:00') AT TIME ZONE 'America/Guayaquil' END)
+     RETURNING id`,
+    [o.accionistaId, o.valor, o.vence, o.entregaId,
+     `${o.proveedor.name} — Fomento de ${o.agricultor}${o.concepto?.trim() ? `: ${o.concepto.trim()}` : ""}`.slice(0, 450),
+     o.proveedor.id, o.userId, o.fecha]
+  )).rows[0];
+  await client.query("UPDATE fomento_entregas SET payable_id = $2 WHERE id = $1", [o.entregaId, ap.id]);
+  return ap.id as string;
+}
+
+// 📥 INFORME DEL AGROQUÍMICO (dueño 2026-12-08): a los fomentados se les da una orden para retirar insumos en INSUMO
+// LISSETTE; cuando llega su informe (foto u hoja a mano) se pasa en Por Pagar renglón por renglón y cada uno queda como
+// entrega a crédito en el fomento de ese agricultor + Por Pagar al proveedor (del socio dueño del fomento). Sin caja.
+// Un renglón igual a uno ya cargado (mismo fomento, proveedor, fecha, valor y producto) se salta: no duplica.
+const informeSchema = z.object({
+  supplier_id: z.string().uuid().optional(),
+  nombre: z.string().trim().min(2).max(160).optional(),
+  vence: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  informe: z.string().trim().max(80).optional(),
+  filas: z.array(z.object({
+    fomento_id: z.string().uuid(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    valor: z.number().positive().max(1000000),
+    concepto: z.string().trim().min(1).max(200)
+  })).min(1).max(200)
+}).refine((b) => !!b.supplier_id || !!b.nombre, { message: "Elige el agroquímico (proveedor)." });
+
+fomentosRouter.post("/informe-proveedor", asyncRoute(async (req, res) => {
+  const body = informeSchema.parse(req.body);
+  const hoy = hoyEc();
+  if (body.filas.some((f) => f.fecha > hoy)) throw new ApiError(400, "Hay un renglón con fecha futura.");
+  const visibles = await accionistasVisibles(req);
+  const userId = (req as AuthenticatedRequest).user?.id ?? null;
+  const out = await inTransaction(async (client) => {
+    const proveedor = await resolverProveedor(client, body.supplier_id, body.nombre);
+    if (!proveedor) throw new ApiError(400, "Elige el agroquímico (proveedor).");
+    const ids = [...new Set(body.filas.map((f) => f.fomento_id))].sort();
+    const fomentos = new Map((await client.query(
+      `SELECT f.id, f.farmer_name, f.accionista_id, a.name AS socio, ROUND(f.cuadras * 800, 2)::float AS limite, f.liquidado_at,
+              (SELECT COALESCE(SUM(valor), 0)::float FROM fomento_entregas e WHERE e.fomento_id = f.id) AS total
+         FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id WHERE f.id = ANY($1::uuid[]) ORDER BY f.id FOR UPDATE OF f`,
+      [ids]
+    )).rows.map((r) => [r.id as string, r as { id: string; farmer_name: string; accionista_id: string; socio: string; limite: number; liquidado_at: Date | null; total: number }]));
+    for (const id of ids) {
+      const f = fomentos.get(id);
+      if (!f) throw new ApiError(404, "Uno de los fomentos ya no existe. Refresca la pantalla.");
+      if (!visibles.includes(f.accionista_id)) throw new ApiError(403, `No tienes acceso al fomento de ${f.farmer_name}.`);
+      if (f.liquidado_at) throw new ApiError(409, `Al fomento de ${f.farmer_name} ya se le hizo la cuenta.`);
+    }
+    // Límite: se avisa una sola vez por todo el informe.
+    const sumaPorFomento = new Map<string, number>();
+    for (const fl of body.filas) sumaPorFomento.set(fl.fomento_id, (sumaPorFomento.get(fl.fomento_id) ?? 0) + fl.valor);
+    const pasados = [...sumaPorFomento].map(([id, v]) => ({ f: fomentos.get(id)!, e: calcularLimiteFomento(fomentos.get(id)!.limite, fomentos.get(id)!.total, v) }))
+      .filter((x) => x.e.superaLimite);
+    if (pasados.length && !confirmado(req, "LIMITE_FOMENTO")) {
+      throw new AvisoConfirmable(
+        `Con este informe pasan su límite: ${pasados.map((x) => `${x.f.farmer_name} (queda en $${x.e.totalResultante.toFixed(2)}, excedido $${x.e.excesoResultante.toFixed(2)})`).join("; ")}. ¿Cargar de todos modos?`,
+        "LIMITE_FOMENTO"
+      );
+    }
+    const creados: Array<{ agricultor: string; socio: string; valor: number; concepto: string }> = [];
+    const repetidos: Array<{ agricultor: string; valor: number; concepto: string; fecha: string }> = [];
+    const nota = body.informe ? ` · ${body.informe}` : "";
+    for (const fl of body.filas) {
+      const f = fomentos.get(fl.fomento_id)!;
+      const ya = await client.query(
+        `SELECT 1 FROM fomento_entregas e JOIN accounts_payable ap ON ap.id = e.payable_id
+          WHERE e.fomento_id = $1 AND e.fecha = $2::date AND e.valor = $3 AND ap.supplier_id = $4 AND ap.status <> 'CANCELLED'
+            AND upper(e.concepto) LIKE upper($5) || '%' LIMIT 1`,
+        [fl.fomento_id, fl.fecha, fl.valor, proveedor.id, fl.concepto]
+      );
+      if (ya.rowCount) { repetidos.push({ agricultor: f.farmer_name, valor: fl.valor, concepto: fl.concepto, fecha: fl.fecha }); continue; }
+      const entrega = (await client.query(
+        `INSERT INTO fomento_entregas (fomento_id, fecha, valor, concepto) VALUES ($1, $2::date, $3, $4) RETURNING id`,
+        [fl.fomento_id, fl.fecha, fl.valor, `${fl.concepto} · Crédito de ${proveedor.name} (Por Pagar)${nota}`.slice(0, 450)]
+      )).rows[0];
+      await client.query("UPDATE fomentos SET status = 'ACTIVOS' WHERE id = $1 AND status = 'APROBADOS'", [fl.fomento_id]);
+      await porPagarDeCredito(client, {
+        entregaId: entrega.id, accionistaId: f.accionista_id, valor: fl.valor, vence: body.vence ?? null, proveedor,
+        agricultor: f.farmer_name, concepto: fl.concepto, userId, fecha: fl.fecha
+      });
+      creados.push({ agricultor: f.farmer_name, socio: f.socio, valor: fl.valor, concepto: fl.concepto });
+    }
+    const total = Math.round(creados.reduce((s, c) => s + c.valor, 0) * 100) / 100;
+    return { proveedor: proveedor.name, creados, repetidos, total };
+  });
+  res.locals.auditResumen = `📥 Informe de ${out.proveedor}: ${out.creados.length} retiros de fomentados por ${dinero(out.total)} a Por Pagar` +
+    (out.repetidos.length ? ` (${out.repetidos.length} ya estaban)` : "");
+  res.status(201).json(out);
+}));
 fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
   const accionistaId = getAccionistaId(req);
   const fomentoId = String(req.params.id);
@@ -1176,20 +1290,12 @@ fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
 
     // 🏪 Crédito de proveedor: la Por Pagar al proveedor nace aquí, del dueño del fomento, con el agricultor en el detalle.
     if (credito && proveedor) {
-      const agricultor = fomentoBloqueado.rows[0]?.farmer_name ?? "agricultor";
-      const ap = (await client.query(
-        `INSERT INTO accounts_payable
-           (farmer_id, accionista_id, amount, balance, status, due_date, reference_type, reference_id, description, supplier_id, categoria, created_by, created_at)
-         VALUES (NULL, $1, $2, $2, 'CONFIRMED', $3, 'fomento_credito', $4, $5, $6, 'FOMENTO_ENTREGA', $7,
-                 CASE WHEN $8::date IS NULL OR $8::date >= (now() AT TIME ZONE 'America/Guayaquil')::date THEN now()
-                      ELSE ($8::date + time '12:00') AT TIME ZONE 'America/Guayaquil' END)
-         RETURNING id`,
-        [duenoId ?? accionistaId, data.valor, credito.vence ?? null, entrega.rows[0].id,
-         `${proveedor.name} — Fomento de ${agricultor}${data.concepto?.trim() ? `: ${data.concepto.trim()}` : ""}`.slice(0, 450),
-         proveedor.id, (req as AuthenticatedRequest).user?.id ?? null, data.fecha?.slice(0, 10) ?? null]
-      )).rows[0];
-      await client.query("UPDATE fomento_entregas SET payable_id = $2 WHERE id = $1", [entrega.rows[0].id, ap.id]);
-      return { ...entrega.rows[0], payable_id: ap.id, credito_proveedor: { proveedor: proveedor.name, payable_id: ap.id } };
+      const apId = await porPagarDeCredito(client, {
+        entregaId: entrega.rows[0].id, accionistaId: duenoId ?? accionistaId, valor: data.valor, vence: credito.vence ?? null,
+        proveedor, agricultor: fomentoBloqueado.rows[0]?.farmer_name ?? "agricultor", concepto: data.concepto,
+        userId: (req as AuthenticatedRequest).user?.id ?? null, fecha: data.fecha?.slice(0, 10) ?? null
+      });
+      return { ...entrega.rows[0], payable_id: apId, credito_proveedor: { proveedor: proveedor.name, payable_id: apId } };
     }
 
     // Un saldo ARRASTRADO no es un desembolso nuevo de caja: no genera egreso.

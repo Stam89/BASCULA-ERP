@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · 📥 Informe del agroquímico (retiros de fomentados) en Por Pagar — PUBLICADO
+- Por Pagar › «📥 Informe del agroquímico»: tabla rápida (fecha, agricultor·socio, producto, valor; Enter = otro renglón). Proveedor por defecto INSUMO LISSETTE.
+- `POST /fomentos/informe-proveedor` (una transacción): cada renglón = entrega en el fomento + CxP `fomento_credito` al proveedor, del socio dueño del fomento, con la fecha del retiro. Sin caja. Renglón igual ya cargado (fomento+proveedor+fecha+valor+producto) se salta. Aviso LIMITE_FOMENTO una vez por informe. `GET /fomentos/para-informe` = fomentos abiertos de los socios visibles.
+- Helper `porPagarDeCredito` compartido con la entrega a crédito de Fomentos. Prueba: `_qa-informe-agro.mjs` (copia, 8 ✅).
+- Todavía no hay «órdenes de retiro» con número (el dueño pidió por ahora solo cargar el informe).
+
 ## ▶ 08/12 · 🤝 Venta detalle «A su fomento»: elegir con qué socio es el fomento — PUBLICADO
 - `fomento_socio_id` en POST /sales/retail (con `a_cuenta: FOMENTO`). Busca el fomento de esa persona con ese socio; si no tiene, se lo abre con ese socio. Si el arroz es de otro socio, queda la deuda entre ellos como antes (CxC del dueño del arroz ↔ CxP del socio del fomento).
 - En la tarjeta: «🤝 ¿Con qué socio es el fomento?» (Automático / cada socio), solo en la caja de la Matriz. Prueba: `_qa-fomento-socio.mjs` (copia).
