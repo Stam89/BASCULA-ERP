@@ -1986,6 +1986,7 @@ const SUB_TABS: Record<string, Array<{ key: string; label: string }>> = {
   Fomentos: [
     { key: "lista", label: "Fomentos" },
     { key: "intereses", label: "Gasto administrativo" },
+    { key: "agroquimico", label: "Informe del agroquímico" },
   ],
   Ventas: [
     { key: "nuevo", label: "Nuevo Pedido" },
@@ -4100,7 +4101,7 @@ export function App() {
   const [fomentoImporting, setFomentoImporting] = useState(false);
   const [fomentoMosaicoImporting, setFomentoMosaicoImporting] = useState(false);
   // Fomentos: lista de fomentos o «Intereses ganados».
-  const [fomentoVista, setFomentoVista] = useState<"lista" | "intereses">("lista");
+  const [fomentoVista, setFomentoVista] = useState<"lista" | "intereses" | "agroquimico">("lista");
   // 🧩 Vista previa del Excel en mosaico: hojas con cuadros, la elegida y los cuadros que NO se importan.
   const [mosaico, setMosaico] = useState<{ archivo: string; hojas: HojaMosaico[]; hoja: string; excluidos: Record<string, boolean>; busy?: boolean } | null>(null);
   const [fomentoImportModal, setFomentoImportModal] = useState<{ open: boolean; title: string; message: string; isError: boolean } | null>(null);
@@ -24849,8 +24850,11 @@ Motivo (obligatorio):`, ""));
             <nav className="cajaSubNav fomNav" aria-label="Vistas de Fomentos">
               {puedeVerSubTab("Fomentos", "lista") && <button type="button" className={fomentoVista === "lista" ? "active" : ""} onClick={() => setFomentoVista("lista")}>📋 Fomentos</button>}
               {puedeVerSubTab("Fomentos", "intereses") && <button type="button" className={fomentoVista === "intereses" ? "active" : ""} onClick={() => setFomentoVista("intereses")}>📈 Gasto administrativo</button>}
+              {puedeVerSubTab("Fomentos", "agroquimico") && <button type="button" className={fomentoVista === "agroquimico" ? "active" : ""} onClick={() => setFomentoVista("agroquimico")}>📥 Informe del agroquímico</button>}
             </nav>
-            {fomentoVista === "intereses" ? (
+            {fomentoVista === "agroquimico" ? (
+              <InformeAgroquimico avisar={(m, t) => addToast(m, t)} onCargado={() => { refreshFomentos().catch(() => undefined); }} />
+            ) : fomentoVista === "intereses" ? (
               <FomentoIntereses key={activeAccionistaId ?? ""} accionistaNombre={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "el accionista activo"} />
             ) : (<>
 
@@ -26192,7 +26196,6 @@ Motivo (obligatorio):`, ""));
               <ChequesAvisos cheques={chequesPP.cheques} cajaId={dashboard.current_cash_register?.id ?? null} puedeAnular={canAnular}
                 avisar={(m, t) => addToast(m, t)}
                 onCambio={() => { void chequesPP.cargar(); refreshPayables().catch(() => undefined); const id = dashboard.current_cash_register?.id; if (id) refreshCaja(id).catch(() => undefined); }} />
-              <InformeAgroquimico avisar={(m, t) => addToast(m, t)} onCargado={() => { refreshPayables().catch(() => undefined); }} />
               {conMesAMes && deAgricultores.length > 0 && (
                 <div className="apAgricultoresNota">
                   🌾 Las cuentas de agricultores ({gruposAgricultores.length}) — liquidaciones, compras y su saldo inicial — están abajo en

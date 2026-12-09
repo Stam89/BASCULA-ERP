@@ -186,12 +186,6 @@ fomentosRouter.get("/para-caja", asyncRoute(async (req, res) => {
 
 const upload = multer({ storage: multer.memoryStorage() });
 
-// ── Exportar fomentos a Excel ───────────────────────────────────────────────
-// 📈 INTERESES GANADOS: solo los fomentos a los que YA se les hizo la cuenta (liquidado_at), aunque el
-// agricultor haya quedado con saldo en contra. El interés es el de ese fomento congelado al día de la
-// cuenta (misma fórmula que la deuda: por días desde cada entrega; el saldo arrastrado, por meses fijos).
-// El saldo en contra que pasa a un fomento nuevo incluye ese interés como capital: allí NO se vuelve a
-// contar (solo su interés nuevo, cuando a ese fomento se le haga la cuenta).
 // 📥 Fomentos que se pueden cargar desde el informe del agroquímico (de todos los socios visibles).
 fomentosRouter.get("/para-informe", asyncRoute(async (req, res) => {
   const ids = await accionistasVisibles(req);
@@ -205,6 +199,32 @@ fomentosRouter.get("/para-informe", asyncRoute(async (req, res) => {
   res.json(r.rows);
 }));
 
+// 📥 Lo cargado a crédito de proveedores (informe del agroquímico o entrega a crédito): lo de los últimos 45 días y todo
+// lo que todavía se le debe, con su saldo en Por Pagar.
+fomentosRouter.get("/informe-proveedor/recientes", asyncRoute(async (req, res) => {
+  const ids = await accionistasVisibles(req);
+  const r = await pool.query(
+    `SELECT e.id, e.fecha::text AS fecha, e.valor::float AS valor, e.concepto, f.farmer_name, a.name AS socio,
+            s.name AS proveedor, ap.balance::float AS saldo
+       FROM fomento_entregas e
+       JOIN accounts_payable ap ON ap.id = e.payable_id
+       JOIN suppliers s ON s.id = ap.supplier_id
+       JOIN fomentos f ON f.id = e.fomento_id
+       JOIN accionistas a ON a.id = f.accionista_id
+      WHERE f.accionista_id = ANY($1::uuid[]) AND ap.reference_type = 'fomento_credito' AND ap.status <> 'CANCELLED'
+        AND (e.fecha >= CURRENT_DATE - 45 OR ap.balance > 0.004)
+      ORDER BY e.fecha DESC, e.created_at DESC
+      LIMIT 300`,
+    [ids]
+  );
+  res.json(r.rows);
+}));
+// ── Exportar fomentos a Excel ───────────────────────────────────────────────
+// 📈 INTERESES GANADOS: solo los fomentos a los que YA se les hizo la cuenta (liquidado_at), aunque el
+// agricultor haya quedado con saldo en contra. El interés es el de ese fomento congelado al día de la
+// cuenta (misma fórmula que la deuda: por días desde cada entrega; el saldo arrastrado, por meses fijos).
+// El saldo en contra que pasa a un fomento nuevo incluye ese interés como capital: allí NO se vuelve a
+// contar (solo su interés nuevo, cuando a ese fomento se le haga la cuenta).
 fomentosRouter.get("/intereses", asyncRoute(async (req, res) => {
   const accionistaId = getAccionistaId(req);
   const q = z.object({

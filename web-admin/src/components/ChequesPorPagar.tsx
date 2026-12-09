@@ -82,7 +82,7 @@ export function ChequesAvisos({ cheques, cajaId, puedeAnular, avisar, onCambio }
                 cobro {ddmm(c.fecha_cobro)}{c.numero ? ` · N.º ${c.numero}` : ""}{c.banco ? ` · ${c.banco}` : ""}{c.comentario ? ` · ${c.comentario}` : ""}
               </span>
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                <button type="button" className="btnPrimary" disabled={ocupado === c.id} onClick={() => void cobrado(c)} style={{ padding: "3px 10px", fontSize: 12 }}>✅ Cobrado: descontar</button>
+                <button type="button" className="primary" disabled={ocupado === c.id} onClick={() => void cobrado(c)} style={{ padding: "3px 10px", fontSize: 12 }}>✅ Cobrado: descontar</button>
                 {puedeAnular && <button type="button" className="btnGhost" disabled={ocupado === c.id} onClick={() => void anular(c)} style={{ padding: "3px 10px", fontSize: 12 }}>✖ Anular</button>}
               </span>
             </div>
@@ -153,7 +153,7 @@ export function ChequeNuevo({ acreedor, payableIds, saldo, cheques, avisar, onCa
             Mientras el cheque espera, la deuda sigue igual y no sale nada del banco. El día de cobro sale el aviso (aquí y en la 🔔);
             con «✅ Cobrado» se descuenta de la deuda por el banco de la caja.
           </small>
-          <button type="button" className="btnPrimary" disabled={ocupado} onClick={() => void guardar()} style={{ gridColumn: "1 / -1" }}>
+          <button type="button" className="primary" disabled={ocupado} onClick={() => void guardar()} style={{ gridColumn: "1 / -1" }}>
             {ocupado ? "Guardando…" : "🧾 Anotar cheque"}
           </button>
         </div>

@@ -2,10 +2,12 @@
 
 Actualizado: 2026-12-08
 
-## ▶ 08/12 · 📥 Informe del agroquímico (retiros de fomentados) en Por Pagar — PUBLICADO
-- Por Pagar › «📥 Informe del agroquímico»: tabla rápida (fecha, agricultor·socio, producto, valor; Enter = otro renglón). Proveedor por defecto INSUMO LISSETTE.
+## ▶ 08/12 · 📥 Informe del agroquímico (retiros de fomentados) — pestaña propia en Fomentos — PUBLICADO
+- Fomentos › «📥 Informe del agroquímico» (sub-pestaña `SUB:Fomentos:agroquimico`; el dueño la pidió aparte, ya NO está en Por Pagar): tabla rápida (fecha, agricultor·socio, producto, valor; Enter = otro renglón). Proveedor por defecto el que se llame exactamente INSUMO LISSETTE.
+- Debajo «📋 Lo cargado a crédito»: `GET /fomentos/informe-proveedor/recientes` (entregas con CxP `fomento_credito` de los últimos 45 días + todo lo que aún se debe, con su saldo) y cuánto se le debe a cada agroquímico por socio. Se paga en Por Pagar como siempre.
+- Pregunta abierta del dueño: subir la FOTO del informe para que el sistema la lea solo (IA). No hay nada configurado (ni SDK ni clave de Anthropic); se le explicó qué hace falta y se espera su respuesta.
 - `POST /fomentos/informe-proveedor` (una transacción): cada renglón = entrega en el fomento + CxP `fomento_credito` al proveedor, del socio dueño del fomento, con la fecha del retiro. Sin caja. Renglón igual ya cargado (fomento+proveedor+fecha+valor+producto) se salta. Aviso LIMITE_FOMENTO una vez por informe. `GET /fomentos/para-informe` = fomentos abiertos de los socios visibles.
-- Helper `porPagarDeCredito` compartido con la entrega a crédito de Fomentos. Prueba: `_qa-informe-agro.mjs` (copia, 8 ✅).
+- Helper `porPagarDeCredito` compartido con la entrega a crédito de Fomentos. Prueba: `_qa-informe-agro.mjs` (copia, 9 ✅) y la pantalla probada en la copia.
 - Todavía no hay «órdenes de retiro» con número (el dueño pidió por ahora solo cargar el informe).
 
 ## ▶ 08/12 · 🤝 Venta detalle «A su fomento»: elegir con qué socio es el fomento — PUBLICADO
