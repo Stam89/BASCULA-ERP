@@ -23,6 +23,7 @@ import { impresionRouter } from "./modules/impresion.js";
 import { financeRouter } from "./modules/finance.js";
 import { weighingRouter } from "./modules/weighing-tickets.js";
 import { fomentosRouter } from "./modules/fomentos.js";
+import { fomentoInsumosRouter } from "./modules/fomento-insumos.js";
 import { sacksRouter } from "./modules/sacks.js";
 import { repuestosRouter } from "./modules/repuestos.js";
 import { customersRouter } from "./modules/customers.js";
@@ -110,6 +111,8 @@ routes.use("/guias-remision", guiasRouter);
 routes.use("/finance", financeRouter);
 routes.use("/expenses", expensesRouter);
 routes.use("/documents", documentsRouter);
+// 🧪 Stock de insumos de fomento por nombre (compra sin caja → Por Pagar; entrega resta stock). Antes que /fomentos (mismos permisos).
+routes.use("/fomentos/insumos-stock", fomentoInsumosRouter);
 routes.use("/fomentos", fomentosRouter);
 routes.use("/sacks", sacksRouter);
 routes.use("/repuestos", repuestosRouter);

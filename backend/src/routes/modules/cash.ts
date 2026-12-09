@@ -1780,7 +1780,7 @@ export function categoriaDePagoCxP(ap: { reference_type: string | null; categori
   if (t === "selection_batch" || t === "selectora_servicio" || t === "flete_envejecido_tercero") return "PAGO_SELECCION";
   if (t === "purchase") return "PAGO_PROVEEDOR";
   // 🌱 Insumos fiados para un fomento: pagarle al proveedor es la salida real del fomento (no es gasto del mes).
-  if (t === "fomento_credito") return "FOMENTO_ENTREGA";
+  if (t === "fomento_credito" || t === "fomento_insumo_compra") return "FOMENTO_ENTREGA";
   // Gasto a crédito: el egreso lleva la categoría del gasto original (el Resultado mensual lo cuenta en su rubro).
   if (t === "gasto_credito") return ap.categoria || "PAGO_PROVEEDOR";
   // Deuda del saldo inicial (anterior al arranque): no es costo del mes en que se paga.

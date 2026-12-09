@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🧪 Fomentos › Stock de insumos por nombre (compras con plata personal) — PUBLICADO
+- Pestaña «🧪 Stock de insumos» en Fomentos (`web-admin/src/components/StockInsumosFomento.tsx`), rutas `/fomentos/insumos-stock` (`routes/modules/fomento-insumos.ts`, montada antes de /fomentos), lógica en `services/stock-insumos-fomento.ts`, migración `20261170_stock_insumos_fomento.sql` (`fomento_insumos` por socio+proveedor+nombre, `fomento_insumo_movs` COMPRA/ENTREGA/AJUSTE con cantidad con signo; stock = suma sin anulados).
+- 🛒 Compra: suma al stock y crea UNA Por Pagar `reference_type='fomento_insumo_compra'` (categoría FOMENTO_ENTREGA al pagarla) a favor del proveedor, sin caja. 🌱 Entrega: solo a fomentos del mismo socio, valida stock y precio>0, crea `fomento_entregas` (se carga al agricultor) sin deuda nueva; borrar la entrega en el fomento borra su salida (FK ON DELETE CASCADE) y el stock vuelve. 🔢 Ajuste por conteo y anular compra (sin pagos y con stock suficiente) con ANULAR.
+- Datos reales por orden del dueño: stock de su hoja cargado en OPERACION ROVINSON a nombre de «Rovinson Insumo Personal» (15 productos, Por Pagar $2,621; GREEN EDGE, CODAFOL y KENSHI sin precio; INTERFILK, SUPRAN N32 y «DDDDD» tenían stock 0 y no se cargaron; unidades quedaron «unidad»). Pruebas copia `_qa-stock-insumos.mjs` (11 ✅) y `_qa-stock-anular.mjs` (3 ✅).
+
 ## ▶ 09/12 · 🚜 Revisión de Transporte y Cosechadora: resumen claro en la Caja + 4 fallas — PUBLICADO
 - Caja de Transporte: panel «📊 ¿Cómo está Transporte?» (`web-admin/src/campo/ResumenTransporte.tsx`, GET /campo/resumen): dinero (sin la cuenta puente CRUCE PILADORA), le deben (por cliente, días), debe (por acreedor), posición neta, cómo va el mes, lo que pagaron CEYRO/socios este mes y resultado por máquina. Se oculta con un botón (localStorage `campo:resumen-cerrado`).
 - Libro: fechas dd/mm/aaaa, cuenta «🤝 Cruce»/«Gaveta»; los 39 cruces se esconden por defecto («Ver cruces con los socios»). Falla: el saldo corrido saltaba a negativo en un cruce (entrada y salida con el mismo created_at) → desempate `(signo='salida'), id` en la ventana y en el ORDER.

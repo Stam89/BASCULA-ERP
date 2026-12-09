@@ -50,6 +50,7 @@ import { VentasPorAsignar } from "./components/VentasPorAsignar";
 import { VentasPorConfirmar } from "./components/VentasPorConfirmar";
 import { ChequesAvisos, ChequeNuevo, useCheques } from "./components/ChequesPorPagar";
 import { InformeAgroquimico } from "./components/InformeAgroquimico";
+import StockInsumosFomento from "./components/StockInsumosFomento";
 import { Cortesias } from "./components/Cortesias";
 import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
 import { PlanDelDia } from "./components/PlanDelDia";
@@ -1987,6 +1988,7 @@ const SUB_TABS: Record<string, Array<{ key: string; label: string }>> = {
     { key: "lista", label: "Fomentos" },
     { key: "intereses", label: "Gasto administrativo" },
     { key: "agroquimico", label: "Informe del agroquímico" },
+    { key: "stock", label: "Stock de insumos" },
   ],
   Ventas: [
     { key: "nuevo", label: "Nuevo Pedido" },
@@ -4101,7 +4103,7 @@ export function App() {
   const [fomentoImporting, setFomentoImporting] = useState(false);
   const [fomentoMosaicoImporting, setFomentoMosaicoImporting] = useState(false);
   // Fomentos: lista de fomentos o «Intereses ganados».
-  const [fomentoVista, setFomentoVista] = useState<"lista" | "intereses" | "agroquimico">("lista");
+  const [fomentoVista, setFomentoVista] = useState<"lista" | "intereses" | "agroquimico" | "stock">("lista");
   // 🧩 Vista previa del Excel en mosaico: hojas con cuadros, la elegida y los cuadros que NO se importan.
   const [mosaico, setMosaico] = useState<{ archivo: string; hojas: HojaMosaico[]; hoja: string; excluidos: Record<string, boolean>; busy?: boolean } | null>(null);
   const [fomentoImportModal, setFomentoImportModal] = useState<{ open: boolean; title: string; message: string; isError: boolean } | null>(null);
@@ -24851,8 +24853,11 @@ Motivo (obligatorio):`, ""));
               {puedeVerSubTab("Fomentos", "lista") && <button type="button" className={fomentoVista === "lista" ? "active" : ""} onClick={() => setFomentoVista("lista")}>📋 Fomentos</button>}
               {puedeVerSubTab("Fomentos", "intereses") && <button type="button" className={fomentoVista === "intereses" ? "active" : ""} onClick={() => setFomentoVista("intereses")}>📈 Gasto administrativo</button>}
               {puedeVerSubTab("Fomentos", "agroquimico") && <button type="button" className={fomentoVista === "agroquimico" ? "active" : ""} onClick={() => setFomentoVista("agroquimico")}>📥 Informe del agroquímico</button>}
+              {puedeVerSubTab("Fomentos", "stock") && <button type="button" className={fomentoVista === "stock" ? "active" : ""} onClick={() => setFomentoVista("stock")}>🧪 Stock de insumos</button>}
             </nav>
-            {fomentoVista === "agroquimico" ? (
+            {fomentoVista === "stock" ? (
+              <StockInsumosFomento avisar={(m, t) => addToast(m, t)} accionistaId={activeAccionistaId ?? null} onCambio={() => { refreshFomentos().catch(() => undefined); }} />
+            ) : fomentoVista === "agroquimico" ? (
               <InformeAgroquimico avisar={(m, t) => addToast(m, t)} onCargado={() => { refreshFomentos().catch(() => undefined); }} />
             ) : fomentoVista === "intereses" ? (
               <FomentoIntereses key={activeAccionistaId ?? ""} accionistaNombre={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "el accionista activo"} />
