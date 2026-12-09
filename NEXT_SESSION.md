@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🛒 Venta detalle más simple: dueño y embarque en un renglón — PUBLICADO
+- `VentaDetalleCard.tsx`: en la caja de la Matriz «¿De quién es el arroz?» queda cerrado en «🕒 Se asigna al cierre» (POR_ASIGNAR, como ya era por defecto) con «Es de un socio · cambiar»; se abre solo si elige cargar a cuenta/fomento. En cajas de socios no se pregunta (sale del socio, como antes).
+- «¿Quién lo embarcó?» cerrado: automático por cantidad (< 10 QQ estibador de turno, ≥ 10 cuadrilla) con «Cambiar». El estibador de turno se recuerda en el equipo (localStorage `bascula-erp:vd-estibador`). Se abre solo si falta el nombre del estibador.
+
 ## ▶ 09/12 · 🌾 Operador de cosechadora: día corto, causa mayor y día de mantenimiento — PUBLICADO
 - Regla del dueño: tarifa por día $30; si ese día cosecha 20 QQ o menos → $20 (día corto); si fue corto por CAUSA MAYOR (botada lejos, máquina dañada, revisar/desarmar…) → se paga completo; DÍA DE MANTENIMIENTO (no cosechó) → $20.
 - Migración `20261171_operador_dia_corto_mantenimiento.sql`: `campo_tarifas_operador.qq_minimo/tarifa_dia_corto/tarifa_mantenimiento` (null = sin regla; mantenimiento vacío usa el del día corto) y tabla `campo_dias_operador` (MANTENIMIENTO | CAUSA_MAYOR, uno por operador y fecha, con marcas de pago como los partes).

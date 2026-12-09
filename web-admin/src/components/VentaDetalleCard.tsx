@@ -128,12 +128,18 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   // 🧺 ¿Quién lo embarcó? Se sugiere por la cantidad; el cajero lo puede cambiar.
   const [embarcoElegido, setEmbarcoElegido] = useState<"CUADRILLA" | "ESTIBADOR" | "NADIE" | null>(null);
   const [estibadores, setEstibadores] = useState<string[]>([]);
-  const [estibador, setEstibador] = useState("");
+  // El estibador de turno se recuerda en el equipo (dueño 2026-12-09: quien vende no sabe quién embarcó).
+  const [estibador, setEstibadorEstado] = useState(() => { try { return localStorage.getItem("bascula-erp:vd-estibador") ?? ""; } catch { return ""; } });
+  const setEstibador = (v: string) => { setEstibadorEstado(v); try { localStorage.setItem("bascula-erp:vd-estibador", v); } catch { /* sin almacenamiento */ } };
   useEffect(() => {
     apiGet<Array<{ nombre: string; rol: string }>>("/labor/nombres-nomina")
-      .then((r) => { const e = r.filter((x) => /ESTIBADOR/i.test(x.rol)).map((x) => x.nombre); setEstibadores(e); setEstibador((v) => v || e[0] || ""); })
+      .then((r) => { const e = r.filter((x) => /ESTIBADOR/i.test(x.rol)).map((x) => x.nombre); setEstibadores(e); setEstibadorEstado((v) => v || e[0] || ""); })
       .catch(() => undefined);
   }, []);
+  // 🧹 Dueño 2026-12-09: «¿De quién es el arroz?» y «¿Quién lo embarcó?» van cerrados (un renglón con «cambiar»):
+  // en la caja de la Matriz siempre «Decidir después» y el embarque sale solo por la cantidad.
+  const [verDueno, setVerDueno] = useState(false);
+  const [verEmbarque, setVerEmbarque] = useState(false);
   const enviandoRef = useRef(false); // candado contra el doble Enter
   const productoRef = useRef<HTMLSelectElement>(null);
   const cantidadRef = useRef<HTMLInputElement>(null);
@@ -234,7 +240,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     if (sinNombre && formaPago !== "todo") { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
     const nombreCliente = sinNombre ? "Consumidor final" : compradorTexto.trim();
     const totalVenta = Math.round(todas.reduce((s, l) => s + l.total, 0) * 100) / 100;
-    if ((formaPago === "cuenta" || formaPago === "fomento") && dueno === "POR_ASIGNAR") { onAviso("Para cargar a su cuenta elige de quién es el arroz (no «Decidir después»)"); return; }
+    if ((formaPago === "cuenta" || formaPago === "fomento") && dueno === "POR_ASIGNAR") { setVerDueno(true); onAviso("Para cargar a su cuenta elige de quién es el arroz (no «Decidir después»)"); return; }
     if (formaPago !== "todo" && /consumidor\s*final/i.test(nombreCliente)) { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
     const pagadoAhora = formaPago === "fiado" ? 0 : formaPago === "parte" ? Math.round(Number(pagadoTxt) * 100) / 100 : undefined;
     if (formaPago === "parte" && !(Number(pagadoAhora) > 0 && Number(pagadoAhora) < totalVenta)) {
@@ -249,7 +255,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       onAviso(fecha > hoy ? "La fecha de la venta no puede ser futura" : `La caja se abrió el ${diaCorto(fechaMin!)}: la venta no puede ser de antes`); return;
     }
     const primera = todas[0];
-    if (embarco === "ESTIBADOR" && !estibador.trim()) { onAviso("¿Qué estibador lo embarcó? Escribe su nombre"); return; }
+    if (embarco === "ESTIBADOR" && !estibador.trim()) { setVerEmbarque(true); onAviso("¿Qué estibador lo embarcó? Escribe su nombre"); return; }
     enviandoRef.current = true;
     setEnviando(true);
     try {
@@ -273,6 +279,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       });
       if (ok) {
         setEmbarcoElegido(null);
+        setVerDueno(false);
+        setVerEmbarque(false);
         setModo("DOLARES");
         setProductId("");
         setCantidad("");
@@ -457,7 +465,13 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       })()}
 
       {/* 🤝 ¿De quién es el arroz? Al final, antes de registrar (pedido del dueño 2026-10-21). */}
-      {duenos.length > 0 && onDueno && (
+      {duenos.length > 0 && onDueno && !verDueno && dueno === "POR_ASIGNAR" && (
+        <div className="cj-dequien" style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+          <span>🕒 <b>El arroz se asigna al cierre</b> <small className="muted">(«Ventas por asignar»)</small></span>
+          <button type="button" className="btnGhost" onClick={() => setVerDueno(true)}>Es de un socio · cambiar</button>
+        </div>
+      )}
+      {duenos.length > 0 && onDueno && (verDueno || dueno !== "POR_ASIGNAR") && (
         <div className={`cj-dequien ${dueno ? "is-socio" : ""}`}>
           <span className="cj-dequien__tit">¿De quién es el arroz?</span>
           <div className="cj-dequien__ops">
@@ -513,6 +527,14 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       )}
 
       {/* 🧺 ¿Quién lo embarcó? (dueño 2026-12-04): bastante → cuadrilla; poco, por unidades → estibador. Se le paga la estibada. */}
+      {!verEmbarque && qqEmbarque > 0 && (embarco !== "ESTIBADOR" || estibador.trim()) && (
+        <div className="vdPago" style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+          <span>🧺 Lo embarca: <b>{embarco === "CUADRILLA" ? "la cuadrilla" : embarco === "NADIE" ? "nadie (se lo llevó él)" : `estibador ${estibador}`}</b>
+            {" "}<small className="muted">{embarcoElegido ? "(cambiado a mano)" : `(automático: ${qqEmbarque < QQ_CUADRILLA ? `menos de ${QQ_CUADRILLA} QQ` : `${QQ_CUADRILLA} QQ o más`})`}</small></span>
+          <button type="button" className="btnGhost" onClick={() => setVerEmbarque(true)}>Cambiar</button>
+        </div>
+      )}
+      {(verEmbarque || (qqEmbarque > 0 && embarco === "ESTIBADOR" && !estibador.trim())) && (
       <div className="vdPago">
         <span className="vdPago__tit">¿Quién lo embarcó?</span>
         <div className="vdPago__ops" role="radiogroup" aria-label="Quién lo embarcó">
@@ -531,6 +553,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
           <p className="vdPago__info">Se le paga la estibada a {embarco === "CUADRILLA" ? "la cuadrilla" : estibador || "el estibador"} por {qqEmbarque} QQ.{embarcoElegido ? "" : ` (Sugerido: desde ${QQ_CUADRILLA} QQ la cuadrilla; menos, el estibador.)`}</p>
         )}
       </div>
+      )}
 
       {/* 📝 ¿Cómo paga? Fiado o una parte: lo que falta queda Por Cobrar del dueño del arroz, a nombre del cliente. */}
       <div className="vdPago">
@@ -544,7 +567,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
               style={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR" ? { opacity: 0.55 } : undefined}
               onClick={() => {
                 // 2026-12-08 (VALENTIN BANCHON): apagado no decía nada en el celular. Ahora avisa a la vista.
-                if ((k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR") { setFaltaDueno(true); onAviso("Para cargarlo a su cuenta, primero elige de quién es el arroz (no «Decidir después»)."); return; }
+                if ((k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR") { setFaltaDueno(true); setVerDueno(true); onAviso("Para cargarlo a su cuenta, primero elige de quién es el arroz (no «Decidir después»)."); return; }
                 setFormaPago(k);
               }}>{t}</button>
           ))}
