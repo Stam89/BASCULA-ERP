@@ -46,6 +46,8 @@ export type VentaDetalleRegistro = VentaDetalleCalculo & {
   lineas: LineaVD[];
   /** 🌾 A cuenta de la persona: AGRICULTOR (se descuenta de lo que se le debe) o FOMENTO (se suma a su fomento). */
   a_cuenta?: "AGRICULTOR" | "FOMENTO";
+  /** 🤝 Socio con el que es el fomento (vacío = el servidor elige: primero el del dueño del arroz). */
+  fomento_socio_id?: string;
   /** 💵🏦 Parte que pagó por transferencia (el resto de lo cobrado fue en efectivo). */
   pago_banco?: number;
   /** 📅 Día de la venta si no es hoy (YYYY-MM-DD; pedido del dueño 2026-12-03: ventas de ayer sin registrar). */
@@ -107,6 +109,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   // 📝 ¿Cómo paga? (pedido del dueño 2026-10-21): todo ahora, fiado, o una parte y el resto queda debiendo.
   const [formaPago, setFormaPago] = useState<FormaPago>("todo");
   const [faltaDueno, setFaltaDueno] = useState(false);
+  // 🤝 ¿Con qué socio es el fomento? (dueño 2026-12-08: el fomento de CARLOS MOLINA es de ROVINSON pero el arroz de STALYN).
+  const [fomentoCon, setFomentoCon] = useState("");
   const [pagadoTxt, setPagadoTxt] = useState("");
   // 💵🏦 Una parte en efectivo y otra por transferencia (pedido del dueño 2026-12-02).
   const [conTransferencia, setConTransferencia] = useState(false);
@@ -253,7 +257,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         ...primera,
         total: totalVenta,
         lineas: todas,
-        ...(formaPago === "cuenta" ? { a_cuenta: "AGRICULTOR" as const } : formaPago === "fomento" ? { a_cuenta: "FOMENTO" as const } : {}),
+        ...(formaPago === "cuenta" ? { a_cuenta: "AGRICULTOR" as const } : formaPago === "fomento" ? { a_cuenta: "FOMENTO" as const, ...(fomentoCon ? { fomento_socio_id: fomentoCon } : {}) } : {}),
         ...(pagadoAhora !== undefined ? { pagado: pagadoAhora } : {}),
         ...(pagoBanco > 0 ? { pago_banco: pagoBanco } : {}),
         ...(otroDia ? { fecha } : {}),
@@ -275,6 +279,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
         setCompradorTexto("");
         setDescuentoTxt("");
         setFormaPago("todo");
+        setFomentoCon("");
         setPagadoTxt("");
         setConTransferencia(false);
         setBancoTxt("");
@@ -600,13 +605,26 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
                 // 🌱 Con quién tiene el fomento (el servidor elige primero el del dueño del arroz y si no, el del otro socio).
                 const nomDueno = (dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio) ?? "";
                 const socios = (persona?.roles.find((r) => /fomento con /i.test(r)) ?? "").replace(/^.*fomento con /i, "").split(" y ").map((x) => x.trim()).filter(Boolean);
-                const con = socios.find((x) => x.toUpperCase() === nomDueno.toUpperCase()) ?? socios[0];
+                const elegido = fomentoCon ? duenos.find((a) => a.id === fomentoCon)?.name : undefined;
+                const tieneCon = elegido ? socios.some((x) => x.toUpperCase() === elegido.toUpperCase()) : false;
+                const con = elegido ?? socios.find((x) => x.toUpperCase() === nomDueno.toUpperCase()) ?? socios[0];
                 const quien = compradorTexto.trim() || "esta persona";
-                if (!tieneFomento) return <>{quien} <b>todavía no tiene fomento</b>: al guardar se le <b>abre uno con {nomDueno || "el dueño del arroz"}</b> y este arroz queda como su primera entrega. No entra plata a la caja. Después completa las cuadras en Fomentos.</>;
-                if (!con) return <>No entra plata a la caja: se <b>suma a su fomento</b>.</>;
-                return con.toUpperCase() === nomDueno.toUpperCase()
-                  ? <>No entra plata a la caja: se <b>suma al fomento de {quien} con {con}</b>.</>
-                  : <>No entra plata a la caja: se <b>suma al fomento de {quien} con {con}</b>. El arroz sale de {nomDueno} y {con} le queda debiendo ese valor (Por Cobrar / Por Pagar entre socios).</>;
+                // 🤝 Elegir el socio del fomento (si no, el servidor busca primero el del dueño del arroz).
+                const selector = duenos.length > 1 ? (
+                  <span style={{ display: "block", marginBottom: 6 }}>
+                    🤝 <b>¿Con qué socio es el fomento?</b>{" "}
+                    <button type="button" className={`cj-dequien__op ${!fomentoCon ? "is-on" : ""}`} onClick={() => setFomentoCon("")}>Automático</button>
+                    {duenos.map((a) => (
+                      <button key={a.id} type="button" className={`cj-dequien__op ${fomentoCon === a.id ? "is-on" : ""}`} onClick={() => setFomentoCon(a.id)}>{a.name}</button>
+                    ))}
+                  </span>
+                ) : null;
+                const cruce = con && con.toUpperCase() !== nomDueno.toUpperCase()
+                  ? <> El arroz sale de {nomDueno} y {con} le queda debiendo ese valor (Por Cobrar / Por Pagar entre socios).</> : null;
+                if (elegido && !tieneCon) return <>{selector}{quien} <b>no tiene fomento con {elegido}</b>: al guardar se le <b>abre uno con {elegido}</b> y este arroz queda como su primera entrega. No entra plata a la caja.{cruce}</>;
+                if (!tieneFomento) return <>{selector}{quien} <b>todavía no tiene fomento</b>: al guardar se le <b>abre uno con {nomDueno || "el dueño del arroz"}</b> y este arroz queda como su primera entrega. No entra plata a la caja. Después completa las cuadras en Fomentos.</>;
+                if (!con) return <>{selector}No entra plata a la caja: se <b>suma a su fomento</b>.</>;
+                return <>{selector}No entra plata a la caja: se <b>suma al fomento de {quien} con {con}</b>.{cruce}</>;
               })()}
           </p>
         )}

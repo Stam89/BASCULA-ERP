@@ -131,6 +131,9 @@ const retailSaleInputSchema = z.object({
   // 🌾 A cuenta de la persona (sin caja): AGRICULTOR = se descuenta de lo que se le debe (o en su próxima liquidación);
   // FOMENTO = se suma a su fomento. Siempre en las cuentas del dueño del arroz.
   a_cuenta: z.enum(["AGRICULTOR", "FOMENTO"]).optional(),
+  // 🤝 Socio con el que es el fomento (dueño 2026-12-08: CARLOS MOLINA tiene fomento con ROVINSON pero se lleva arroz
+  // de STALYN). Sin dato = primero el del dueño del arroz y si no, el de otro socio.
+  fomento_socio_id: z.string().uuid().optional(),
   // 🧺 ¿Quién lo embarcó? (dueño 2026-12-04): CUADRILLA (bastante producto) o ESTIBADOR (poco, por unidades): se le
   // carga la estibada. NADIE / sin dato = el cliente se lo llevó, no se paga estibada.
   embarco: z.enum(["CUADRILLA", "ESTIBADOR", "NADIE"]).optional(),
@@ -197,12 +200,17 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
     // 🤝 Primero el fomento con el dueño del arroz; si no tiene, el de OTRO socio (pedido del dueño 2026-12-03: VIENTO
     // tiene fomento con ROVINSON y se lleva 1 QQ de arroz de STALYN). Entonces el arroz sale de STALYN, se suma al
     // fomento de ROVINSON y ROVINSON le queda debiendo ese arroz a STALYN (Por Cobrar ↔ Por Pagar entre socios).
+    const socioFomento = body.fomento_socio_id
+      ? (await client.query("SELECT id, name FROM accionistas WHERE id = $1", [body.fomento_socio_id])).rows[0] as { id: string; name: string } | undefined
+      : undefined;
+    if (body.fomento_socio_id && !socioFomento) throw new ApiError(400, "El socio del fomento no existe.");
     fomento = (await client.query(
       `SELECT f.id, f.farmer_name, f.accionista_id, a.name AS socio FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id
         WHERE f.status IN ('ACTIVOS', 'APROBADOS') AND f.liquidado_at IS NULL
           AND (($2::uuid IS NOT NULL AND f.farmer_id = $2) OR upper(trim(f.farmer_name)) = upper(trim($3)))
+          AND ($4::uuid IS NULL OR f.accionista_id = $4)
         ORDER BY (f.accionista_id = $1) DESC, f.created_at DESC LIMIT 1 FOR UPDATE OF f`,
-      [duenoId, body.buyer.farmer_id ?? null, cliente.full_name]
+      [duenoId, body.buyer.farmer_id ?? null, cliente.full_name, socioFomento?.id ?? null]
     )).rows[0] ?? null;
     if (!fomento) {
       // 🌱 Sin fomento todavía (dueño 2026-12-04: «FELIPE SALTO aún no tiene fomento pero va a llevar un arroz de fomento,
@@ -213,9 +221,9 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
         `INSERT INTO fomentos (accionista_id, farmer_name, farmer_id, cuadras, inicio, cosecha, renta, status, notes)
          VALUES ($1, $2, $3, 0, COALESCE($4::date, CURRENT_DATE), COALESCE($4::date, CURRENT_DATE) + interval '4 months', 0.07, 'ACTIVOS', $5)
          RETURNING id, farmer_name`,
-        [duenoId, persona.full_name, persona.id, body.fecha ?? null, "Abierto solo desde Venta detalle (arroz de fomento): completar cuadras y datos"]
+        [socioFomento?.id ?? duenoId, persona.full_name, persona.id, body.fecha ?? null, "Abierto solo desde Venta detalle (arroz de fomento): completar cuadras y datos"]
       )).rows[0];
-      fomento = { id: nuevo.id, farmer_name: nuevo.farmer_name, accionista_id: duenoId!, socio: duenoNombre };
+      fomento = { id: nuevo.id, farmer_name: nuevo.farmer_name, accionista_id: socioFomento?.id ?? duenoId!, socio: socioFomento?.name ?? duenoNombre };
       fomentoNuevo = true;
     }
   }

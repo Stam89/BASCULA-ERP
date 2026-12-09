@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-08
 
+## ▶ 08/12 · 🤝 Venta detalle «A su fomento»: elegir con qué socio es el fomento — PUBLICADO
+- `fomento_socio_id` en POST /sales/retail (con `a_cuenta: FOMENTO`). Busca el fomento de esa persona con ese socio; si no tiene, se lo abre con ese socio. Si el arroz es de otro socio, queda la deuda entre ellos como antes (CxC del dueño del arroz ↔ CxP del socio del fomento).
+- En la tarjeta: «🤝 ¿Con qué socio es el fomento?» (Automático / cada socio), solo en la caja de la Matriz. Prueba: `_qa-fomento-socio.mjs` (copia).
+
 ## ▶ 08/12 · 🏪 Fomento a crédito de proveedor + 🧾 Cheques por cobrar en Por Pagar — PUBLICADO
 - Migración `20261169_cheques_y_fomento_credito.sql`: tabla `cheques_por_pagar` y `fomento_entregas.payable_id`.
 - Fomentos › Registrar Entrega › «🏪 Crédito / Proveedor (Por Pagar)» (`credito_proveedor` en POST /fomentos/:id/entregas): suma al fomento SIN caja ni banco y crea la CxP al proveedor (reference_type `fomento_credito`, categoría FOMENTO_ENTREGA) del dueño del fomento; borrar la entrega cancela la CxP (409 si ya tiene pagos o un cheque pendiente).
