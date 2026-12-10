@@ -6,7 +6,8 @@ import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
-import { exigirCajaAbiertaDelAccionista, medioParaCaja } from "../../services/caja.js";
+import { exigirCajaAbiertaDelAccionista, fechaValidaDeCaja, medioParaCaja } from "../../services/caja.js";
+import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { round2 } from "../../utils/rice-formulas.js";
 import { bajarPayableHermanaSinCaja, espejarAbonoEnContraparte } from "../../services/cuentas-vinculadas.js";
@@ -619,8 +620,22 @@ receivableRouter.post("/abono-pilada", asyncRoute(async (req, res) => {
 }));
 
 receivableRouter.post("/pay-group", asyncRoute(async (req, res) => {
-  const body = cobroGrupoSchema.parse(req.body);
-  res.json(await inTransaction((client) => cobrarCuentasEnGrupo(client, req as AuthenticatedRequest, body)));
+  // 📅 Cobro de otro día (dueño 2026-12-10: «en un lado sí se puede y en otro no»): igual que el pago en Por Pagar.
+  const { fecha, ...body } = cobroGrupoSchema.extend({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  res.json(await inTransaction(async (client) => {
+    const propia = !body.recibido_por || body.recibido_por === auth.accionistaId;
+    if (fecha && fecha !== hoyEc() && !(propia && body.cash_register_id)) throw new ApiError(400, "Para poner otra fecha, el cobro tiene que entrar a esta caja.");
+    const fechaMov = propia && body.cash_register_id ? await fechaValidaDeCaja(client, body.cash_register_id, fecha) : null;
+    const r = await cobrarCuentasEnGrupo(client, auth, body);
+    if (fechaMov) {
+      const mid = (await client.query(
+        "SELECT id FROM cash_movements WHERE cash_register_id = $1 AND created_at = now() AND reversal_of IS NULL ORDER BY id LIMIT 1", [body.cash_register_id]
+      )).rows[0]?.id as string | undefined;
+      if (mid) await cambiarFechaDeMovimiento(client, { id: mid, accionistaId: auth.accionistaId, fecha: fechaMov, hoy: hoyEc() });
+    }
+    return r;
+  }));
 }));
 
 // 🏦 «Llegó a la Matriz» (pedido del dueño 2026-11-09): la transferencia de un pedido de un socio llegó a la cuenta de la

@@ -4223,6 +4223,8 @@ export function App() {
   const [apHistorialAgr, setApHistorialAgr] = useState<string | null>(null);
   // 💬 Comentario de qué se está pagando (Por Pagar).
   const [pagoComentario, setPagoComentario] = useState("");
+  // 📅 Cobro / pago de una cuenta hecho otro día (dueño 2026-12-10): Por Cobrar y Por Pagar, como Compra / Gasto y la hoja.
+  const [cuentaFecha, setCuentaFecha] = useState(() => hoyLocal());
   // «Hoy» → cuota de préstamo: lleva la vista al panel de préstamos del banco (Por Pagar).
   const [prestamosFoco, setPrestamosFoco] = useState(0);
   // Modal "Comprar producto / Cruzar CxC": compra producto a un cliente y lo
@@ -5654,9 +5656,9 @@ export function App() {
     }
     // 📥 📤 Cobro y pago de cuentas de esa persona.
     if (d?.tipo === "cobro" || d?.tipo === "pago") {
-      if (f.fecha) throw new Error("Los cobros y pagos de cuentas se registran con fecha de hoy.");
-      if (d.tipo === "cobro") await apiPost("/receivable/pay-group", { receivable_ids: d.cuentas, amount: f.amount, cash_register_id: registerId, concepto: f.description.slice(0, 200), ...cuerpoMedio(f.medio) });
-      else await apiPost("/cash/payables/pay-group", { payable_ids: d.cuentas, cash_register_id: registerId, amount: f.amount, ...cuerpoMedio(f.medio) });
+      // 📅 También de otro día (dueño 2026-12-10): el servidor pasa el cobro / pago y su abono a esa fecha.
+      if (d.tipo === "cobro") await apiPost("/receivable/pay-group", { receivable_ids: d.cuentas, amount: f.amount, cash_register_id: registerId, concepto: f.description.slice(0, 200), fecha: f.fecha, ...cuerpoMedio(f.medio) });
+      else await apiPost("/cash/payables/pay-group", { payable_ids: d.cuentas, cash_register_id: registerId, amount: f.amount, fecha: f.fecha, ...cuerpoMedio(f.medio) });
       addToast(`${d.tipo === "cobro" ? "📥 Cobro" : "📤 Pago"} de ${money(f.amount)} · ${d.nombre}`, "success");
       return;
     }
@@ -9205,9 +9207,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       recibidoPor
         // Le depositaron a otro socio: el dinero entra a SU caja abierta (el servidor la busca) y él te lo debe.
         ? { receivable_ids: items.map((it) => it.id), amount: total, recibido_por: recibidoPor, medio_pago: medioOperacion }
-        : { receivable_ids: items.map((it) => it.id), amount: total, cash_register_id: registerId, medio_pago: medioOperacion }
+        : { receivable_ids: items.map((it) => it.id), amount: total, cash_register_id: registerId, medio_pago: medioOperacion,
+            fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined }
     );
     reiniciarMedio();
+    setCuentaFecha(hoyLocal());
     setMedioCobroElegido(false);
     setCobroRecibidoPor("");
     await refreshReceivables();
@@ -12080,7 +12084,9 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       pagadoPor
         // Lo pagó otro socio: el dinero sale de SU caja abierta (el servidor la busca).
         ? { payable_ids: payableIds, amount, pagado_por: pagadoPor, medio_pago: medioOperacion, comentario, a_acreedor_transporte }
-        : { payable_ids: payableIds, cash_register_id: registerId, amount, ...cuerpoMedio(medioOperacion), comentario, a_acreedor_transporte });
+        : { payable_ids: payableIds, cash_register_id: registerId, amount, ...cuerpoMedio(medioOperacion), comentario, a_acreedor_transporte,
+            fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined });
+    setCuentaFecha(hoyLocal());
     const ps = r.pago_por_socio;
     if (r.pago_directo) addToast(`💸 Pagado directo a ${r.pago_directo.acreedor}: Transporte ahora le debe ${money(r.pago_directo.saldo_acreedor)}.`, "success");
     addToast(ps
@@ -26316,7 +26322,8 @@ Motivo (obligatorio):`, ""));
                 )}
                 disabled={!dashboard.current_cash_register && !cobroRecibidoPor}
                 disabledMsg="Abre una caja para poder cobrar (o elige abajo quién recibió el dinero)."
-                onClose={() => { setArDetalleKey(null); setCobroRecibidoPor(""); reiniciarMedio(); setMedioCobroElegido(false); setPagosConPlata({}); }}
+                onClose={() => { setArDetalleKey(null); setCobroRecibidoPor(""); reiniciarMedio(); setMedioCobroElegido(false); setPagosConPlata({}); setCuentaFecha(hoyLocal()); }}
+                fecha={cobroRecibidoPor ? undefined : { value: cuentaFecha, onChange: setCuentaFecha }}
                 onPagarTotal={() => pagarTotalReceivableGrupo(detalleGrupo.items).catch((e) => addToast(e.message, "error"))}
                 onAbonar={(m) => abonarReceivableGrupo(detalleGrupo.items, m).catch((e) => addToast(e.message, "error"))}
                 onImprimir={() => printCuentaStatement(detalleGrupo.nombre, receivableRows(detalleGrupo.items), "Estado de cuenta por cobrar")}
@@ -26601,7 +26608,8 @@ Motivo (obligatorio):`, ""));
                 })()}
                 disabled={!dashboard.current_cash_register && !pagoHechoPor}
                 disabledMsg="Abre una caja para poder pagar (o elige abajo quién pagó)."
-                onClose={() => { setApDetalleKey(null); setPagoHechoPor(""); setPagoDirectoA(""); reiniciarMedio(); setPagoComentario(""); }}
+                onClose={() => { setApDetalleKey(null); setPagoHechoPor(""); setPagoDirectoA(""); reiniciarMedio(); setPagoComentario(""); setCuentaFecha(hoyLocal()); }}
+                fecha={pagoHechoPor ? undefined : { value: cuentaFecha, onChange: setCuentaFecha }}
                 comentario={{ value: pagoComentario, onChange: setPagoComentario }}
                 onPagarTotal={() => pagarTotalPayableGrupo(detalleGrupo.items).catch((e) => addToast(e.message, "error"))}
                 onAbonar={(m) => abonarPayableGrupo(detalleGrupo.items, m).catch((e) => addToast(e.message, "error"))}
@@ -32744,6 +32752,8 @@ function CuentaDetalleModal(props: {
   medioSinElegir?: boolean;
   /** Aviso bajo el selector de medio (p. ej. la caja de efectivo pasa a mixta). */
   medioNota?: string;
+  /** 📅 Día en que se cobró / pagó (si fue otro día). Solo cuando el dinero entra / sale de mi caja. */
+  fecha?: { value: string; onChange: (v: string) => void };
   /** Por Cobrar: ¿quién recibió el dinero? · Por Pagar: ¿quién pagó? "" = mi caja; otro socio = el dinero entró/salió de
    *  la caja de ese socio y queda la cuenta entre los dos. */
   recibidoPor?: { value: string; onChange: (id: string) => void; opciones: Array<{ id: string; name: string }> };
@@ -32943,6 +32953,17 @@ function CuentaDetalleModal(props: {
         {!props.disabled && faltaQuien && <small style={{ display: "block", color: "#b45309", fontWeight: 600, marginTop: 4 }}>{props.color === "cobrar" ? "Elige quién recibió el dinero." : "Elige quién pagó."}</small>}
         {props.medio && !props.disabled && props.medioSinElegir && <small style={{ display: "block", color: "#b45309", fontWeight: 600, marginTop: 4 }}>Elige primero cómo pagó (efectivo o transferencia).</small>}
         {props.medioNota && !props.disabled && <small className="muted" style={{ display: "block", marginTop: 4 }}>{props.medioNota}</small>}
+        {props.fecha && !props.disabled && (() => {
+          const hoy = hoyLocal(); const otro = props.fecha.value !== hoy;
+          return (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10, fontSize: 13 }}>
+              <span>📅 {props.color === "cobrar" ? "¿Qué día pagó?" : "¿Qué día se pagó?"} {otro && <b style={{ color: "#b45309" }}>· otro día</b>}</span>
+              <input type="date" value={props.fecha.value} max={hoy} onChange={(e) => props.fecha!.onChange(e.target.value || hoy)}
+                style={{ width: "auto", ...(otro ? { borderColor: "#d97706", boxShadow: "0 0 0 2px #fde68a" } : {}) }} />
+              {otro && <button type="button" className="vdTarifaLink" onClick={() => props.fecha!.onChange(hoy)}>volver a hoy</button>}
+            </label>
+          );
+        })()}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
           {marcadas.length > 0 && props.onPagarSeleccion ? (
             <button type="button" className="primary" disabled={bloqueado} onClick={() => { props.onPagarSeleccion!(marcadas); setMarcadas([]); }} style={{ fontWeight: 700 }}>

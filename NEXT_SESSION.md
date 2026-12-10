@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🧾 Caja pareja: lo que se puede en un lado se puede en todos — PUBLICADO
+- Revisión de las formas de anotar ingresos/egresos. Arreglado: 📅 fecha de otro día en cobros de cuentas (Por Cobrar y hoja; `POST /receivable/pay-group` acepta `fecha`, solo si entra a esta caja) y en pagos de Por Pagar (`pay-group` ya la aceptaba; el modal `CuentaDetalleModal` tiene prop `fecha`); la hoja de siempre ya no bloquea cobro/pago con otra fecha; «👤 Lo pagó una persona de su plata» también en la Hoja del día (CajaDia, pago `PERSONA` → CREDITO con proveedor = Quién, sin_gaveta «credito»).
+- Quedan sin fecha propia (siguen con la de hoy): Abono por pilada, Cuentas entre socios, Traslado efectivo↔banco y cobro «lo recibió otro socio».
+
 ## ▶ 10/12 · 🧺 Plata para comprar sacos sin saber cuáles (fondo a rendir) — PUBLICADO
 - F3 con categoría de sacos + «☑️ Rendir cuentas»: no pide la lista; sale como fondo con monto/responsable. Al «💸 Liquidar» el fondo aparece «🧺 ¿Qué sacos trajo?» (tipo, cantidad, precio); `/cash/movements/:id/liquidar` acepta `sacos[]` y los entra al inventario enlazados al egreso (registrarEntradaSacosDesdeCaja; anular el fondo los revierte). Probado en la copia: +30 sacos, vuelto $2.
 

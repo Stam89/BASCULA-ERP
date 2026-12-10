@@ -7,7 +7,7 @@ import { cuenta, norm, pals, buscarPersona, type Bloque, type CtxLector, type Cu
 // palabras simples; `guardarRenglon` llama al flujo que le toca con la cabecera del renglón (el servidor lo enlaza y lo fecha).
 
 export type Flujo = "venta" | "cobro" | "fomento" | "fomento_dev" | "banco" | "agricultor" | "pago" | "nomina" | "maquina" | "socio" | "fondo" | "transporte" | "operador" | "otro" | "pregunta";
-export type Pago = "" | "BANCO" | "CREDITO" | "FIADO" | `SOCIO:${string}`;
+export type Pago = "" | "BANCO" | "CREDITO" | "PERSONA" | "FIADO" | `SOCIO:${string}`;
 export type Borrador = {
   q: string; d: string; m: string; pago: Pago; flujo?: Flujo; personaId?: string; cuentaIds?: string[]; socioId?: string; maquinaId?: string; clase?: string; activoId?: string;
   catTransporte?: string; operador?: string; categoria?: string; fechaTrabajo?: string;
@@ -209,8 +209,10 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
       if (!c) { p.categoria = undefined; falta("Elige la categoría."); } else chip(c.nombre);
       if (p.categoria === "PAGO_MANO_OBRA") chip("no marca como pagado lo pendiente en Nómina", "av");
       p.pagos.push(...banco);
-      if (bloque === "EGRESO") p.pagos.push({ v: "CREDITO", t: "📝 A crédito: queda debiendo" }, ...ctx.socios.filter((s) => s.id !== a.matriz.id).map((s) => ({ v: `SOCIO:${s.id}` as Pago, t: `🤝 Lo pagó ${s.name}` })));
+      // 👤 «Lo pagó una persona de su plata» (dueño 2026-12-10): igual que en Compra / Gasto y la hoja de siempre.
+      if (bloque === "EGRESO") p.pagos.push({ v: "CREDITO", t: "📝 A crédito: queda debiendo" }, { v: "PERSONA", t: "👤 Lo pagó una persona de su plata (se le devuelve)" }, ...ctx.socios.filter((s) => s.id !== a.matriz.id).map((s) => ({ v: `SOCIO:${s.id}` as Pago, t: `🤝 Lo pagó ${s.name}` })));
       if (b.pago === "CREDITO" && b.q.trim().length < 2) falta("Escribe a quién se le queda debiendo.");
+      if (b.pago === "PERSONA") { if (b.q.trim().length < 2) falta("Escribe en «Quién» la persona que lo pagó de su plata."); else chip(`👤 se le devuelve a ${b.q.trim().toUpperCase()}: queda en Por Pagar`, "cu"); }
       break;
     }
     default:
@@ -227,7 +229,7 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
   return p;
 }
 
-const sinGaveta = (p: Plan): string => (p.pago === "BANCO" ? "banco" : p.pago === "CREDITO" ? "credito" : p.pago === "FIADO" ? "cuenta" : p.pago.startsWith("SOCIO:") ? "socio" : "");
+const sinGaveta = (p: Plan): string => (p.pago === "BANCO" ? "banco" : p.pago === "CREDITO" || p.pago === "PERSONA" ? "credito" : p.pago === "FIADO" ? "cuenta" : p.pago.startsWith("SOCIO:") ? "socio" : "");
 
 export async function guardarRenglon({ id, fecha, bloque, b, plan, apoyo }: { id: string; fecha: string; bloque: Bloque; b: Borrador; plan: Plan; apoyo: ApoyoDia }): Promise<void> {
   const { ctx, caja, matriz } = apoyo;
@@ -295,6 +297,7 @@ export async function guardarRenglon({ id, fecha, bloque, b, plan, apoyo }: { id
     case "socio": await movimiento({ por_cuenta_de: plan.socioId }); return;
     case "fondo": await movimiento({ es_fondo: true, responsable: (q || plan.reportar || "").slice(0, 120) }); return;
     case "otro":
+      if (plan.pago === "PERSONA") { await movimiento({ modalidad_pago: "CREDITO", proveedor_nombre: q, description: `${descripcion} · lo pagó de su plata · se le devuelve`.slice(0, 500) }); return; }
       await movimiento({ pagado_por: plan.pago.startsWith("SOCIO:") ? plan.pago.slice(6) : undefined, modalidad_pago: plan.pago === "CREDITO" ? "CREDITO" : undefined, proveedor_nombre: plan.pago === "CREDITO" ? q : undefined });
       return;
     default: throw new Error("Elige qué es antes de guardar.");
