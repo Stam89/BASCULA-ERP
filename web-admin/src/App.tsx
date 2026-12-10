@@ -32509,9 +32509,13 @@ function CuentaDetalleModal(props: {
   const [monto, setMonto] = React.useState(String(saldoTotal.enReal()));
   const [marcadas, setMarcadas] = React.useState<string[]>([]);
   // 📒 Vista: historial completo (kardex) o solo las cuentas con saldo (para marcar cuáles pagar).
-  const [vista, setVista] = React.useState<"historial" | "pendientes">(props.kardex ? "historial" : "pendientes");
+  // Dueño 2026-12-09: el historial largo va en su propia ventana para que abonar no se haga extenso ni confuso;
+  // al abrir la cuenta se ve lo que debe y el abono.
+  const vista = "pendientes" as "historial" | "pendientes";
+  const [verHistorial, setVerHistorial] = React.useState(false);
   const abonoRef = React.useRef<HTMLDivElement | null>(null);
   const abrirAbono = () => {
+    setVerHistorial(false);
     setMonto(String(saldoTotal.enReal()));
     setModoAbono(true);
     window.setTimeout(() => abonoRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
@@ -32536,14 +32540,21 @@ function CuentaDetalleModal(props: {
         </div>
 
         {props.kardex && (
-          <div className="ec__vistas" role="tablist">
-            <button type="button" role="tab" aria-selected={vista === "historial"} className={vista === "historial" ? "is-on" : ""} onClick={() => setVista("historial")}>📒 Estado de cuenta (historial)</button>
-            <button type="button" role="tab" aria-selected={vista === "pendientes"} className={vista === "pendientes" ? "is-on" : ""} onClick={() => setVista("pendientes")}>
-              💳 Con saldo ({props.rows.filter((r) => r.saldo > 0.001).length}){conCasillas ? " · elegir cuáles pagar" : ""}
-            </button>
+          <button type="button" className="btnSecondary ec__verHistorial" onClick={() => setVerHistorial(true)}>
+            📒 Ver estado de cuenta (todo el historial)
+          </button>
+        )}
+        {props.kardex && verHistorial && (
+          <div className="modalOverlay" onClick={() => setVerHistorial(false)}>
+            <div className="modalCard" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 1040, width: "100%", maxHeight: "92vh", overflow: "auto" }}>
+              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+                <div><h3 style={{ margin: 0, fontSize: 20 }}>📒 {props.nombre}</h3><p className="muted" style={{ margin: "2px 0 0" }}>Estado de cuenta · saldo {money(saldoTotal)}</p></div>
+                <button type="button" onClick={() => setVerHistorial(false)} style={{ fontSize: 18, lineHeight: 1, padding: "2px 8px" }}>✕</button>
+              </div>
+              {props.kardex(abrirAbono)}
+            </div>
           </div>
         )}
-        {props.kardex && vista === "historial" && props.kardex(abrirAbono)}
         {vista === "pendientes" && (
         <div style={{ overflowX: "auto", marginTop: 12 }}>
           <table className="cajaTable" style={{ width: "100%" }}>
