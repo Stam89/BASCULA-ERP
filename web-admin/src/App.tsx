@@ -16230,11 +16230,6 @@ Motivo (obligatorio):`, ""));
                   <span>🛒 Venta al detalle · caja de <b>{matrizName || "la Matriz"}</b></span>
                   <small>La plata entra a la caja abierta. Entrégala al cajero.</small>
                 </div>
-                {dashboard.current_cash_register?.tipo === "MIXTO" && (
-                  <div className="cj-card" style={{ padding: "10px 14px", marginBottom: 10 }}>
-                    <MedioPagoSelector value={medioMostrado} onChange={elegirMedio} pregunta="¿El cliente paga en efectivo o por transferencia?" />
-                  </div>
-                )}
                 <VentaDetalleCard
                   productos={productosVentaDetalle()}
                   personas={personasVentaDetalle.length > 0 ? personasVentaDetalle : customers.map((c) => ({
@@ -16249,6 +16244,8 @@ Motivo (obligatorio):`, ""));
                   permitirDespues={esMatrizActiva && sociosDelGasto.length > 0}
                   abiertaEl={dashboard.current_cash_register?.opened_at ?? null}
                   onAviso={(m) => addToast(m, "error")}
+                  medioPago={dashboard.current_cash_register?.tipo === "MIXTO"
+                    ? <MedioPagoSelector value={medioMostrado} onChange={elegirMedio} pregunta="¿Efectivo o transferencia?" /> : undefined}
                   enlaceTarifas={(texto) => <span>{texto}</span>} />
               </>
             )}
@@ -23729,11 +23726,6 @@ Motivo (obligatorio):`, ""));
                 )}
 
                 {/* ── Venta Detalle (por Libra o por QQ) ── */}
-                {cajaSubTab === "venta_detalle" && cajaEsMixta && (
-                  <div className="cj-card" style={{ padding: "10px 14px", marginBottom: 10 }}>
-                    <MedioPagoSelector value={medioMostrado} onChange={elegirMedio} pregunta="¿El cliente paga en efectivo o por transferencia?" />
-                  </div>
-                )}
                 {/* «¿De quién es el arroz?» y «¿Cómo paga?» van al final de la tarjeta (VentaDetalleCard). */}
                 {cajaSubTab === "venta_detalle" && (
                   <div className="vdVistas" role="tablist">
@@ -23783,6 +23775,7 @@ Motivo (obligatorio):`, ""));
                     permitirDespues={esMatrizActiva && sociosDelGasto.length > 0}
                     abiertaEl={dashboard.current_cash_register?.opened_at ?? null}
                     onAviso={(m) => addToast(m, "error")}
+                    medioPago={cajaEsMixta ? <MedioPagoSelector value={medioMostrado} onChange={elegirMedio} pregunta="¿Efectivo o transferencia?" /> : undefined}
                     enlaceTarifas={(texto) => cfgLink("🛒 Tarifas por libra", texto)} />
                 )}
 

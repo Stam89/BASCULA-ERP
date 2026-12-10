@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🛒 Venta detalle: «¿Efectivo o transferencia?» abajo — PUBLICADO
+- Prop `medioPago` de VentaDetalleCard: el MedioPagoSelector (cajas mixtas) va dentro de «¿Cómo paga?» y solo con «Pagó todo»/«Pagó una parte»; con fiado, cuenta o fomento no aparece. Mostrador y Caja.
+
 ## ▶ 09/12 · 🛒 Venta detalle sin los cuadros de dueño y embarque — PUBLICADO
 - Por orden del dueño ya NO se ven «🕒 El arroz se asigna al cierre» ni «🧺 Lo embarca». Por dentro: CEYRO → POR_ASIGNAR; caja de socio → ese socio; ≤ 2 QQ sin estibada, > 2 QQ cuadrilla. El selector de dueño solo aparece si se carga a cuenta/fomento.
 

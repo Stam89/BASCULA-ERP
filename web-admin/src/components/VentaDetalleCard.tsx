@@ -75,7 +75,7 @@ const MODOS: Array<{ modo: ModoVentaDetalle; label: string }> = [
 
 type FormaPago = "todo" | "fiado" | "parte" | "cuenta" | "fomento";
 
-export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, enlaceTarifas, descuentoQqDefecto = DESCUENTO_QQ_DEFECTO, duenos = [], dueno = "", onDueno, duenoPropio = "esta caja", permitirDespues = false, abiertaEl = null }: {
+export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, enlaceTarifas, descuentoQqDefecto = DESCUENTO_QQ_DEFECTO, duenos = [], dueno = "", onDueno, duenoPropio = "esta caja", permitirDespues = false, abiertaEl = null, medioPago }: {
   /** Apertura de la caja abierta: la venta no puede ser de antes de ese día. */
   abiertaEl?: string | null;
   /** «¿De quién es el arroz?» (caja de la Matriz): socios cuyo arroz se puede vender aquí. Vacío = no se pregunta. */
@@ -97,6 +97,9 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   onAviso: (mensaje: string) => void;
   /** Enlace a Configuración → Tarifas por libra (null si el usuario no tiene acceso). */
   enlaceTarifas: (texto: string) => ReactNode;
+  /** 💵/🏦 ¿Efectivo o transferencia? (cajas mixtas). Dueño 2026-12-09: va abajo, en «¿Cómo paga?», y solo cuando entra plata
+   *  (no en fiado, a su cuenta ni a su fomento). */
+  medioPago?: ReactNode;
 }) {
   const [modo, setModo] = useState<ModoVentaDetalle>("DOLARES");
   const [productId, setProductId] = useState("");
@@ -584,6 +587,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             <input type="number" inputMode="decimal" min="0" step="0.01" value={pagadoTxt} placeholder="0.00" onChange={(e) => setPagadoTxt(e.target.value)} />
           </label>
         )}
+        {medioPago && (formaPago === "todo" || formaPago === "parte") && <div style={{ marginTop: 8 }}>{medioPago}</div>}
         {(formaPago === "todo" || formaPago === "parte") && (() => {
           const totalVenta = Math.round(([...lineas.map((l) => l.total), calculo && hayCantidad ? calculo.total : 0]).reduce((s, x) => s + x, 0) * 100) / 100;
           const cobra = formaPago === "parte" ? Math.max(0, Math.min(Number(pagadoTxt) || 0, totalVenta)) : totalVenta;
