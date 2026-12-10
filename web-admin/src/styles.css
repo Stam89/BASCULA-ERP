@@ -7666,3 +7666,7 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 }
 .mz__tabla td .mz__ico.btnGhost { border: 1px solid var(--c-border); }
 .ec__verHistorial { display: block; width: 100%; margin: 12px 0 0; padding: 10px; font-weight: 600; }
+.cdResumen { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--c-border, #cbd5e1); border-radius: 12px; }
+.cdResumen__saldo { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.cdResumen__saldo strong { font-size: 22px; }
+.cdResumen__marcadas { color: var(--c-brand); font-weight: 600; }

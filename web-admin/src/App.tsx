@@ -32513,6 +32513,7 @@ function CuentaDetalleModal(props: {
   // al abrir la cuenta se ve lo que debe y el abono.
   const vista = "pendientes" as "historial" | "pendientes";
   const [verHistorial, setVerHistorial] = React.useState(false);
+  const [verCuentas, setVerCuentas] = React.useState(false);
   const abonoRef = React.useRef<HTMLDivElement | null>(null);
   const abrirAbono = () => {
     setVerHistorial(false);
@@ -32555,7 +32556,28 @@ function CuentaDetalleModal(props: {
             </div>
           </div>
         )}
-        {vista === "pendientes" && (
+        {vista === "pendientes" && (() => {
+          // Dueño 2026-12-09: las tarjetas de cada cuenta también van en su ventana; a la vista solo el saldo y el abono.
+          const conSaldo = props.rows.filter((r) => r.saldo > 0.001).length;
+          return (
+            <div className="cdResumen">
+              <div className="cdResumen__saldo"><small>Saldo total · {conSaldo} cuenta{conSaldo === 1 ? "" : "s"} con saldo</small><strong style={{ color: barColor }}>{money(saldoTotal)}</strong></div>
+              {props.rows.length > 0 && (
+                <button type="button" className="btnSecondary" onClick={() => setVerCuentas(true)}>
+                  💳 Ver {props.rows.length === 1 ? "la cuenta" : `las ${props.rows.length} cuentas`}{conCasillas ? " · elegir cuáles pagar" : ""}
+                </button>
+              )}
+              {marcadas.length > 0 && <small className="cdResumen__marcadas">☑️ {marcadas.length} marcada{marcadas.length === 1 ? "" : "s"} · {money(totalMarcado)}</small>}
+            </div>
+          );
+        })()}
+        {vista === "pendientes" && verCuentas && (
+        <div className="modalOverlay" onClick={() => setVerCuentas(false)}>
+        <div className="modalCard" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 900, width: "100%", maxHeight: "92vh", overflow: "auto" }}>
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+            <div><h3 style={{ margin: 0, fontSize: 20 }}>💳 {props.nombre}</h3><p className="muted" style={{ margin: "2px 0 0" }}>Cuentas con saldo · {money(saldoTotal)}</p></div>
+            <button type="button" onClick={() => setVerCuentas(false)} style={{ fontSize: 18, lineHeight: 1, padding: "2px 8px" }}>✕</button>
+          </div>
         <div style={{ overflowX: "auto", marginTop: 12 }}>
           <table className="cajaTable" style={{ width: "100%" }}>
             <thead><tr>{conCasillas && <th title="Marca para pagar solo esas">☑️</th>}<th>Fecha</th><th>Concepto</th><th className="num">Monto</th><th className="num">Abonos</th><th className="num">Saldo</th></tr></thead>
@@ -32577,6 +32599,11 @@ function CuentaDetalleModal(props: {
             </tbody>
             <tfoot><tr style={{ fontWeight: 800 }}><td colSpan={conCasillas ? 5 : 4}>SALDO TOTAL</td><td className="num" style={{ color: barColor }}>{money(saldoTotal)}</td></tr></tfoot>
           </table>
+        </div>
+          <button type="button" className="primary" style={{ width: "100%", marginTop: 12 }} onClick={() => setVerCuentas(false)}>
+            {marcadas.length > 0 ? `✓ Listo · ${marcadas.length} marcada${marcadas.length === 1 ? "" : "s"} (${money(totalMarcado)})` : "✓ Listo"}
+          </button>
+        </div>
         </div>
         )}
         {props.extra}

@@ -3,7 +3,7 @@
 Actualizado: 2026-12-09
 
 ## ▶ 09/12 · 📒 Estado de cuenta en su propia ventana — PUBLICADO
-- Dueño (celular): el historial largo hacía extenso y confuso registrar un abono. `CuentaDetalleModal` (Por Cobrar y Por Pagar) abre ya en lo que debe + abono; «📒 Ver estado de cuenta (todo el historial)» abre el kardex en una ventana encima; «− Registrar abono» desde ahí la cierra y salta al abono.
+- Dueño (celular): el historial largo hacía extenso y confuso registrar un abono. Las tarjetas de cada cuenta con saldo también: a la vista solo «Saldo total · N cuentas» + «💳 Ver las N cuentas» (ventana; ahí se marcan cuáles pagar y «✓ Listo»). `CuentaDetalleModal` (Por Cobrar y Por Pagar) abre ya en lo que debe + abono; «📒 Ver estado de cuenta (todo el historial)» abre el kardex en una ventana encima; «− Registrar abono» desde ahí la cierra y salta al abono.
 
 ## ▶ 09/12 · 🧾 Caja egreso: tipos en ventana + «Obra civil» ya no es el cajón — PUBLICADO (migración 20261173)
 - Análisis real (desde 15/10): en «Obra civil / Gastos generales» solo había generador $20, cipermetrina $10, cinta+amarras $10 y foco $3 (+4 anticipos anulados). Ninguno era obra. Causa: era el cajón por defecto de la hoja.
