@@ -22582,6 +22582,7 @@ Motivo (obligatorio):`, ""));
                           <CorregirIngreso
                             item={corregirIngreso}
                             personas={personasVentaDetalle}
+                            cajaMixta={dashboard.current_cash_register?.tipo === "MIXTO"}
                             otrasCajas={accionistas.filter((a) => a.id !== activeAccionistaId && !/TRANSPORTE/i.test(a.name)).map((a) => ({ id: a.id, name: a.name }))}
                             onCerrar={() => setCorregirIngreso(null)}
                             onListo={async (mensaje, tipo) => {

@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { apiPost } from "../api";
-import { money } from "../format";
+import { categoryLabel, money } from "../format";
 import type { HojaMov } from "./CajaHoja";
 import type { PersonaVentaDetalle } from "./VentaDetalleCard";
 import type { VentaSinCaja } from "./ventaSinCaja";
@@ -14,6 +14,14 @@ import { normalizarNombre, parecidos } from "./nombresParecidos";
 
 export type ACorregir = { tipo: "mov"; mov: HojaMov } | { tipo: "venta"; venta: VentaSinCaja };
 
+// Gastos que se pasan de carpeta sin tocar nada más (igual que TIPOS_EGRESO_CORREGIBLES del servidor).
+const TIPOS_EGRESO = [
+  "GASTO_OPERATIVO", "GASTOS_VARIOS", "GASTO_NO_DEDUCIBLE", "GASTO_OFICINA", "GASTOS_ADMINISTRATIVOS", "OBRA_CIVIL",
+  "ALIMENTACION", "COCINERA", "GUARDIANIA", "SERVICIOS_BASICOS", "GASOLINA", "GASOLINA_MONTACARGA", "DIESEL", "GAS",
+  "VEHICULO_GERENCIA", "GASTOS_FIAT", "CUADRILLA_GUAYAQUIL"
+];
+const PASOS_DE_BANCO = new Set(["TRASPASO_INTERNO", "RETIRO_BANCO", "DEPOSITO_BANCO"]);
+
 const normal = normalizarNombre;
 
 /** El cliente que nombra el texto de una venta detalle: «Venta detalle 0.11 · LENI (fiado)» → LENI. Lógica pura. */
@@ -25,11 +33,13 @@ export function clienteDelTexto(texto: string | null | undefined): string | null
   return nombre.length >= 2 ? nombre : null;
 }
 
-export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onListo }: {
+export function CorregirIngreso({ item, personas, otrasCajas = [], cajaMixta = false, onCerrar, onListo }: {
   item: ACorregir;
   personas: PersonaVentaDetalle[];
   /** 💵 Las otras cajas (socios) que pudieron recibir la plata de una venta de contado (2026-12-10). */
   otrasCajas?: Array<{ id: string; name: string }>;
+  /** La caja lleva gaveta y banco: se puede pasar un movimiento de 💵 a 🏦 o al revés. */
+  cajaMixta?: boolean;
   onCerrar: () => void;
   /** Se guardó algo: refrescar la hoja y avisar. `tipo` warn = se guardó solo una parte. */
   onListo: (mensaje: string, tipo: "success" | "warn") => void;
@@ -52,8 +62,16 @@ export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onL
   const esIngreso = !mov || mov.movement === "INCOME";
   const [guardando, setGuardando] = useState(false);
   // 💵 La plata la recibió otra caja: el ingreso pasa allá y queda la deuda entre los dos socios.
-  const puedeOtraCaja = !!mov && cobroVenta && mov.category === "VENTA" && otrasCajas.length > 0;
+  const puedeOtraCaja = !!mov && cobroVenta && (mov.category === "VENTA" || mov.category === "COBRO_POR_SOCIO") && otrasCajas.length > 0;
   const [otraCaja, setOtraCaja] = useState("");
+  // ✏️ Más correcciones (2026-12-10): 💵/🏦 de cualquier movimiento, tipo de un gasto y valor de una venta «decidir después».
+  const puedeMedio = !!mov && cajaMixta && !cobroVenta && !PASOS_DE_BANCO.has(mov.category)
+    && !["traspaso_interno", "pagado_con_banco"].includes(String(mov.reference_type)) && !mov.es_fondo;
+  const [medioMov, setMedioMov] = useState<"EFECTIVO" | "BANCO">(medioAntes);
+  const puedeTipo = !!mov && mov.movement === "EXPENSE" && !mov.reference_type && !mov.es_fondo && TIPOS_EGRESO.includes(mov.category);
+  const [tipo, setTipo] = useState(mov?.category ?? "");
+  const [sub, setSub] = useState(mov?.subcategoria ?? "");
+  const porAsignar = !!mov && mov.movement === "INCOME" && mov.reference_type === "venta_detalle_por_asignar";
   const [error, setError] = useState("");
   const persona = personas.find((p) => normal(p.full_name) === normal(cliente)) ?? null;
   const similares = useMemo(() => (persona ? [] : parecidos(cliente, personas)), [cliente, persona, personas]);
@@ -84,8 +102,13 @@ export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onL
     if (cambios.descripcion !== undefined && cambios.descripcion.length < 2) { setError("Escribe el detalle."); return; }
     const cambiaVenta = venta2.monto !== undefined || venta2.medio !== undefined;
     const cambiaFecha = !!mov && !!fecha && fecha !== fechaAntes;
+    const cambiaMedioMov = puedeMedio && medioMov !== medioAntes;
+    const cambiaTipo = puedeTipo && (tipo !== mov?.category || sub.trim() !== (mov?.subcategoria ?? "").trim());
+    const nAsignar = Number(monto.replace(",", "."));
+    const cambiaPorAsignar = porAsignar && Number.isFinite(nAsignar) && Math.abs(nAsignar - Number(mov?.amount ?? 0)) >= 0.005;
+    if (porAsignar && !(nAsignar > 0)) { setError("El valor tiene que ser mayor que cero. Si la venta no va, anúlala."); return; }
     if (otraCaja && cambiaVenta) { setError("Primero pasa la plata a la otra caja; el valor o la forma de pago se corrigen después en esa caja."); return; }
-    if (!otraCaja && !cambiaCliente && !cambiaVenta && !cambiaFecha && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
+    if (!otraCaja && !cambiaMedioMov && !cambiaTipo && !cambiaPorAsignar && !cambiaCliente && !cambiaVenta && !cambiaFecha && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
     setGuardando(true);
     const hecho: string[] = [];
     try {
@@ -117,6 +140,18 @@ export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onL
         const r = await apiPost<{ antes: string; ahora: string; otras_cajas: string[] }>(`/cash/movements/${mov.id}/fecha`, { fecha });
         const f = (x: string) => x.split("-").reverse().join("/");
         hecho.push(`fecha ${f(r.antes)} → ${f(r.ahora)}${r.otras_cajas.length ? ` (también en la caja de ${r.otras_cajas.join(", ")})` : ""}`);
+      }
+      if (mov && cambiaMedioMov) {
+        await apiPost(`/cash/movements/${mov.id}/medio`, { medio: medioMov });
+        hecho.push(medioMov === "BANCO" ? "💵 → 🏦 banco" : "🏦 → 💵 efectivo");
+      }
+      if (mov && cambiaTipo) {
+        await apiPost(`/cash/movements/${mov.id}/tipo`, { categoria: tipo, subcategoria: sub.trim() || null });
+        hecho.push(`tipo ${categoryLabel(mov.category)} → ${categoryLabel(tipo)}${sub.trim() ? ` (${sub.trim()})` : ""}`);
+      }
+      if (mov && cambiaPorAsignar) {
+        await apiPost(`/cash/movements/${mov.id}/valor-por-asignar`, { monto: Math.round(nAsignar * 100) / 100 });
+        hecho.push(`valor ${money(Number(mov.amount))} → ${money(nAsignar)}`);
       }
       // Al final: el ingreso se va de esta caja.
       if (mov && otraCaja) {
@@ -204,11 +239,40 @@ export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onL
             </div>
           </>
         )}
+        {puedeTipo && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <label style={{ flex: "1 1 180px" }}>
+              <span>🗂️ Tipo de egreso</span>
+              <select value={tipo} onChange={(e) => setTipo(e.target.value)}>
+                {TIPOS_EGRESO.map((t) => <option key={t} value={t}>{categoryLabel(t)}</option>)}
+              </select>
+            </label>
+            <label style={{ flex: "1 1 140px" }}>
+              <span>Sub (opcional)</span>
+              <input value={sub} maxLength={120} placeholder="Ej.: Materiales varios" onChange={(e) => setSub(e.target.value)} />
+            </label>
+          </div>
+        )}
+        {puedeMedio && (
+          <div>
+            <span>¿Salió/entró por?</span>
+            <div className="buttonRow" style={{ marginTop: 4 }}>
+              <button type="button" className={medioMov === "EFECTIVO" ? "primary" : ""} onClick={() => setMedioMov("EFECTIVO")}>💵 Efectivo</button>
+              <button type="button" className={medioMov === "BANCO" ? "primary" : ""} onClick={() => setMedioMov("BANCO")}>🏦 Banco</button>
+            </div>
+          </div>
+        )}
+        {porAsignar && (
+          <label>
+            <span>💵 Valor de la venta <small className="muted" style={{ fontWeight: 400 }}>(todavía sin asignar; solo con la caja abierta)</small></span>
+            <input name="valor" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} />
+          </label>
+        )}
         {puedeOtraCaja && (
           <label>
             <span>💵 ¿Quién recibió la plata? <small className="muted" style={{ fontWeight: 400 }}>(si la cobró otra caja: el arroz sigue siendo de este socio)</small></span>
             <select value={otraCaja} onChange={(e) => setOtraCaja(e.target.value)}>
-              <option value="">Esta caja (está bien)</option>
+              <option value="">{mov?.category === "COBRO_POR_SOCIO" ? "Esta caja (está bien: se le debe al dueño)" : "Esta caja (está bien)"}</option>
               {otrasCajas.map((c) => <option key={c.id} value={c.id}>La recibió {c.name}</option>)}
             </select>
           </label>
@@ -216,10 +280,12 @@ export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onL
         {puedeOtraCaja && otraCaja && (
           <p className="vdCard__aviso" style={{ marginTop: 0 }}>
             💵 Los {money(Number(mov?.amount ?? 0))} salen de esta caja y entran a la de {otrasCajas.find((c) => c.id === otraCaja)?.name}.
-            La venta sigue siendo de este socio y <b>{otrasCajas.find((c) => c.id === otraCaja)?.name} se lo debe</b> (Por Cobrar / Por Pagar). No se anula nada.
+            {mov?.category === "COBRO_POR_SOCIO"
+              ? <>Si es el dueño del arroz, la venta pasa a su caja como suya y <b>ya no se le debe nada</b>. No se anula nada.</>
+              : <>La venta sigue siendo de este socio y <b>{otrasCajas.find((c) => c.id === otraCaja)?.name} se lo debe</b> (Por Cobrar / Por Pagar). No se anula nada.</>}
           </p>
         )}
-        {mov && !montoEditable && !cobroVenta && (
+        {mov && !montoEditable && !cobroVenta && !porAsignar && (
           <p className="muted" style={{ fontSize: 12 }}>El monto de una venta, un cobro, un pago o una compra no se cambia aquí: si está mal, anúlalo y hazlo de nuevo.</p>
         )}
         {error && <p className="vdCard__aviso" role="alert">{error}</p>}

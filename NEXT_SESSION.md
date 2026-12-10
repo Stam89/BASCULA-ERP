@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · ✏️ Corregir con más opciones (sin anular) — PUBLICADO
+Salieron de las anulaciones del último mes (services/corregir-mas.ts + cobro-otra-caja.ts; todas con clave). En la ventana solo aparece lo que sirve para ese movimiento:
+- 💵/🏦 de cualquier movimiento en caja MIXTA (`POST /cash/movements/:id/medio`); no en pasos gaveta↔banco, fondos ni con movimientos enlazados; si viene de la Hoja del día ajusta `caja_renglones.sin_gaveta`.
+- 🗂️ Tipo de egreso + sub de un gasto suelto (`/tipo`), solo entre carpetas de gasto (TIPOS_EGRESO_CORREGIBLES) y del mes en curso.
+- Valor de una venta «Decidir después» sin asignar (`/valor-por-asignar`): cambia total, precio/QQ y el cobro.
+- «La cobró el dueño»: un COBRO_POR_SOCIO pasa a la caja del dueño del arroz como VENTA suya, se cancelan la CxC/CxP del cobro (si no se tocaron) y la venta se sigue viendo sin plata en la hoja que la anotó (caja_origen_id, venta_a_cuenta DUENO).
+
 ## ▶ 10/12 · 💵 «La plata la recibió otra caja» + 📂 barra fija — PUBLICADO
 - ✏️ Corregir el cobro de una venta detalle de contado (categoría VENTA) → «💵 ¿Quién recibió la plata?»: `POST /cash/movements/:id/la-cobro-otra-caja {accionista_id}` (services/cobro-otra-caja.ts, con clave). El ingreso pasa a la caja abierta del otro socio como COBRO_POR_SOCIO, la venta queda del dueño sin caja, y se crean CxC del dueño + CxP del otro (`cobro_por_socio`), igual que cuando CEYRO cobra arroz de un socio. Solo cobro de una sola vez y las dos cajas abiertas.
 - Caso real: venta 0.11 de $20 del 10/12 en la caja de STALYN que cobró CEYRO — el dueño la corrige él con el botón (no se tocó).

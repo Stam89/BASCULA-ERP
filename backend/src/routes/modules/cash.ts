@@ -30,6 +30,7 @@ import { anularDescuentoPrestamo, consultarPrestamo, descontarPrestamo, exigirFo
 import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { corregirIngresoDeCaja } from "../../services/corregir-ingreso.js";
 import { moverCobroAOtraCaja } from "../../services/cobro-otra-caja.js";
+import { cambiarMedioDeMovimiento, cambiarTipoDeEgreso, corregirValorPorAsignar, TIPOS_EGRESO_CORREGIBLES } from "../../services/corregir-mas.js";
 import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
 import { corregirCobroDeVenta } from "../../services/corregir-venta-caja.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
@@ -1173,6 +1174,35 @@ cashRouter.post("/movements/:id/la-cobro-otra-caja", requirePermiso("ANULAR"), a
     movId: String(req.params.id), accionistaId: auth.accionistaId, destinoAccionistaId: body.accionista_id, userId: auth.user?.id ?? null
   }));
   res.locals.auditResumen = `💵 La venta ${out.venta ?? ""} (${out.descripcion}) por ${dinero(out.monto)} la cobró ${out.a}: pasó de la caja de ${out.de} a la de ${out.a} y ${out.a} se lo debe`;
+  res.json(out);
+}));
+
+// ✏️ Más correcciones sin anular (dueño 2026-12-10). Ver services/corregir-mas.ts.
+cashRouter.post("/movements/:id/medio", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({ medio: z.enum(["EFECTIVO", "BANCO"]) }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => cambiarMedioDeMovimiento(client, { id: String(req.params.id), accionistaId: auth.accionistaId, medio: body.medio }));
+  const n = (x: string) => (x === "BANCO" ? "🏦 banco" : "💵 efectivo");
+  res.locals.auditResumen = `✏️ «${out.descripcion ?? ""}» ${dinero(out.monto)}: ${n(out.antes)} → ${n(out.ahora)}`;
+  res.json(out);
+}));
+
+cashRouter.post("/movements/:id/tipo", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    categoria: z.enum(TIPOS_EGRESO_CORREGIBLES),
+    subcategoria: z.string().trim().max(120).nullable().optional()
+  }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => cambiarTipoDeEgreso(client, { id: String(req.params.id), accionistaId: auth.accionistaId, categoria: body.categoria, subcategoria: body.subcategoria }));
+  res.locals.auditResumen = `✏️ Tipo de egreso ${dinero(out.monto)}: ${out.antes}${out.sub_antes ? ` (${out.sub_antes})` : ""} → ${out.ahora}${out.sub_ahora ? ` (${out.sub_ahora})` : ""}`;
+  res.json(out);
+}));
+
+cashRouter.post("/movements/:id/valor-por-asignar", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({ monto: z.number().positive().max(100000000) }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => corregirValorPorAsignar(client, { id: String(req.params.id), accionistaId: auth.accionistaId, monto: body.monto }));
+  res.locals.auditResumen = `✏️ Valor de venta «decidir después»: ${dinero(out.antes)} → ${dinero(out.ahora)}`;
   res.json(out);
 }));
 
