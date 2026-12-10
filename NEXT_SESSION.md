@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🧾 Caja egreso: tipos en ventana + «Obra civil» ya no es el cajón — PUBLICADO (migración 20261173)
+- Análisis real (desde 15/10): en «Obra civil / Gastos generales» solo había generador $20, cipermetrina $10, cinta+amarras $10 y foco $3 (+4 anticipos anulados). Ninguno era obra. Causa: era el cajón por defecto de la hoja.
+- `GASTO_OPERATIVO` se llama ahora «Gastos generales (otros)»; nueva `OBRA_CIVIL` «Obra civil (construcción)» al mismo rubro del Resultado mensual. Subcategorías: fuera Diésel/Anticipo por cáscara/Mano de obra de generales; nuevas Materiales varios, Fumigación bodega y 3 de obra.
+- Formulario completo · egreso: 22 botones agrupados (Planta, Personal y comida, Arroz y compras, Vehículos y fletes, Obra y otros); a la vista solo los 6 más usados en ese equipo (localStorage `bascula-erp:caja-atajos-uso`) + «▦ Todos los tipos» abre la ventana. Nuevos: Generador (GASOLINA), Gas, Luz/internet, Reparación, Materiales, Fumigación bodega, Sacos, Anticipo al personal (abre el de Por Cobrar), Obra civil, Varios, Otros generales.
+- Hoja: generador→GASOLINA; cemento/bloques/arena/albañil→OBRA_CIVIL; fumigación/cipermetrina→generales (bodega); resma/útiles/oficina→Gastos No Deducible; cinta/amarras/focos→generales; «oficina» ya no fuerza categoría (lo que no reconoce lo pregunta).
+- NO se reclasificaron los 4 gastos viejos: solo con orden del dueño y respaldo.
+
 ## ▶ 09/12 · 🌱 Venta detalle al fomento también «asignar después» — PUBLICADO (migración 20261172)
 - Dueño: desde CEYRO la venta va a «asignar después» aunque sea a un fomentado. `por_asignar` + `a_cuenta: FOMENTO` ya se acepta (agricultor sigue pidiendo dueño). Al vender: una `fomento_entregas` por producto (helper `buscarOAbrirFomento`, sacado de ventaDetalleACuenta) y la fila por asignar guarda `fomento_id`/`fomento_entrega_id`; sin plata. Al asignar: venta del dueño (sale de su inventario) y, si el fomento es de otro socio, par compra_producto_socio. Anular quita la entrega. En la hoja: tipo POR_ASIGNAR_FO.
 

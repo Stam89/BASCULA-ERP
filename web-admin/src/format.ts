@@ -93,7 +93,9 @@ export function formatPersonName(val: string | null | undefined): string {
 export function categoryLabel(cat: string): string {
   const map: Record<string, string> = {
     ANTICIPO_AGRICULTOR: "Anticipo",
-    GASTO_OPERATIVO: "Gasto operativo",
+    GASTO_OPERATIVO: "Gastos generales",
+    OBRA_CIVIL: "Obra civil",
+    GASOLINA: "Generador",
     GASTO_OFICINA: "Gasto de oficina",
     SERVICIOS_BASICOS: "Servicios básicos",
     PAGO_MANO_OBRA: "Mano de obra",

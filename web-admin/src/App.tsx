@@ -2189,7 +2189,7 @@ function cashCategoryAllowsSubcategory(categoryCode: string, categories: CashCat
 }
 const CATEGORIAS_RUBRO_COSTO = new Set([
   "GAS", "DIESEL", "CUADRILLA_BAJADA", "REPUESTOS", "GUARDIANIA", "COCINERA",
-  "GASTOS_ADMINISTRATIVOS", "ALIMENTACION", "VEHICULO_GERENCIA", "GASOLINA_MONTACARGA", "CUADRILLA_GUAYAQUIL"
+  "GASTOS_ADMINISTRATIVOS", "ALIMENTACION", "VEHICULO_GERENCIA", "GASOLINA_MONTACARGA", "CUADRILLA_GUAYAQUIL", "OBRA_CIVIL", "GASOLINA"
 ]);
 // Movimientos contables que no representan un costo operativo del mes. No
 // necesitan un rubro en Resultado mensual aunque sean egresos de la Matriz.
@@ -3226,6 +3226,17 @@ export function App() {
     try { localStorage.setItem("bascula-erp:caja-recientes", JSON.stringify(n)); } catch { /* sin almacenamiento */ }
     return n;
   });
+  // 🧾 Botones de «¿Qué se pagó?»: cuántas veces se usó cada uno en este equipo (los más usados salen a la vista;
+  // el resto en la ventana «Todos los tipos», pedido del dueño 2026-12-09 para que no se haga extenso).
+  const [cajaAtajosUso, setCajaAtajosUso] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem("bascula-erp:caja-atajos-uso") ?? "{}") ?? {}; } catch { return {}; }
+  });
+  const contarAtajoCaja = (k: string) => setCajaAtajosUso((cur) => {
+    const n = { ...cur, [k]: (cur[k] ?? 0) + 1 };
+    try { localStorage.setItem("bascula-erp:caja-atajos-uso", JSON.stringify(n)); } catch { /* sin almacenamiento */ }
+    return n;
+  });
+  const [cajaTiposModal, setCajaTiposModal] = useState(false);
   // Modal de liquidación de un fondo a rendir cuentas.
   // Liquidar un fondo: gasto real + (solo fondos de «Repuestos») las piezas que se
   // compraron con ese dinero, que entran a bodega.
@@ -22745,24 +22756,41 @@ Motivo (obligatorio):`, ""));
                         ];
                         // ⚡ Atajos de «Salió dinero» (pedido del dueño 2026-10-28): lo que más se paga, en un toque y sin
                         //    pensar en la categoría. Solo salen los que existen para esta caja.
-                        type Atajo = { k: string; t: string; i: string; cat?: string; sub?: string; ir?: "anticipo" | "fomentos"; transporte?: boolean; repuesto?: boolean };
+                        // 🧾 Tipos de pago con un toque, por grupo (dueño 2026-12-09: que no caiga todo en «Obra civil» y que la
+                        // lista no se haga extensa: a la vista solo los más usados; el resto en la ventana «Todos los tipos»).
+                        type Atajo = { k: string; t: string; i: string; g: string; cat?: string; sub?: string; ir?: "anticipo" | "fomentos"; transporte?: boolean; repuesto?: boolean; mant?: boolean; personal?: boolean };
+                        const GRUPOS_ATAJO = ["Planta", "Personal y comida", "Arroz y compras", "Vehículos y fletes", "Obra y otros"];
                         const atajos: Atajo[] = movType !== "EXPENSE" ? [] : ([
-                          { k: "comida", t: "Comida", i: "🍽️", cat: "ALIMENTACION", sub: "Comida" },
-                          { k: "agua", t: "Agua", i: "💧", cat: "ALIMENTACION", sub: "Agua" },
-                          { k: "montacarga", t: "Gasolina montacarga", i: "🛻", cat: "GASOLINA_MONTACARGA", sub: "Gasolina" },
-                          { k: "diesel", t: "Diésel", i: "⛽", cat: "DIESEL" },
-                          { k: "estibada", t: "Estibada", i: "📦", cat: "GASTO_OPERATIVO", sub: "Estibada" },
-                          { k: "limpieza", t: "Limpieza", i: "🧹", cat: "COCINERA", sub: "Limpieza" },
-                          { k: "flete", t: "Flete", i: "🚚", cat: codigosVisibles.has("FLETE") ? "FLETE" : "GASTO_OPERATIVO", sub: "Flete" },
-                          { k: "fiat", t: "Fiat / vehículos", i: "🚗", cat: "GASTOS_FIAT" },
-                          { k: "cascara", t: "Arroz en cáscara", i: "🌾", ir: "anticipo" },
-                          { k: "fomento", t: "Fomento", i: "🌱", ir: "fomentos" },
-                          { k: "transporte", t: "Transporte", i: "🚜", cat: "GASTO_OPERATIVO", transporte: true },
-                          { k: "repuesto", t: "Repuesto", i: "🔩", repuesto: true }
-                        ] as Atajo[]).filter((a) => a.ir ? true : a.repuesto ? mantVisible : a.transporte ? (esMatrizActiva && codigosVisibles.has("GASTO_OPERATIVO")) : codigosVisibles.has(a.cat!));
+                          { k: "comida", t: "Comida", i: "🍽️", g: "Personal y comida", cat: "ALIMENTACION", sub: "Comida" },
+                          { k: "agua", t: "Agua", i: "💧", g: "Personal y comida", cat: "ALIMENTACION", sub: "Agua" },
+                          { k: "limpieza", t: "Limpieza", i: "🧹", g: "Personal y comida", cat: "COCINERA", sub: "Limpieza" },
+                          { k: "estibada", t: "Estibada", i: "📦", g: "Personal y comida", cat: "GASTO_OPERATIVO", sub: "Estibada" },
+                          { k: "anticipo_personal", t: "Anticipo al personal", i: "👷", g: "Personal y comida", personal: true },
+                          { k: "generador", t: "Generador", i: "⚡", g: "Planta", cat: "GASOLINA" },
+                          { k: "diesel", t: "Diésel", i: "⛽", g: "Planta", cat: "DIESEL" },
+                          { k: "montacarga", t: "Gasolina montacarga", i: "🛻", g: "Planta", cat: "GASOLINA_MONTACARGA", sub: "Gasolina" },
+                          { k: "gas", t: "Gas (bombona)", i: "🔥", g: "Planta", cat: "GAS" },
+                          { k: "luz", t: "Luz / internet", i: "💡", g: "Planta", cat: "SERVICIOS_BASICOS" },
+                          { k: "reparacion", t: "Reparación / mantenimiento", i: "🔧", g: "Planta", mant: true },
+                          { k: "repuesto", t: "Repuesto", i: "🔩", g: "Planta", repuesto: true },
+                          { k: "materiales", t: "Materiales (cinta, amarras, focos)", i: "🧰", g: "Planta", cat: "GASTO_OPERATIVO", sub: "Materiales varios" },
+                          { k: "fumigacion", t: "Fumigación bodega", i: "🪲", g: "Planta", cat: "GASTO_OPERATIVO", sub: "Fumigación bodega" },
+                          { k: "cascara", t: "Arroz en cáscara", i: "🌾", g: "Arroz y compras", ir: "anticipo" },
+                          { k: "fomento", t: "Fomento", i: "🌱", g: "Arroz y compras", ir: "fomentos" },
+                          { k: "sacos", t: "Sacos", i: "🛍️", g: "Arroz y compras", cat: "COMPRA_SACOS" },
+                          { k: "fiat", t: "Fiat / vehículos", i: "🚗", g: "Vehículos y fletes", cat: "GASTOS_FIAT" },
+                          { k: "flete", t: "Flete", i: "🚚", g: "Vehículos y fletes", cat: codigosVisibles.has("FLETE") ? "FLETE" : "GASTO_OPERATIVO", sub: "Flete" },
+                          { k: "transporte", t: "Transporte", i: "🚜", g: "Vehículos y fletes", cat: "GASTO_OPERATIVO", transporte: true },
+                          { k: "obra", t: "Obra civil", i: "🧱", g: "Obra y otros", cat: "OBRA_CIVIL" },
+                          { k: "varios", t: "Varios / donación", i: "🎁", g: "Obra y otros", cat: "GASTOS_VARIOS" },
+                          { k: "generales", t: "Otros gastos generales", i: "🧾", g: "Obra y otros", cat: "GASTO_OPERATIVO" }
+                        ] as Atajo[]).filter((a) => a.ir || a.personal ? true : a.repuesto || a.mant ? mantVisible : a.transporte ? (esMatrizActiva && codigosVisibles.has("GASTO_OPERATIVO")) : codigosVisibles.has(a.cat!));
                         const usarAtajo = (a: Atajo) => {
+                          contarAtajoCaja(a.k); setCajaTiposModal(false);
                           if (a.ir) { setCajaSubTab(a.ir); return; }
+                          if (a.personal) { setPrestamoPersonaAbierto("anticipo"); return; }
                           if (a.repuesto) { elegirCategoria("MANTENIMIENTO_EQUIPO"); setTeqTipoInicial("COMPRA"); setTeqKey((k) => k + 1); return; }
+                          if (a.mant) { elegirCategoria("MANTENIMIENTO_EQUIPO"); setTeqTipoInicial(undefined); setTeqKey((k) => k + 1); return; }
                           elegirCategoria(a.cat!, a.sub ?? "");
                           setMovPorCuentaDe(""); setMovNoEfectivo(false); setMovPagadoPor("");
                           if (a.transporte) {
@@ -22770,6 +22798,12 @@ Motivo (obligatorio):`, ""));
                             if (campoCategoriasGasto.length === 0) apiGet<Array<{ nombre: string }>>("/campo/categorias-gasto").then((r) => setCampoCategoriasGasto(r.map((x) => x.nombre))).catch(() => undefined);
                           } else setMovDeTransporte(false);
                         };
+                        // A la vista: los 6 más usados en este equipo (al principio, los de siempre).
+                        const DE_SIEMPRE = ["comida", "agua", "diesel", "generador", "repuesto", "cascara"];
+                        const atajosVista = [...atajos]
+                          .sort((x, y) => (cajaAtajosUso[y.k] ?? 0) - (cajaAtajosUso[x.k] ?? 0)
+                            || (DE_SIEMPRE.indexOf(x.k) < 0 ? 99 : DE_SIEMPRE.indexOf(x.k)) - (DE_SIEMPRE.indexOf(y.k) < 0 ? 99 : DE_SIEMPRE.indexOf(y.k)))
+                          .slice(0, 6);
                         const recientes = (cajaRecientes[movType] ?? []).filter((c) => codigosVisibles.has(c)).slice(0, 6);
                         const sugeridas = recientes.length ? recientes : visibles.filter((c) => !esGuiada(c.codigo)).slice(0, 6).map((c) => c.codigo);
                         const catSel = visibles.find((c) => c.codigo === movCategory) ?? cashCategories.find((c) => c.codigo === movCategory);
@@ -22789,11 +22823,42 @@ Motivo (obligatorio):`, ""));
                               <>
                                 {atajos.length > 0 && (
                                   <div className="cjAtajos" role="group" aria-label="Lo que más se paga">
-                                    {atajos.map((a) => (
+                                    {atajosVista.map((a) => (
                                       <button key={a.k} type="button" className="cjAtajo" onClick={() => usarAtajo(a)}>
                                         <span aria-hidden="true">{a.i}</span>{a.t}
                                       </button>
                                     ))}
+                                    {atajos.length > atajosVista.length && (
+                                      <button type="button" className="cjAtajo cjAtajo--todos" onClick={() => setCajaTiposModal(true)}>
+                                        <span aria-hidden="true">▦</span>Todos los tipos ({atajos.length})
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                                {cajaTiposModal && atajos.length > 0 && (
+                                  <div className="modalOverlay" onClick={() => setCajaTiposModal(false)}>
+                                    <div className="modalCard cjTiposModal" role="dialog" aria-label="Tipos de pago" onClick={(e) => e.stopPropagation()}>
+                                      <div className="cjTiposModal__head">
+                                        <h3>¿Qué se pagó?</h3>
+                                        <button type="button" className="btnGhost" onClick={() => setCajaTiposModal(false)}>✕ Cerrar</button>
+                                      </div>
+                                      {GRUPOS_ATAJO.map((g) => {
+                                        const del = atajos.filter((a) => a.g === g);
+                                        return del.length === 0 ? null : (
+                                          <section key={g} className="cjTiposModal__grupo">
+                                            <h4>{g}</h4>
+                                            <div className="cjAtajos">
+                                              {del.map((a) => (
+                                                <button key={a.k} type="button" className="cjAtajo" onClick={() => usarAtajo(a)}>
+                                                  <span aria-hidden="true">{a.i}</span>{a.t}
+                                                </button>
+                                              ))}
+                                            </div>
+                                          </section>
+                                        );
+                                      })}
+                                      <small className="muted">¿No está aquí? Ciérrala y escríbelo en el buscador.</small>
+                                    </div>
                                   </div>
                                 )}
                                 <BuscadorCombo id="cajaCat" autoFocus={atajos.length === 0} max={16}

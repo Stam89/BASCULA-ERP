@@ -14,7 +14,7 @@ const SUGERIDAS: Array<{ quien: string; palabra: string; category: string }> = [
   { quien: "Sra Carolina", palabra: "", category: "COCINERA" },
   { quien: "Kia", palabra: "", category: "GASTOS_FIAT" },
   { quien: "Fiat", palabra: "", category: "GASTOS_FIAT" },
-  { quien: "Generador", palabra: "", category: "GASTO_OPERATIVO" },
+  { quien: "Generador", palabra: "", category: "GASOLINA" },
   { quien: "Montacarga", palabra: "gasolina", category: "GASOLINA_MONTACARGA" }
 ];
 

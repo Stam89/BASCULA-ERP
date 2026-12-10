@@ -113,11 +113,16 @@ export function leerResponsable(txt: string): string {
 const TIENE_SU_FLUJO = /\b(fomentos?|abonos?|anticipos?|adelanto|sueldos?|prestamos?|pilador|estibador|estibada|estibado|secador|cuadrilla|bajada|secada|guardiania|quincena|15na|lenin)\b/;
 const PALABRAS_CATEGORIA: Array<[RegExp, string]> = [
   [/\b(planillas?|luz|cnel|internet|telefono|agua potable|tanquero)\b/, "SERVICIOS_BASICOS"],
-  [/\bgenerador\b/, "GASTO_OPERATIVO"],
+  // Dueño 2026-12-09: el generador tiene su categoría «Generador» (código GASOLINA); ya no cae en «Obra civil».
+  [/\bgenerador\b/, "GASOLINA"],
+  // Obra civil es solo construcción (antes de «maestro», que solo es mantenimiento si no es de obra).
+  [/\b(obra civil|cemento|bloques?|arena|ripio|varillas?|albanil|construccion|enlucido|baldosas?)\b/, "OBRA_CIVIL"],
+  // La fumigación es de la BODEGA: va a Gastos generales, no a mantenimiento de máquinas.
+  [/\b(fumigacion|fumigar|fuminex|cipermetrina|insecticidas?)\b/, "GASTO_OPERATIVO"],
   [/\b(montacargas?|carburador|bujias?|bobina)\b/, "GASOLINA_MONTACARGA"],
   [/\b(guayaquil|tinton)\b/, "CUADRILLA_GUAYAQUIL"],
   [/\b(kia|fiat|fia|peajes?|tag|gasolina)\b/, "GASTOS_FIAT"],
-  [/\b(reparaci\w*|reparcion|arreglos?|maestro|rebobin\w*|fumigacion|fuminex|cambio de aceite|mantenimiento|limpieza de (cilindro|secadora|tunel)\w*)\b/, "MANTENIMIENTO_EQUIPO"],
+  [/\b(reparaci\w*|reparcion|arreglos?|maestro|rebobin\w*|cambio de aceite|mantenimiento|limpieza de (cilindro|secadora|tunel)\w*)\b/, "MANTENIMIENTO_EQUIPO"],
   [/\b(repuestos?|pernos?|bandas?|correas?|discos?|rulimanes|ruliman|rodamientos?|chumaceras?|pelotas|aletas?|refrigerante|brocas?|codos?|clavos?|contrapesas?|tubos?|prisioneros?|mangueras?|filtros?|soldadura|electrodos?|grasa|poleas?|candados?|ejes?|cables?|palas?|aceite|silicon)\b/, "REPUESTOS"],
   [/\b(diesel|disel)\b/, "DIESEL"],
   [/\b(cilindro de gas|gas|bombona)\b/, "GAS"],
@@ -125,7 +130,11 @@ const PALABRAS_CATEGORIA: Array<[RegExp, string]> = [
   [/\b(comidas?|almuerzos?|desayunos?|meriendas?|cenas?|refrigerios?|agua|aguas|bot|botellon(es)?|pacas?|pollos?|carnes?|legumbres?|chancho|tuti|tuty|pescado|colas?|gaseosas?|cafe|azucar)\b/, "ALIMENTACION"],
   [/\b(cocinera|cocinada|limpieza|escobas?|detergentes?|cloro|desinfectante|trapeador)\b/, "COCINERA"],
   [/\bfletes?\b/, "FLETE"],
-  [/\b(fletes?|taxis?|movilizacion|resmas?|hojas|bomberos?|tortas?|obra civil|cemento|utiles|oficina|seguros?)\b/, "GASTO_OPERATIVO"],
+  // La papelería va a su rubro (Gastos No Deducible: papelería / oficina); materiales sueltos y lo demás a
+  // «Gastos generales (otros)». Antes todo esto caía junto como «Obra civil».
+  [/\b(resmas?|hojas|utiles|oficina|tintas?|impresora|papeleria)\b/, "GASTO_NO_DEDUCIBLE"],
+  [/\b(cintas?|amarras?|focos?|piolas?|alambre|fundas?)\b/, "GASTO_OPERATIVO"],
+  [/\b(fletes?|taxis?|movilizacion|bomberos?|tortas?|seguros?)\b/, "GASTO_OPERATIVO"],
   [/\bno deducible\b/, "GASTO_NO_DEDUCIBLE"],
   [/\b(donacion|contribucion)\b/, "GASTOS_VARIOS"],
   [/^(retiro\s+)?(del?\s+)?banco\b/, "RETIRO_BANCO"],

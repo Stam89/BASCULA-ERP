@@ -40,7 +40,7 @@ export type Plan = {
 };
 
 // Cómo se llama en el catálogo de categorías lo que el lector ya reconoció.
-const CATEGORIA: Record<string, string> = { comida: "ALIMENTACION", servicios: "SERVICIOS_BASICOS", vehiculo: "VEHICULO_GERENCIA", montacarga: "GASOLINA_MONTACARGA", gas: "GAS", diesel: "DIESEL", oficina: "GASTO_OPERATIVO", otros: "GASTOS_VARIOS", tamo: "TAMO", bascula: "SERVICIO_BASCULA" };
+const CATEGORIA: Record<string, string> = { comida: "ALIMENTACION", servicios: "SERVICIOS_BASICOS", vehiculo: "VEHICULO_GERENCIA", montacarga: "GASOLINA_MONTACARGA", gas: "GAS", diesel: "DIESEL", generador: "GASOLINA", otros: "GASTOS_VARIOS", tamo: "TAMO", bascula: "SERVICIO_BASCULA" };
 const A_FLUJO: Record<string, Flujo> = { venta: "venta", cobro: "cobro", fomento: "fomento", fomento_dev: "fomento_dev", banco: "banco", agricultor: "agricultor", nomina: "nomina", maquina: "maquina", socio: "socio", fondo: "fondo",
   transporte: "transporte", selectora: "pago", pago_transporte: "pago", pregunta: "pregunta", prestamo: "pregunta", flete: "pregunta", sacos: "pregunta" };
 const CAT_TR: Record<string, string> = { "Diésel": "DIESEL", Gasolina: "GASOLINA", "Viáticos": "VIATICOS", "Reparación / repuesto": "REPARACION_MANT", Otros: "OTROS" };

@@ -6411,6 +6411,11 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
   background: var(--c-surface, #fff); color: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; text-align: center; line-height: 1.2; }
 .cjAtajo span { font-size: 22px; }
 .cjAtajo:hover { border-color: var(--c-brand); background: var(--c-tint-1); }
+.cjAtajo--todos { border-style: dashed; color: var(--c-brand); font-weight: 600; }
+.cjTiposModal { max-width: 720px; width: 94vw; max-height: 88vh; overflow: auto; }
+.cjTiposModal__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.cjTiposModal__head h3 { margin: 0; }
+.cjTiposModal__grupo h4 { margin: 10px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; }
 /* 🧮 Contar billetes (cuadre del día y cierre, 2026-10-28). */
 .contar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; border: 1px solid var(--c-border, #e5e7eb); border-radius: 10px; padding: 10px 12px; }
 .contar__col { display: grid; gap: 4px; align-content: start; }
