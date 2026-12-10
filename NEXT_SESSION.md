@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 📋 Pedidos: siempre a Por Cobrar, sin forma de pago — PUBLICADO
+- Dueño: «todos los pedidos vayan a CxC directamente; el que coge el pedido no tiene que poner si fue en efectivo o transferencia». `POST /orders/:id/deliver` fuerza CREDIT (ignora efectivo_ahora/pagado_ahora): la cuenta queda Por Cobrar normal, sin «por confirmar», y se cobra en Caja › Cobro de deuda. El formulario del pedido ya no muestra «Forma de pago» (siempre CREDIT) y la ventana de despacho no pregunta cobro.
+- Las «⏳ por confirmar» de pedidos ya despachados antes siguen en su pantalla (confirmar o «📝 No pagó»).
+
 ## ▶ 09/12 · 💵 Venta detalle pagada entra a la caja al momento (se deshizo «por confirmar» SOLO en venta detalle) — PUBLICADO
 - El dueño aclaró: «las ventas de caja si se pone efectivo entra en efectivo». Se revirtió el cambio de 6a0f083 en `sales.ts` (git apply -R): contado, en parte, «asignar después» (ingreso VENTA_DETALLE_POR_ASIGNAR), arroz de otro socio (COBRO_POR_SOCIO + cobro_por_socio) y «la recibió el dueño» vuelven a meter la plata a la caja al vender; transferencia = traspaso al banco de la misma caja.
 - Los DESPACHOS de pedidos (orders.ts) siguen «⏳ por confirmar» (no se tocaron). La pantalla «Ventas por confirmar» sigue para esos y las viejas.

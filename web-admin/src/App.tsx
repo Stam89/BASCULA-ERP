@@ -14735,14 +14735,7 @@ Motivo (obligatorio):`, ""));
       addToast("Lo cargado no puede ser más de lo pedido.", "error"); return;
     }
     if (cargado && !cargado.some((c) => c.quantity > 0)) { addToast("Si el camión no lleva nada, no despaches: el pedido sigue preparado en la Cola.", "error"); return; }
-    const porTransf = m.metodo === "TRANSFER" || m.metodo === "CHECK";
-    const efectivo = porTransf ? round2(Number(m.efectivo) || 0) : 0;
-    if (efectivo > 0 && efectivo >= Number(m.order.total_amount) - 0.005) { addToast("El efectivo cubre todo el pedido: entonces es pago en Efectivo (cámbialo en ✏️ Editar pedido).", "error"); return; }
-    // 💵 Efectivo, pero pagó solo una parte: lo que dio entra a la caja y el resto queda debiendo.
-    const parcial = m.metodo === "CASH" && m.parte !== undefined ? round2(Number(m.parte) || 0) : null;
-    if (parcial !== null && (parcial < 0 || parcial >= Number(m.order.total_amount) - 0.005)) {
-      addToast(`Escribe cuánto pagó: menos del total (${money(Number(m.order.total_amount))}). Si pagó todo, quita la marca «pagó solo una parte».`, "error"); return;
-    }
+    const parcial: number | null = null; // 📋 2026-12-09: el despacho ya no cobra nada (va a Por Cobrar)
     if (m.conFlete && qqCargado(m.order, m.parcial ? m.cargado : undefined) > 0) {
       const porQq = total / qqCargado(m.order, m.parcial ? m.cargado : undefined);
       if (porQq > FLETE_QQ_ALTO + 0.0001 && !(await confirmar(`El flete sale a ${money(round2(porQq))} por QQ (${money(total)} en total).\n\nEl flete normal es ${money(FLETE_QQ_NORMAL)} por QQ. ¿Seguro que es ese valor?`))) return;
@@ -14751,11 +14744,8 @@ Motivo (obligatorio):`, ""));
     try {
       const result = await apiPost<{ sale: { sale_number: string }; flete?: { monto: number; activo_nombre: string } | null; por_confirmar?: string | null; reclamo?: { efectivo: number; banco: number } | null;
         saldo?: { order_number: string; qq: number; total: number } | null; entrega_ya_cobrada?: boolean }>(`/orders/${m.order.id}/deliver`, {
-        payment_method: m.metodo === "YA_COBRADO" ? "CREDIT" : m.metodo,
-        // ⏳ Solo para anotar en qué caja dijo que pagó: la plata entra cuando el encargado la confirma.
-        cash_register_id: m.metodo === "YA_COBRADO" ? undefined : m.registerId || undefined,
-        efectivo_ahora: porTransf ? efectivo : undefined,
-        pagado_ahora: parcial ?? undefined,
+        // 📋 Dueño 2026-12-09: todo pedido va a Por Cobrar al despacharse (sin forma de pago ni «por confirmar»).
+        payment_method: "CREDIT",
         warehouse_id: finishedWarehouse.id,
         created_by: authUser?.id,
         flete: m.conFlete ? { activo_id: m.activoId, monto: total } : undefined,
@@ -15140,7 +15130,7 @@ Motivo (obligatorio):`, ""));
    */
   async function editarPedido(order: SalesOrder) {
     const detalle = await apiGet<{ items: Array<{ product_id: string; presentation_id: string | null; presentation_name: string | null; quantity: string | number; unit_price: string | number; sobrante_saco_lb?: string | number | null; sack_id?: string | null }>; delivery_date: string | null; notes: string | null; customer_id: string; payment_method?: string | null; efectivo_parte?: string | number | null }>(`/orders/${order.id}`, optsPedido(order));
-    setPedidoFormaPago(detalle.payment_method ?? "");
+    setPedidoFormaPago("CREDIT");
     setPedidoEfectivo(Number(detalle.efectivo_parte) > 0 ? String(Number(detalle.efectivo_parte)) : "");
     // La sesión de ventas pasa al dueño del pedido (su inventario respalda la edición).
     const dueno = order.accionista_id || activeAccionistaId || "";
@@ -20556,31 +20546,8 @@ Motivo (obligatorio):`, ""));
                 </p>
               )}
 
-              <label className="pedidoFormaPago">
-                <span>Forma de pago *</span>
-                <select value={pedidoFormaPago} required onChange={(e) => setPedidoFormaPago(e.target.value)}
-                  style={!pedidoFormaPago ? { borderColor: "#dc2626", background: "#fef2f2" } : undefined}>
-                  <option value="" disabled>— Elige: ¿crédito o banco? —</option>
-                  <option value="CREDIT">📋 Crédito (lo que pague se cobra en Caja › Cobro de deuda)</option>
-                  {/* Efectivo ya no se elige en pedidos nuevos: solo se ve al editar uno viejo que lo tenía. */}
-                  {pedidoFormaPago === "CASH" && <option value="CASH">💵 Efectivo (pedido anterior)</option>}
-                  <option value="TRANSFER">🏦 Banco · transferencia</option>
-                  <option value="CARD">🏦 Banco · tarjeta</option>
-                  <option value="CHECK">🏦 Banco · cheque</option>
-                </select>
-              </label>
-              {(pedidoFormaPago === "TRANSFER" || pedidoFormaPago === "CHECK") && (
-                <label>
-                  <span>💵 ¿Da una parte en efectivo? (opcional)</span>
-                  <input type="number" inputMode="decimal" min="0" step="0.01" placeholder="0.00 = todo por el banco" value={pedidoEfectivo} onChange={(e) => setPedidoEfectivo(e.target.value)} />
-                  {Number(pedidoEfectivo) > 0 && (() => {
-                    const total = Math.round(saleLineItems.reduce((s, l) => s + l.quantity * l.unit_price, 0) * 100) / 100;
-                    const ef = Number(pedidoEfectivo);
-                    return <small className="muted">💵 Efectivo {money(ef)} al despachar · 🏦 {pedidoFormaPago === "CHECK" ? "Cheque" : "Transferencia"} {total > ef ? money(Math.round((total - ef) * 100) / 100) : "—"}
-                      {total > 0 && ef >= total ? <b style={{ color: "#b91c1c" }}> · si paga todo en efectivo, elige «Crédito» y se cobra en Caja</b> : null}</small>;
-                  })()}
-                </label>
-              )}
+              {/* 📋 Dueño 2026-12-09: el pedido no pide forma de pago: va a Por Cobrar y se cobra en Caja › Cobro de deuda. */}
+              <p className="muted" style={{ margin: "4px 0", fontSize: 12.5 }}>📋 El pedido queda en <b>Por Cobrar</b>; lo que pague se cobra en Caja › Cobro de deuda.</p>
               <label>
                 <span>Fecha del pedido</span>
                 <input type="date" value={pedidoFecha} max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)} onChange={(e) => setPedidoFecha(e.target.value || hoyLocal())} />
@@ -21349,10 +21316,10 @@ Motivo (obligatorio):`, ""));
                     )}
                     {m.modo === "despacho" && <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{m.metodo === "YA_COBRADO"
                       ? "Es la entrega pendiente de un pedido que ya se cobró completo: no se cobra otra vez."
-                      : "La mercadería sale del inventario. El cobro lo maneja Ventas con la forma de pago del pedido."}</p>}
+                      : `La mercadería sale del inventario y el pedido queda en Por Cobrar de ${vendedor}. Lo que pague se cobra en Caja › Cobro de deuda.`}</p>}
 
                     {/* 💵 Efectivo, pero pagó solo una parte (pedido del dueño 2026-12-03): el resto queda debiendo. */}
-                    {m.modo === "despacho" && m.metodo === "CASH" && (() => {
+                    {false && m.modo === "despacho" && m.metodo === "CASH" && (() => {
                       const total = Number(o.total_amount);
                       const dio = Math.max(0, Math.min(Number(m.parte) || 0, total));
                       return (
@@ -21377,7 +21344,7 @@ Motivo (obligatorio):`, ""));
                     })()}
 
                     {/* 💵🏦 Transferencia o cheque con una parte en efectivo (pedido del dueño 2026-12-02). */}
-                    {m.modo === "despacho" && (m.metodo === "TRANSFER" || m.metodo === "CHECK") && (() => {
+                    {false && m.modo === "despacho" && (m.metodo === "TRANSFER" || m.metodo === "CHECK") && (() => {
                       const total = Number(o.total_amount);
                       const ef = Math.max(0, Math.min(Number(m.efectivo) || 0, total));
                       const nombreMedio = m.metodo === "CHECK" ? "cheque" : "transferencia";

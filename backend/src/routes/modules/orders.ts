@@ -1060,6 +1060,12 @@ ordersRouter.post("/:id/deliver", asyncRoute(async (req, res) => {
     // que dio y el resto queda Por Cobrar al cliente (a crédito). 0 = no dio nada todavía.
     pagado_ahora: z.number().nonnegative().max(100000000).optional()
   }).parse(req.body);
+  // 📋 Dueño 2026-12-09: «todos los pedidos van a CxC directamente; el que coge el pedido no tiene que poner si fue en
+  // efectivo o transferencia». El despacho deja la venta a crédito en Por Cobrar (sin «por confirmar»); lo que pague
+  // se cobra en Caja › Cobro de deuda. Los pedidos viejos con otra forma de pago también.
+  body.payment_method = "CREDIT" as typeof body.payment_method;
+  body.efectivo_ahora = undefined;
+  body.pagado_ahora = undefined;
   if (body.flete) validarFleteVenta(body.flete);
   if (body.pagado_ahora !== undefined && body.payment_method !== "CASH") throw new ApiError(400, "«Pagó solo una parte» va con la forma de pago Efectivo.");
   // Efectivo con pago parcial: la venta va a crédito y lo que dio entra como abono a su cuenta.
