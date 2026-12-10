@@ -8,7 +8,7 @@ import { ApiError } from "../../http/error-handler.js";
 import { avisarSobregiro, exigirCajaAbiertaDelAccionista, fecharMovimientosDeCaja, fechaValidaDeCaja } from "../../services/caja.js";
 import { getMatrizId } from "../../services/matriz.js";
 import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../auth/require-auth.js";
-import { registrarSacosRecuperados, revertirSacosRecuperados } from "../../services/sacos.js";
+import { ajustarSacoNuevoCuadrilla, registrarSacosRecuperados, revertirSacosRecuperados } from "../../services/sacos.js";
 import { armarRoster, canonico, evaluarNombre, type Evaluacion } from "../../services/bajada-nombres.js";
 import { numeroTicketSql } from "../../services/bascula-corte.js";
 import { fechaEc } from "../../utils/fechas.js";
@@ -956,8 +956,29 @@ const esCambioDeSaco = (activityName: string) =>
 const sacoRecuperadoSchema = {
   // Tipo de saco recuperado: id del catálogo de sacos (Flor 100 LB…).
   marca_saco_recuperado: z.string().uuid().optional().nullable(),
-  destino_saco: z.enum(["BODEGA", "DESCARTE"]).optional().nullable()
+  destino_saco: z.enum(["BODEGA", "DESCARTE"]).optional().nullable(),
+  // 🧵 Saco NUEVO que se le pone (dueño 2026-12-10): baja del inventario la cantidad del registro.
+  saco_nuevo_id: z.string().uuid().optional().nullable()
 };
+
+// 🧵 El saco nuevo del cambio de saco: deja bajada exactamente la cantidad del registro (solo la diferencia al editar).
+async function guardarSacoNuevo(
+  client: PoolClient, e: { id: string; activityName: string; cantidad: number; worker: string; sackId: string | null | undefined }
+) {
+  const sackId = esCambioDeSaco(e.activityName) && e.sackId ? e.sackId : null;
+  let etiqueta: string | null = null;
+  if (sackId) {
+    const s = (await client.query("SELECT tipo, categoria FROM sack_inventory WHERE id = $1 AND activo", [sackId])).rows[0];
+    if (!s) throw new ApiError(404, "Ese saco nuevo no está en el inventario de sacos.");
+    if (s.categoria === "USADO") throw new ApiError(400, "El saco nuevo no puede ser un saco usado.");
+    etiqueta = s.tipo;
+  }
+  const r = await ajustarSacoNuevoCuadrilla(client, {
+    entryId: e.id, sackId, cantidad: e.cantidad, concepto: `Cambio de saco (saco nuevo)${e.worker ? ` · ${e.worker}` : ""}`
+  });
+  await client.query("UPDATE cuadrilla_entries SET saco_nuevo_id = $2, marca_saco_nuevo = $3 WHERE id = $1", [e.id, sackId, etiqueta]);
+  return { saco_nuevo_id: sackId, marca_saco_nuevo: etiqueta, sacos_nuevos_bajados: r.bajados };
+}
 
 async function guardarSacoRecuperado(
   client: PoolClient,
@@ -998,7 +1019,7 @@ cuadrillaRouter.get("/entries", asyncRoute(async (req, res) => {
   const result = await pool.query(
     `SELECT id, work_date, activity_id, activity_name, worker_name, quantity, unit_rate, subtotal, notes,
             origen, referencia_id, tunnel_number, momento,
-            saco_recuperado_id, marca_saco_recuperado, destino_saco
+            saco_recuperado_id, marca_saco_recuperado, destino_saco, saco_nuevo_id, marca_saco_nuevo
      FROM cuadrilla_entries
      WHERE work_date BETWEEN $1 AND $2
        AND ($3::boolean OR origen IS DISTINCT FROM 'BASCULA')
@@ -1049,7 +1070,10 @@ cuadrillaRouter.post("/entries", asyncRoute(async (req, res) => {
       id: result.rows[0].id, activityName: activity.name, cantidad: body.quantity, worker: body.worker_name.trim(),
       marcaId: body.marca_saco_recuperado, destino: body.destino_saco
     });
-    return { ...result.rows[0], ...(saco ?? {}) };
+    const nuevo = await guardarSacoNuevo(client, {
+      id: result.rows[0].id, activityName: activity.name, cantidad: body.quantity, worker: body.worker_name.trim(), sackId: body.saco_nuevo_id
+    });
+    return { ...result.rows[0], ...(saco ?? {}), ...nuevo };
   });
   res.status(201).json(out);
 }));
@@ -1178,6 +1202,8 @@ cuadrillaRouter.delete("/entries/:id", requirePermiso("ANULAR"), asyncRoute(asyn
     throw new ApiError(409, `Este registro se generó automáticamente desde ${origen}. Corrígelo en el módulo de origen.`);
   }
   await inTransaction(async (client) => {
+    // 🧵 El saco nuevo de un cambio de saco vuelve al inventario (antes de borrar; si el borrado falla, se deshace todo).
+    await ajustarSacoNuevoCuadrilla(client, { entryId: String(req.params.id), sackId: null, cantidad: 0, concepto: "se eliminó el registro de cambio de saco" });
     const borrado = await client.query("DELETE FROM cuadrilla_entries WHERE id = $1 AND paid_at IS NULL", [req.params.id]);
     if (!borrado.rowCount) throw new ApiError(409, "Este registro ya se pagó: no se puede borrar. Anula el pago en Caja y luego corrígelo.");
     await revertirSacosRecuperados(client, String(req.params.id), "Reverso: se eliminó el registro de cambio de saco");
@@ -1197,7 +1223,7 @@ cuadrillaRouter.put("/entries/:id", asyncRoute(async (req, res) => {
     ...sacoRecuperadoSchema
   }).parse(req.body);
 
-  const current = await pool.query("SELECT origen, tunnel_number, saco_recuperado_id, destino_saco, paid_at FROM cuadrilla_entries WHERE id = $1", [req.params.id]);
+  const current = await pool.query("SELECT origen, tunnel_number, saco_recuperado_id, destino_saco, saco_nuevo_id, paid_at FROM cuadrilla_entries WHERE id = $1", [req.params.id]);
   if (!current.rowCount) throw new ApiError(404, "Registro no encontrado");
   if (current.rows[0].paid_at) throw new ApiError(409, "Este registro ya se pagó: no se puede editar. Anula el pago en Caja y luego corrígelo.");
   if (current.rows[0].origen === "SECADORA" || current.rows[0].origen === "VENTA" || current.rows[0].origen === "PILADA") {
@@ -1228,7 +1254,11 @@ cuadrillaRouter.put("/entries/:id", asyncRoute(async (req, res) => {
       marcaId: body.marca_saco_recuperado !== undefined ? body.marca_saco_recuperado : current.rows[0].saco_recuperado_id,
       destino: body.destino_saco !== undefined ? body.destino_saco : current.rows[0].destino_saco
     });
-    return { ...result.rows[0], ...(saco ?? {}) };
+    const nuevo = await guardarSacoNuevo(client, {
+      id: result.rows[0].id, activityName: activity.name, cantidad: body.quantity, worker: body.worker_name.trim(),
+      sackId: body.saco_nuevo_id !== undefined ? body.saco_nuevo_id : current.rows[0].saco_nuevo_id
+    });
+    return { ...result.rows[0], ...(saco ?? {}), ...nuevo };
   });
   res.json(out);
 }));

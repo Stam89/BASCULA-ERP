@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🧵 Cambio de saco baja el saco NUEVO — PUBLICADO (migración 20261175)
+- Pedido del dueño (prompt «centralizar sacos»). Revisado: Producción ya baja sacos una sola vez (Guardar/Finalizar, por deltas), el despacho solo baja lo que se ensaca en el momento (dueño: «sí, como hoy») y las alertas de mínimo ya existían (`sacos-alerta.ts`: cabecera X-Avisos-Sacos + campanita al cruzar el mínimo).
+- Lo nuevo: Nómina › Cuadrilla «CAMBIO DE SACO» tiene «🧵 Marca del Saco Nuevo» (opcional). `ajustarSacoNuevoCuadrilla` (services/sacos.ts) deja bajada exactamente la cantidad del registro: editar = solo la diferencia, cambiar marca = devuelve una y baja otra, otra actividad o borrar = devuelve todo. Kárdex con `ref_cuadrilla`; avisa del mínimo. Columnas `cuadrilla_entries.saco_nuevo_id / marca_saco_nuevo`.
+
 ## ▶ 10/12 · 🚚 Flete al fomentado — PUBLICADO (sin migración)
 - Carro de Transporte lleva insumos o semilla/arroz al agricultor: valor fijo por viaje, cada agricultor paga el suyo completo.
 - `services/fomento-flete.ts`: una entrega en el fomento (concepto «🚚 Flete · …») + `campo_servicios` tipo flete, origen `fomento_flete` = la entrega (CxC de Transporte contra el socio dueño) + Por Pagar espejo `campo_servicio` + `cruzarMatrizConTransporte`. Sin caja. No cuenta como costo del socio en finance (se le cobra al agricultor).

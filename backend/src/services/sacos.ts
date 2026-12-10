@@ -187,6 +187,36 @@ export async function revertirSacosRecuperados(client: PoolClient, entryId: stri
   return netos.rowCount ?? 0;
 }
 
+/**
+ * 🧵 SACO NUEVO de un «CAMBIO DE SACO» (dueño 2026-12-10): deja el kárdex de ese registro de cuadrilla con exactamente
+ * `cantidad` sacos `sackId` bajados (SALIDA). Solo mueve la DIFERENCIA con lo que ya había bajado: al editar la cantidad
+ * o la marca se ajusta lo justo; con sackId null (se borró o ya no es cambio de saco) devuelve todo. Avisa del mínimo.
+ * Solo mira los sacos que este registro BAJÓ (neto negativo): el saco recuperado (ENTRADA a «(Usado)») no se toca.
+ */
+export async function ajustarSacoNuevoCuadrilla(
+  client: PoolClient, o: { entryId: string; sackId: string | null; cantidad: number; concepto: string }
+): Promise<{ bajados: number; devueltos: number }> {
+  const actuales = new Map<string, number>((await client.query(
+    `SELECT sack_id, SUM(CASE WHEN movement = 'SALIDA' THEN cantidad ELSE -cantidad END)::float AS bajado
+       FROM sack_movements WHERE ref_cuadrilla = $1
+      GROUP BY sack_id HAVING SUM(CASE WHEN movement = 'SALIDA' THEN cantidad ELSE -cantidad END) > 0`, [o.entryId]
+  )).rows.map((r: { sack_id: string; bajado: number }) => [r.sack_id, Number(r.bajado)]));
+  if (o.sackId && !actuales.has(o.sackId)) actuales.set(o.sackId, 0);
+  let bajados = 0, devueltos = 0;
+  for (const [sackId, ya] of actuales) {
+    const debe = sackId === o.sackId ? round2(o.cantidad) : 0;
+    const delta = round2(debe - ya);
+    if (Math.abs(delta) < 0.005) continue;
+    await client.query("UPDATE sack_inventory SET stock = stock - $2, updated_at = now() WHERE id = $1", [sackId, delta]);
+    await client.query(
+      "INSERT INTO sack_movements (sack_id, movement, cantidad, concepto, ref_cuadrilla) VALUES ($1, $2, $3, $4, $5)",
+      [sackId, delta > 0 ? "SALIDA" : "ENTRADA", Math.abs(delta), delta > 0 ? o.concepto : `Devuelto · ${o.concepto}`, o.entryId]
+    );
+    if (delta > 0) { bajados += delta; await revisarMinimoSaco(client, sackId, delta); } else devueltos -= delta;
+  }
+  return { bajados, devueltos };
+}
+
 type MovRef = { refOrder?: string | null; refBatch?: string | null };
 
 /** Descuenta `cantidad` sacos (SALIDA en el kárdex). Permite saldo negativo. */

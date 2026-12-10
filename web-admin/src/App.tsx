@@ -780,7 +780,8 @@ type ReciboSemanal = {
 type CuadrillaActivity = { id: string; name: string; unit_rate: number; is_active: boolean; categoria?: string };
 type CuadrillaEntry = { id: string; work_date: string; activity_id?: string | null; activity_name: string; worker_name: string; quantity: number; unit_rate: number; subtotal: number; origen?: string; referencia_id?: string | null; tunnel_number?: number | null; momento?: string | null;
   /** CAMBIO DE SACO: tipo de saco recuperado (catálogo), su nombre y su destino (BODEGA = usados / DESCARTE). */
-  saco_recuperado_id?: string | null; marca_saco_recuperado?: string | null; destino_saco?: "BODEGA" | "DESCARTE" | null };
+  saco_recuperado_id?: string | null; marca_saco_recuperado?: string | null; destino_saco?: "BODEGA" | "DESCARTE" | null;
+  saco_nuevo_id?: string | null; marca_saco_nuevo?: string | null };
 /** ¿La actividad de cuadrilla es un «CAMBIO DE SACO»? (habilita el saco recuperado). */
 const esActividadCambioSaco = (nombre?: string | null) =>
   !!nombre && nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().includes("CAMBIO DE SACO");
@@ -3832,7 +3833,7 @@ export function App() {
   const [cuadGroupModalOpen, setCuadGroupModalOpen] = useState(false);    // pop-up de creación rápida de cuadrilla
   const [cuadGroupName, setCuadGroupName] = useState("");
   // saco_recuperado_id / destino_saco: solo con la actividad «CAMBIO DE SACO» (si no, vacíos).
-  const [cuadEntryForm, setCuadEntryForm] = useState({ work_date: nominaToday, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "" as "" | "BODEGA" | "DESCARTE" });
+  const [cuadEntryForm, setCuadEntryForm] = useState({ work_date: nominaToday, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "" as "" | "BODEGA" | "DESCARTE", saco_nuevo_id: "" });
   const [editingCuadId, setEditingCuadId] = useState<string | null>(null); // id del registro manual en edición
   const [cuadAdvanceForm, setCuadAdvanceForm] = useState({ worker_name: "", amount: "", concept: "" });
   const [newActivityForm, setNewActivityForm] = useState({ name: "", unit_rate: "" });
@@ -7276,7 +7277,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     }
     const sacoRecuperado = {
       marca_saco_recuperado: esCambio ? cuadEntryForm.saco_recuperado_id || null : null,
-      destino_saco: esCambio ? cuadEntryForm.destino_saco || null : null
+      destino_saco: esCambio ? cuadEntryForm.destino_saco || null : null,
+      saco_nuevo_id: esCambio ? cuadEntryForm.saco_nuevo_id || null : null
     };
     if (editingCuadId) {
       await apiPut(`/cuadrilla/entries/${editingCuadId}`, {
@@ -7287,7 +7289,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         ...sacoRecuperado
       });
       setEditingCuadId(null);
-      setCuadEntryForm({ ...cuadEntryForm, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "" });
+      setCuadEntryForm({ ...cuadEntryForm, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "", saco_nuevo_id: "" });
       if (esCambio) refreshSacks().catch(() => undefined);
       addToast("Registro actualizado", "success");
       await refreshCuadrilla();
@@ -7301,7 +7303,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       addToast("Abre una caja para entregar el anticipo (el dinero sale de la caja)", "error");
       return;
     }
-    const creado = await apiPost<{ ingreso_bodega?: { tipo: string; cantidad: number } | null }>("/cuadrilla/entries", {
+    const creado = await apiPost<{ ingreso_bodega?: { tipo: string; cantidad: number } | null; marca_saco_nuevo?: string | null; sacos_nuevos_bajados?: number }>("/cuadrilla/entries", {
       work_date: cuadEntryForm.work_date,
       activity_id: cuadEntryForm.activity_id,
       worker_name: cuadEntryForm.worker_name.trim(),
@@ -7317,7 +7319,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       });
     }
     setCuadEntryForm({ ...cuadEntryForm, worker_name: "", quantity: "", anticipo: "" });
-    const ingresoSacos = creado.ingreso_bodega ? ` · ♻️ ${creado.ingreso_bodega.cantidad} ${creado.ingreso_bodega.tipo} a bodega` : "";
+    const ingresoSacos = (creado.ingreso_bodega ? ` · ♻️ ${creado.ingreso_bodega.cantidad} ${creado.ingreso_bodega.tipo} a bodega` : "") +
+      (creado.sacos_nuevos_bajados ? ` · 🧵 bajaron ${creado.sacos_nuevos_bajados} ${creado.marca_saco_nuevo ?? "sacos"} nuevos` : "");
     if (ingresoSacos) refreshSacks().catch(() => undefined);
     addToast(`${anticipo > 0 ? "Registro + anticipo agregados" : "Registro agregado"}${ingresoSacos}`, "success");
     await refreshCuadrilla();
@@ -7334,12 +7337,13 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       quantity: String(en.quantity ?? ""),
       anticipo: "",
       saco_recuperado_id: en.saco_recuperado_id ?? "",
-      destino_saco: en.destino_saco ?? ""
+      destino_saco: en.destino_saco ?? "",
+      saco_nuevo_id: en.saco_nuevo_id ?? ""
     });
   }
   function cancelEditCuad() {
     setEditingCuadId(null);
-    setCuadEntryForm({ ...cuadEntryForm, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "" });
+    setCuadEntryForm({ ...cuadEntryForm, activity_id: "", worker_name: "", quantity: "", anticipo: "", saco_recuperado_id: "", destino_saco: "", saco_nuevo_id: "" });
   }
   function cuadEntryEsAuto(en: CuadrillaEntry) {
     return en.origen === "SECADORA" || en.origen === "VENTA" || en.origen === "PILADA";
@@ -27430,7 +27434,7 @@ Motivo (obligatorio):`, ""));
                       <label><span>Actividad (tarifa por saco/unidad) {cfgLink("Actividades y tarifas", "Actividades y tarifas")}</span>
                         <select value={cuadEntryForm.activity_id} onChange={(e) => {
                           const sigue = esActividadCambioSaco(cuadActivities.find((a) => a.id === e.target.value)?.name);
-                          setCuadEntryForm({ ...cuadEntryForm, activity_id: e.target.value, ...(sigue ? {} : { saco_recuperado_id: "", destino_saco: "" }) });
+                          setCuadEntryForm({ ...cuadEntryForm, activity_id: e.target.value, ...(sigue ? {} : { saco_recuperado_id: "", destino_saco: "", saco_nuevo_id: "" }) });
                           if (sigue && !sackInventory.length) refreshSacks().catch(() => undefined);
                         }}>
                           <option value="">Seleccione</option>
@@ -27452,9 +27456,26 @@ Motivo (obligatorio):`, ""));
                           grupos.set(g, [...(grupos.get(g) ?? []), sk]);
                         }
                         const elegido = sackInventory.find((sk) => sk.id === cuadEntryForm.saco_recuperado_id);
+                        const nuevo = sackInventory.find((sk) => sk.id === cuadEntryForm.saco_nuevo_id);
                         const n = Number(cuadEntryForm.quantity) || 0;
                         return (
                           <div className="sacoRecuperado">
+                            <div className="sacoRecuperado__head">🧵 Saco nuevo que se pone <span>baja del inventario de sacos</span></div>
+                            <label><span>Marca del Saco Nuevo</span>
+                              <select value={cuadEntryForm.saco_nuevo_id} onChange={(e) => setCuadEntryForm({ ...cuadEntryForm, saco_nuevo_id: e.target.value })}>
+                                <option value="">— No baja sacos —</option>
+                                {[...grupos.entries()].map(([g, items]) => (
+                                  <optgroup key={g} label={g}>
+                                    {items.map((sk) => <option key={sk.id} value={sk.id}>{sk.tipo} · quedan {Number(sk.stock ?? 0)}</option>)}
+                                  </optgroup>
+                                ))}
+                              </select>
+                            </label>
+                            {nuevo && (
+                              <small className="sacoRecuperado__nota">
+                                Baja {n > 0 ? n : "el N.º de"} saco(s) «{nuevo.tipo}»{n > 0 ? ` → quedan ${Number(nuevo.stock ?? 0) - n}` : ""}. Si editas el registro, solo se ajusta la diferencia; si lo borras, vuelven.
+                              </small>
+                            )}
                             <div className="sacoRecuperado__head">♻️ Sacos recuperados <span>{n > 0 ? `${n} saco(s) · el N.º de sacos` : "la cantidad es el N.º de sacos"}</span></div>
                             <label><span>Marca del Saco Recuperado</span>
                               <select value={cuadEntryForm.saco_recuperado_id} onChange={(e) => setCuadEntryForm({ ...cuadEntryForm, saco_recuperado_id: e.target.value })}>
@@ -27533,6 +27554,9 @@ Motivo (obligatorio):`, ""));
                                       </span>
                                     ) : (
                                       <span className="muted" style={{ marginLeft: 6, fontSize: 11 }}>({en.activity_name})</span>
+                                    )}
+                                    {en.marca_saco_nuevo && (
+                                      <small className="sacoRecuperado__tag">🧵 nuevo: {en.marca_saco_nuevo}</small>
                                     )}
                                     {en.destino_saco && (
                                       <small className={`sacoRecuperado__tag ${en.destino_saco === "BODEGA" ? "is-bodega" : ""}`}>
