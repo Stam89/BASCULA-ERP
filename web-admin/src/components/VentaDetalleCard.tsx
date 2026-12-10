@@ -59,8 +59,9 @@ export type VentaDetalleRegistro = VentaDetalleCalculo & {
   estibador?: string;
 };
 
-/** Desde cuántos QQ lo embarca la cuadrilla (menos: el estibador). Se puede cambiar en la venta. */
-const QQ_CUADRILLA = 10;
+/** Dueño 2026-12-09: el estibador despacha a lo mucho 2 QQ y se le paga A MANO en la Caja (📦 Estibada, él cuenta cuánto
+ *  despachó). Hasta 2 QQ la venta no anota estibada; más de 2 QQ la embarca la cuadrilla. Se puede cambiar en la venta. */
+const QQ_ESTIBADOR_MAX = 2;
 
 const diaEc = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
 const diaCorto = (f: string) => f.split("-").reverse().slice(0, 2).join("/");
@@ -184,7 +185,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
   const aMano = precioManual != null && calculoTarifa != null && Math.abs(precioManual - calculoTarifa.precioAplicado) > 0.00005;
   const hayCantidad = cantidad !== "" && Number(cantidad) > 0;
   const qqEmbarque = Math.round(([...lineas.map((l) => Number(l.qq) || 0), calculo && hayCantidad ? Number(calculo.qq) || 0 : 0]).reduce((t, x) => t + x, 0) * 100) / 100;
-  const embarco: "CUADRILLA" | "ESTIBADOR" | "NADIE" = embarcoElegido ?? (qqEmbarque >= QQ_CUADRILLA ? "CUADRILLA" : "ESTIBADOR");
+  const embarco: "CUADRILLA" | "ESTIBADOR" | "NADIE" = embarcoElegido ?? (qqEmbarque > QQ_ESTIBADOR_MAX ? "CUADRILLA" : "NADIE");
 
   function cambiarModo(m: ModoVentaDetalle, enfocar: "pill" | "siguiente") {
     setModo(m);
@@ -529,8 +530,11 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       {/* 🧺 ¿Quién lo embarcó? (dueño 2026-12-04): bastante → cuadrilla; poco, por unidades → estibador. Se le paga la estibada. */}
       {!verEmbarque && qqEmbarque > 0 && (embarco !== "ESTIBADOR" || estibador.trim()) && (
         <div className="vdPago" style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-          <span>🧺 Lo embarca: <b>{embarco === "CUADRILLA" ? "la cuadrilla" : embarco === "NADIE" ? "nadie (se lo llevó él)" : `estibador ${estibador}`}</b>
-            {" "}<small className="muted">{embarcoElegido ? "(cambiado a mano)" : `(automático: ${qqEmbarque < QQ_CUADRILLA ? `menos de ${QQ_CUADRILLA} QQ` : `${QQ_CUADRILLA} QQ o más`})`}</small></span>
+          <span>🧺 {embarco === "CUADRILLA" ? <>Lo embarca: <b>la cuadrilla</b></>
+              : embarco === "ESTIBADOR" ? <>Lo embarca: <b>estibador {estibador}</b> (queda pendiente de pagarle)</>
+              : embarcoElegido ? <>Lo embarca: <b>nadie (se lo llevó él)</b></>
+              : <>Hasta {QQ_ESTIBADOR_MAX} QQ: <b>al estibador se le paga a mano</b> en Caja › 📦 Estibada</>}
+            {" "}<small className="muted">{embarcoElegido ? "(cambiado a mano)" : `(automático: ${qqEmbarque > QQ_ESTIBADOR_MAX ? `más de ${QQ_ESTIBADOR_MAX} QQ` : `${QQ_ESTIBADOR_MAX} QQ o menos`})`}</small></span>
           <button type="button" className="btnGhost" onClick={() => setVerEmbarque(true)}>Cambiar</button>
         </div>
       )}
@@ -550,7 +554,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
           </label>
         )}
         {embarco !== "NADIE" && qqEmbarque > 0 && (
-          <p className="vdPago__info">Se le paga la estibada a {embarco === "CUADRILLA" ? "la cuadrilla" : estibador || "el estibador"} por {qqEmbarque} QQ.{embarcoElegido ? "" : ` (Sugerido: desde ${QQ_CUADRILLA} QQ la cuadrilla; menos, el estibador.)`}</p>
+          <p className="vdPago__info">Se le paga la estibada a {embarco === "CUADRILLA" ? "la cuadrilla" : estibador || "el estibador"} por {qqEmbarque} QQ.{embarcoElegido ? "" : ` (Sugerido: más de ${QQ_ESTIBADOR_MAX} QQ la cuadrilla; menos, al estibador se le paga a mano en 📦 Estibada.)`}</p>
         )}
       </div>
       )}
