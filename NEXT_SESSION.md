@@ -3,7 +3,7 @@
 Actualizado: 2026-12-10
 
 ## ▶ 10/12 · 🔠 Estado de cuenta del fomento más grande + 🧾 «A crédito (nos fiaron)» a la vista — PUBLICADO
-- Impresión del estado de cuenta del fomento: letras más grandes (tabla 15px, total 42px) y hoja A4 vertical (antes landscape y salía chiquito).
+- Impresión del estado de cuenta del fomento: letras más grandes (tabla 15px, total 42px), `@page size:auto` (usa el papel de la impresora) y en hoja chica 15×21/A5 (`@media print and (max-width:640px)`) baja la letra para que todo entre.
 - Compra / Gasto: «¿Cómo se pagó?» ahora tiene «🧾 A crédito (nos fiaron)» directo (antes escondido en «No es efectivo»); «No es efectivo» pasó a «🤝 Lo pagó otro socio».
 
 ## ▶ 10/12 · 🧾 Estado de cuenta del fomento con lo que REALMENTE debe + 📅 sacos de otro día — PUBLICADO

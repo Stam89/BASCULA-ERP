@@ -15855,7 +15855,18 @@ Motivo (obligatorio):`, ""));
         .contra{background:#fef2f2;border-color:#dc2626;color:#b91c1c}
         .sigs{display:flex;justify-content:space-around;margin-top:44px}
         .sig{text-align:center}.sig hr{width:180px;border:none;border-top:1px solid #111;margin:0 auto 4px}.sig span{font-size:15px}
-        @media print{@page{size:A4 portrait;margin:8mm}body{margin:0}}
+        @media print{@page{size:auto;margin:6mm}body{margin:0}}
+        /* Hoja chica (15×21 / A5, dueño 2026-12-10): todo entra sin cortar; en A4 queda la letra grande. */
+        @media print and (max-width:640px){
+          body{font-size:12px}
+          .hdr h1{font-size:20px}.hdr h2{font-size:11px}.hdr h3{font-size:14px}
+          .meta{font-size:11px}.badge{font-size:10px}.sec h4{font-size:12px}
+          th{font-size:9px;padding:3px 4px}td{font-size:11px;padding:3px 4px}td small{font-size:9px}
+          .subt{width:100% !important}.subt td{font-size:12px;padding:2px 4px}
+          .result{padding:10px 12px;margin-top:10px}.result .cap{font-size:13px}.result .amt{font-size:30px}
+          .result div:last-child{font-size:12px !important}
+          .sigs{margin-top:30px}.sig hr{width:140px}.sig span{font-size:12px}
+        }
       </style></head><body>
       <div class="hdr">
         <h1>${esc(appSettings.business_name)}</h1>
