@@ -7670,3 +7670,10 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .cdResumen__saldo { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .cdResumen__saldo strong { font-size: 22px; }
 .cdResumen__marcadas { color: var(--c-brand); font-weight: 600; }
+.crucePersona { display: grid; gap: 6px; margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--c-brand, #16a34a); border-radius: 12px; }
+.crucePersona__lados { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.crucePersona__lados > div { display: grid; align-content: start; gap: 4px; padding: 8px; border: 1px solid var(--c-border, #cbd5e1); border-radius: 10px; }
+.crucePersona__lados strong { font-size: 18px; }
+.unirCliente__lista { display: grid; gap: 6px; max-height: 280px; overflow: auto; margin-top: 8px; }
+.unirCliente__lista button { text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--c-border, #cbd5e1); background: transparent; }
+.unirCliente__lista button.is-on { border-color: var(--c-brand); background: var(--c-tint-1); font-weight: 600; }

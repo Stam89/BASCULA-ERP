@@ -76,7 +76,7 @@ export async function estadoDeCuenta(db: Db, lado: Lado, accionistaId: string, n
   const filas = (await filasDeLaCuenta(db, lado, accionistaId, nombre))
     .sort((a, b) => ms(a.created_at) - ms(b.created_at));
   const ids = filas.map((r) => String(r.id));
-  const [eventos, rastros, manuales] = ids.length === 0 ? [[], [], []] as Fila[][] : await Promise.all([
+  const [eventos, rastros, manuales, cruces] = ids.length === 0 ? [[], [], [], []] as Fila[][] : await Promise.all([
     db.query(`SELECT * FROM cuenta_saldo_eventos WHERE tabla = $1 AND cuenta_id = ANY($2) ORDER BY id`, [tabla, ids]).then((r) => r.rows),
     db.query(
       `SELECT c.cuenta_id, c.monto::float AS monto, c.created_at AS t, m.id AS mov_id, m.created_at AS fecha, COALESCE(m.medio, 'EFECTIVO') AS medio,
@@ -93,7 +93,9 @@ export async function estadoDeCuenta(db: Db, lado: Lado, accionistaId: string, n
           AND NOT EXISTS (SELECT 1 FROM cash_movement_cuentas c WHERE c.cash_movement_id = m.id)`,
       [tabla, ids, lado === "CXP" ? "EXPENSE" : "INCOME"]
     ).then((r) => r.rows),
-    db.query(`SELECT * FROM deudas_manuales WHERE ref_id = ANY($1)`, [ids]).then((r) => r.rows)
+    db.query(`SELECT * FROM deudas_manuales WHERE ref_id = ANY($1)`, [ids]).then((r) => r.rows),
+    // ⇄ Cruces a mano con la misma persona (lo que me debe contra lo que le debo): sin caja.
+    db.query(`SELECT * FROM cruces_persona WHERE cuenta_id = ANY($1)`, [ids]).then((r) => r.rows).catch(() => [])
   ]);
   const dmDe = new Map(manuales.map((d) => [String(d.ref_id), d]));
   const pago = lado === "CXP" ? "Pago" : "Cobro";
@@ -169,6 +171,12 @@ export async function estadoDeCuenta(db: Db, lado: Lado, accionistaId: string, n
           usados.add(i);
           const x = ra[i];
           poner(abonoDeRastro(x, ms(x.fecha) <= t ? x.fecha : e.creado, monto, id), 1);
+        } else if (cruces.some((x) => String(x.cuenta_id) === id && Math.abs(ms(x.created_at) - t) < 5000 && casi(Number(x.monto), monto))) {
+          poner({
+            id: `e-${e.id}`, fecha: new Date(e.creado).toISOString(), tipo: "ABONO", clase: "⇄ Cruce",
+            concepto: lado === "CXP" ? "Se descontó de lo que esta persona te debe (sin caja)" : "Se descontó de lo que tú le debes a esta persona (sin caja)",
+            comprobante: null, cargo: 0, abono: round2(monto), cuenta_id: id
+          }, 1);
         } else {
           poner({
             id: `e-${e.id}`, fecha: new Date(e.creado).toISOString(), tipo: "ABONO", clase: "Abono sin caja",
@@ -181,6 +189,13 @@ export async function estadoDeCuenta(db: Db, lado: Lado, accionistaId: string, n
         if (i < 0) i = ra.findIndex((x, k) => !reversaUsada.has(k) && x.reversed_at && casi(Number(x.monto), resto));
         if (i >= 0) reversaUsada.add(i);
         const x = i >= 0 ? ra[i] : null;
+        if (!x && cruces.some((c) => String(c.cuenta_id) === id && c.anulado_at && Math.abs(ms(c.anulado_at) - t) < 5000)) {
+          poner({
+            id: `e-${e.id}`, fecha: new Date(e.creado).toISOString(), tipo: "CARGO", clase: "Cruce anulado",
+            concepto: "Se deshizo un cruce: vuelve a deber lo que se había descontado", comprobante: null, cargo: round2(resto), abono: 0, cuenta_id: id
+          }, 1);
+          continue;
+        }
         poner({
           id: `e-${e.id}`, fecha: new Date(e.creado).toISOString(), tipo: "CARGO", clase: x ? `${pago} anulado` : "Vuelve a deber",
           concepto: x ? `Se anuló el ${pago.toLowerCase()} ${compRastro(x)}${x.reversed_reason ? `: ${x.reversed_reason}` : ""}` : "El saldo volvió a subir (pago anulado o ajuste)",

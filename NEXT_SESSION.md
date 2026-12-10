@@ -1,6 +1,12 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-12-09
+Actualizado: 2026-12-10
+
+## ▶ 10/12 · ⇄ Cruce a mano con la misma persona + 🔗 unir clientes — PUBLICADO (migración 20261174)
+- Caso JACOBO MACIAS en OPERACION STALYN: le debe arroz (CxC) y STALYN le debe la selectora (CxP). Dueño: «descuentos manual, no automático».
+- `services/cruce-persona.ts` + `/estado-cuenta/cruce` (GET, POST {nombre, monto, nota}, POST /:lote/anular con ANULAR). La persona = mismo nombre en Por Cobrar y Por Pagar (`filasDeLaCuenta`). Baja las DOS deudas en el monto escrito, de la más vieja a la más nueva, SIN caja; tabla `cruces_persona`. No entran cuentas entre socios, Transporte (`campo_cxp`) ni «por confirmar». El kardex los muestra como «⇄ Cruce» / «Cruce anulado».
+- `POST /customers/:id/unir {destino_id}` (admin o clave): mueve todas las FK a customers (se leen de pg_constraint), completa cédula/teléfono/dirección, borra el que sobra y anota en `clientes_unidos`.
+- Pantalla: en «Ver detalle y cobrar/pagar» sale el recuadro «⇄ X te debe … y tú le debes …» con «Descontar una deuda con la otra (a mano)» y la lista de descuentos con «deshacer». En Por Cobrar, «🔗 Es la misma persona que otro cliente» (solo con clave).
 
 ## ▶ 09/12 · 📒 Estado de cuenta en su propia ventana — PUBLICADO
 - Dueño (celular): el historial largo hacía extenso y confuso registrar un abono. Las tarjetas de cada cuenta con saldo también: a la vista solo «Saldo total · N cuentas» + «💳 Ver las N cuentas» (ventana; ahí se marcan cuáles pagar y «✓ Listo»). `CuentaDetalleModal` (Por Cobrar y Por Pagar) abre ya en lo que debe + abono; «📒 Ver estado de cuenta (todo el historial)» abre el kardex en una ventana encima; «− Registrar abono» desde ahí la cierra y salta al abono.

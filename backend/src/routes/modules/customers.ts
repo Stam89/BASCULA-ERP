@@ -2,7 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
 import { asyncRoute } from "../../http/async-route.js";
-import { requireAdmin, type AuthenticatedRequest } from "../../auth/require-auth.js";
+import { requireAdmin, requirePermiso, type AuthenticatedRequest } from "../../auth/require-auth.js";
+import { inTransaction } from "../../db/transaction.js";
+import { ApiError } from "../../http/error-handler.js";
 import { listarPersonasVentaDetalle } from "../../services/venta-detalle-personas.js";
 
 export const customersRouter = Router();
@@ -147,4 +149,44 @@ customersRouter.get("/product/:productId/presentations", asyncRoute(async (req, 
     [req.params.productId]
   );
   res.json(result.rows);
+}));
+
+// 🔗 Unir dos clientes que son la MISMA persona (dueño 2026-12-10: «JACOBO» y «JACOBO MACIAS»). Todo lo del cliente
+// que sobra (ventas, Por Cobrar, pedidos, guías, tarifas…) pasa al que queda y el que sobra se borra. Así su estado de
+// cuenta queda en una sola cuenta. Solo el administrador con la clave para corregir. Queda anotado en clientes_unidos.
+customersRouter.post("/:id/unir", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const origen = z.string().uuid().parse(req.params.id);
+  const { destino_id: destino } = z.object({ destino_id: z.string().uuid() }).parse(req.body);
+  if (origen === destino) throw new ApiError(400, "Elige otro cliente: es el mismo.");
+  const r = await inTransaction(async (client) => {
+    const cl = (await client.query("SELECT * FROM customers WHERE id = ANY($1::uuid[]) FOR UPDATE", [[origen, destino]])).rows;
+    const o = cl.find((x) => x.id === origen);
+    const d = cl.find((x) => x.id === destino);
+    if (!o || !d) throw new ApiError(404, "No se encontró uno de los dos clientes.");
+    // Todas las tablas que apuntan a un cliente (se leen de la base: si mañana hay una nueva, también se mueve).
+    const fks = (await client.query(
+      `SELECT cl.relname AS tabla, a.attname AS col
+         FROM pg_constraint con JOIN pg_class cl ON cl.oid = con.conrelid
+         JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = ANY(con.conkey)
+        WHERE con.contype = 'f' AND con.confrelid = 'customers'::regclass`
+    )).rows as Array<{ tabla: string; col: string }>;
+    const movidos: Record<string, number> = {};
+    for (const f of fks) {
+      const u = await client.query(`UPDATE "${f.tabla}" SET "${f.col}" = $1 WHERE "${f.col}" = $2`, [destino, origen]);
+      if (u.rowCount) movidos[`${f.tabla}.${f.col}`] = u.rowCount;
+    }
+    // Datos que el que queda no tenía (cédula, teléfono, dirección).
+    await client.query(
+      `UPDATE customers SET identification = COALESCE(NULLIF(identification, ''), $2), phone = COALESCE(NULLIF(phone, ''), $3),
+              address = COALESCE(NULLIF(address, ''), $4) WHERE id = $1`,
+      [destino, o.identification ?? null, o.phone ?? null, o.address ?? null]
+    );
+    await client.query(
+      "INSERT INTO clientes_unidos (origen_id, origen_nombre, destino_id, destino_nombre, detalle, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+      [origen, o.full_name, destino, d.full_name, JSON.stringify({ movidos, origen: o }), (req as AuthenticatedRequest).user?.id ?? null]
+    );
+    await client.query("DELETE FROM customers WHERE id = $1", [origen]);
+    return { ok: true, queda: d.full_name, se_unio: o.full_name, movidos };
+  });
+  res.json(r);
 }));

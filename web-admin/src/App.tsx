@@ -32,6 +32,7 @@ import { AbonoPilada } from "./components/AbonoPilada";
 import { ImportarActivosExcel } from "./components/ImportarActivosExcel";
 import { MatrizPorPagar } from "./components/MatrizPorPagar";
 import { CuentasSaldadas, EstadoCuenta, EstadoCuentaModal } from "./components/EstadoCuenta";
+import { CrucePersona, UnirCliente } from "./components/CrucePersona";
 import { ConfigImpresoras } from "./components/ConfigImpresoras";
 import { imprimirDocumento, ventanaDeImpresion } from "./impresion";
 import { TEMAS, guardarTema, temaGuardado, type Tema } from "./tema";
@@ -26088,6 +26089,20 @@ Motivo (obligatorio):`, ""));
                 nombre={detalleGrupo.nombre}
                 rows={receivableRows(detalleGrupo.items)}
                 color="cobrar"
+                cruce={detalleGrupo.items.some((it) => it.entre_socios) ? undefined : (
+                  <>
+                    <CrucePersona nombre={detalleGrupo.nombre} puedeAnular={canAnular} avisar={addToast}
+                      recarga={`${detalleGrupo.items.length}-${detalleGrupo.items.reduce((s, r) => s + Number(r.balance), 0)}`}
+                      onCambio={() => Promise.all([refreshReceivables(), refreshPayables()]).catch(() => undefined)} />
+                    {canAnular && detalleGrupo.items[0]?.customer_id && (() => {
+                      const cid = detalleGrupo.items[0].customer_id!;
+                      return detalleGrupo.items.every((it) => it.customer_id === cid) ? (
+                        <UnirCliente customerId={cid} nombre={detalleGrupo.nombre} avisar={addToast}
+                          onUnido={() => { setArDetalleKey(null); return refreshReceivables().catch(() => undefined); }} />
+                      ) : null;
+                    })()}
+                  </>
+                )}
                 disabled={!dashboard.current_cash_register && !cobroRecibidoPor}
                 disabledMsg="Abre una caja para poder cobrar (o elige abajo quién recibió el dinero)."
                 onClose={() => { setArDetalleKey(null); setCobroRecibidoPor(""); reiniciarMedio(); setMedioCobroElegido(false); setPagosConPlata({}); }}
@@ -26347,6 +26362,9 @@ Motivo (obligatorio):`, ""));
                 nombre={detalleGrupo.nombre}
                 rows={payableRows(detalleGrupo.items)}
                 color="pagar"
+                cruce={<CrucePersona nombre={detalleGrupo.nombre} puedeAnular={canAnular} avisar={addToast}
+                  recarga={detalleGrupo.items.reduce((s, r) => s + Number(r.balance), 0)}
+                  onCambio={() => Promise.all([refreshReceivables(), refreshPayables()]).catch(() => undefined)} />}
                 extra={(() => {
                   const sel = detalleGrupo.items.filter((p) => p.reference_type === "selectora_servicio" && p.selectora_provider_id && Number(p.balance) > 0);
                   const esTransporte = detalleGrupo.items.length > 0 && detalleGrupo.items.every((p) => p.reference_type === "campo_servicio");
@@ -32485,6 +32503,8 @@ function CuentaDetalleModal(props: {
   onVerInforme?: (informeId: string) => void;
   /** Bloque propio de esta cuenta, debajo del estado de cuenta. */
   extra?: React.ReactNode;
+  /** ⇄ Cruce a mano con la misma persona y 🔗 unir clientes (dueño 2026-12-10). */
+  cruce?: React.ReactNode;
   /** 📒 Estado de cuenta con historial (kardex): recibe cómo abrir el abono de este detalle. */
   kardex?: (abrirAbono: () => void) => React.ReactNode;
   /** Caja MIXTA: el cobro/pago pregunta si fue en efectivo o por el banco. */
@@ -32606,6 +32626,7 @@ function CuentaDetalleModal(props: {
         </div>
         </div>
         )}
+        {props.cruce}
         {props.extra}
 
         {props.recibidoPor && props.recibidoPor.opciones.length > 0 && (() => {
