@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🖨️ Liquidación en hoja 15×21 + fomento de MARCELO MOTA descontado — PUBLICADO
+- Impresión de la liquidación: `@page size:auto` y en hoja chica (`@media print and (max-width:640px)`) baja letra y relleno para que entren las 7 columnas.
+- DATOS REALES (orden del dueño, respaldo `respaldo-mota-*.json` en el scratchpad): LIQ-20261210202647-7O8U (STALYN, neto $957.15) se había hecho con «No, dejarlo pendiente» en el fomento. Con `editarRubrosLiquidacion` fomento=957.15: neto 0, CxP del arroz anulada, fomento libreta 53 (ROVINSON) cerrado y renovado por $2,434.35, cruce STALYN→ROVINSON $957.15 (igual que VALENTIN). nota_fomento borrada.
+
 ## ▶ 10/12 · 🔠 Estado de cuenta del fomento más grande + 🧾 «A crédito (nos fiaron)» a la vista — PUBLICADO
 - Impresión del estado de cuenta del fomento: letras más grandes (tabla 15px, total 42px), `@page size:auto` (usa el papel de la impresora) y en hoja chica 15×21/A5 (`@media print and (max-width:640px)`) baja la letra para que todo entre.
 - Compra / Gasto: «¿Cómo se pagó?» ahora tiene «🧾 A crédito (nos fiaron)» directo (antes escondido en «No es efectivo»); «No es efectivo» pasó a «🤝 Lo pagó otro socio».

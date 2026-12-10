@@ -15758,7 +15758,17 @@ Motivo (obligatorio):`, ""));
         .sig{text-align:center}
         .sig hr{width:180px;border:none;border-top:1px solid #111;margin:0 auto 4px}
         .sig span{font-size:11.5px}
-        @media print{body{margin:8mm}}
+        @media print{@page{size:auto;margin:6mm}body{margin:0}}
+        /* Hoja chica 15×21 / A5 (dueño 2026-12-10): todo entra a lo ancho sin cortar columnas. */
+        @media print and (max-width:640px){
+          body{font-size:11px}
+          .emp{font-size:10px;flex-wrap:wrap;gap:2px}.emp b{font-size:12px}
+          .barra .nom{font-size:18px;padding:4px 8px}.barra .soc{font-size:16px;padding:4px 8px;min-width:40px}
+          table.h th{font-size:9.5px;padding:3px 4px}table.h td{font-size:10.5px;padding:3px 4px}
+          .pie td{font-size:10.5px;padding:3px 4px}
+          .total{flex-wrap:wrap}.total .t1,.total .t2{font-size:12px;padding:5px 8px}.total .t3{font-size:14px;padding:5px 10px;min-width:100px}
+          .sigs{margin-top:30px}.sig hr{width:130px}.sig span{font-size:10.5px}
+        }
       </style></head><body>
       <div class="emp">
         <div><b>${appSettings.business_name}</b>${appSettings.ruc ? ` · RUC ${appSettings.ruc}` : ""}${appSettings.phone ? ` · Telf ${appSettings.phone}` : ""}</div>
