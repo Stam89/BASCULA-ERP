@@ -11729,7 +11729,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     // 💳 No es efectivo · lo pagó otro socio: el gasto queda en esta caja sin sacar efectivo y se cruza con ese socio.
     const pagadoPor = movement === "EXPENSE" && movNoEfectivo && !aCredito && !esFondo && !esActivo && !maquinaId && !porCuentaDe && !movDeTransporte
       ? movPagadoPor || undefined : undefined;
-    if (movement === "EXPENSE" && movNoEfectivo && !aCredito && !pagadoPor) throw new Error("«No es efectivo»: elige «A crédito» o el socio que lo pagó.");
+    if (movement === "EXPENSE" && movNoEfectivo && !aCredito && !pagadoPor) throw new Error("«Lo pagó otro socio»: elige qué socio lo pagó.");
     const limpiarEgreso = () => {
       safeResetForm(formElement);
       setMovCategory(""); setMovSubcategoria(""); setMovProveedor(""); setMovVence(""); setMovOpcionesOpen(false);
@@ -15831,31 +15831,31 @@ Motivo (obligatorio):`, ""));
       <title>Estado de Cuenta — Fomento</title>
       <style>
         *{box-sizing:border-box}
-        body{font-family:Arial,sans-serif;font-size:13px;color:#111;margin:22px 30px}
+        body{font-family:Arial,sans-serif;font-size:15px;color:#111;margin:14px 18px}
         .hdr{text-align:center;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:12px}
-        .hdr h1{margin:0;font-size:19px;letter-spacing:1px}
-        .hdr h2{margin:2px 0;font-size:12px;font-weight:normal}
-        .hdr h3{margin:6px 0 0;font-size:15px;letter-spacing:2px;text-transform:uppercase}
-        .meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;font-size:12px}
-        .badge{display:inline-block;padding:2px 10px;border-radius:10px;font-size:11px;font-weight:700}
+        .hdr h1{margin:0;font-size:26px;letter-spacing:1px}
+        .hdr h2{margin:2px 0;font-size:14px;font-weight:normal}
+        .hdr h3{margin:6px 0 0;font-size:19px;letter-spacing:2px;text-transform:uppercase}
+        .meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;font-size:15px}
+        .badge{display:inline-block;padding:2px 10px;border-radius:10px;font-size:13px;font-weight:700}
         .b-cerrado{background:#374151;color:#fff}.b-activo{background:#dcfce7;color:#15803d}
         .sec{margin-top:12px}
-        .sec h4{margin:0 0 5px;font-size:12px;font-weight:700;color:#374151;background:#eef2f7;padding:5px 8px;border-radius:5px;border-left:4px solid #0f766e;text-transform:uppercase;letter-spacing:.03em}
+        .sec h4{margin:0 0 5px;font-size:15px;font-weight:700;color:#374151;background:#eef2f7;padding:5px 8px;border-radius:5px;border-left:4px solid #0f766e;text-transform:uppercase;letter-spacing:.03em}
         table{width:100%;border-collapse:collapse;margin-bottom:4px}
-        th{background:#f0f0f0;padding:5px 8px;text-align:left;border:1px solid #bbb;font-size:10px;text-transform:uppercase}
-        td{padding:5px 8px;border:1px solid #ccc;font-size:11px}
-        td small{display:block;margin-top:2px;color:#6b7280;font-size:9px}
+        th{background:#f0f0f0;padding:6px 8px;text-align:left;border:1px solid #bbb;font-size:13px;text-transform:uppercase}
+        td{padding:6px 8px;border:1px solid #ccc;font-size:15px}
+        td small{display:block;margin-top:2px;color:#6b7280;font-size:12px}
         tfoot td{font-weight:700;background:#fafafa}
-        .subt{width:320px;margin-left:auto}.subt td{border:none;padding:3px 8px}
+        .subt{width:480px !important;margin-left:auto}.subt td{border:none;padding:4px 8px;font-size:16px}
         .subt .lbl{text-align:right;font-weight:600;padding-right:12px}.subt .val{text-align:right}
         .result{margin-top:16px;padding:16px 20px;border-radius:10px;text-align:center;border:3px solid}
-        .result .cap{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
-        .result .amt{font-size:30px;font-weight:800;letter-spacing:.5px}
+        .result .cap{font-size:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+        .result .amt{font-size:42px;font-weight:800;letter-spacing:.5px}
         .favor{background:#f0fdf4;border-color:#16a34a;color:#15803d}
         .contra{background:#fef2f2;border-color:#dc2626;color:#b91c1c}
         .sigs{display:flex;justify-content:space-around;margin-top:44px}
-        .sig{text-align:center}.sig hr{width:180px;border:none;border-top:1px solid #111;margin:0 auto 4px}.sig span{font-size:12px}
-        @media print{@page{size:landscape;margin:10mm}body{margin:0}}
+        .sig{text-align:center}.sig hr{width:180px;border:none;border-top:1px solid #111;margin:0 auto 4px}.sig span{font-size:15px}
+        @media print{@page{size:A4 portrait;margin:8mm}body{margin:0}}
       </style></head><body>
       <div class="hdr">
         <h1>${esc(appSettings.business_name)}</h1>
@@ -15899,7 +15899,7 @@ Motivo (obligatorio):`, ""));
       ${pos ? `<div class="result ${neto < -0.005 ? "contra" : "favor"}">
         <div class="cap">${neto < -0.005 ? "EL AGRICULTOR DEBE EN TOTAL" : neto > 0.005 ? "SE LE DEBE AL AGRICULTOR" : "SALDADO · NO DEBE NADA"}</div>
         <div class="amt">$ ${Math.abs(neto).enReal()}</div>
-        <div style="font-size:12px;margin-top:6px;font-weight:700;line-height:1.5">${lineasPos.join("<br/>")}</div>
+        <div style="font-size:16px;margin-top:6px;font-weight:700;line-height:1.5">${lineasPos.join("<br/>")}</div>
       </div>` : `<div class="result ${cuenta.saldado ? "favor" : "contra"}">
         <div class="cap">${cuenta.saldado ? "SALDADO" : "DEUDA PENDIENTE"}</div>
         <div class="amt">$ ${cuenta.deudaPendiente.enReal()}</div>
@@ -23324,7 +23324,8 @@ Motivo (obligatorio):`, ""));
                       const formas: Array<[FormaPagoEgreso, string]> = [
                         ...(mixta ? [["EFECTIVO", "💵 Efectivo"], ["TRANSFERENCIA", "🏦 Transferencia"], ["TARJETA", "💳 Tarjeta"]] as Array<[FormaPagoEgreso, string]>
                           : [["EFECTIVO", dashboard.current_cash_register?.tipo === "BANCO" ? "🏦 Del banco" : "💵 De la caja"]] as Array<[FormaPagoEgreso, string]>),
-                        ...(creditoPosible && !(deTransportePosible && movDeTransporte) ? [["CREDITO", "🧾 Crédito"]] as Array<[FormaPagoEgreso, string]> : [])
+                        // 🧾 A crédito a la vista (dueño 2026-12-10: «no hay la opción de que si nos da crédito»; estaba dentro de «No es efectivo»).
+                        ...(creditoPosible && noEfectivoPosible && !(deTransportePosible && movDeTransporte) ? [["CREDITO", "🧾 A crédito (nos fiaron)"]] as Array<[FormaPagoEgreso, string]> : [])
                       ];
                       const elegirTransporte = (si: boolean) => {
                         setMovDeTransporte(si);
@@ -23422,22 +23423,19 @@ Motivo (obligatorio):`, ""));
                           <div>
                             <span style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>¿Cómo se pagó?</span>
                             <div className="teq-pago" role="radiogroup" aria-label="Cómo se pagó">
-                              {formas.filter(([f]) => f !== "CREDITO").map(([f, t]) => (
+                              {formas.map(([f, t]) => (
                                 <button key={f} type="button" role="radio" aria-checked={!movNoEfectivo && movFormaPago === f} className={!movNoEfectivo && movFormaPago === f ? "is-on" : ""}
                                   onClick={() => { setMovNoEfectivo(false); setMovPagadoPor(""); setMovFormaPago(f); }}>{t}</button>
                               ))}
-                              {noEfectivoPosible && (creditoPosible || otrosSocios.length > 0) && (
+                              {noEfectivoPosible && otrosSocios.length > 0 && (
                                 <button type="button" role="radio" aria-checked={movNoEfectivo} className={movNoEfectivo ? "is-on" : ""}
-                                  onClick={() => { setMovNoEfectivo(true); setMovPagadoPor(""); setMovFormaPago(creditoPosible ? "CREDITO" : "EFECTIVO"); }}>🧾 No es efectivo</button>
+                                  onClick={() => { setMovNoEfectivo(true); setMovPagadoPor(""); setMovFormaPago("EFECTIVO"); }}>🤝 Lo pagó otro socio</button>
                               )}
                             </div>
                             {movNoEfectivo && (
                               <div className="cjNoEfectivo">
-                                <small className="muted">No sale de la gaveta. ¿Cómo quedó?</small>
+                                <small className="muted">No sale de la gaveta. ¿Quién lo pagó?</small>
                                 <div className="teq-pago">
-                                  {creditoPosible && (
-                                    <button type="button" className={movFormaPago === "CREDITO" ? "is-on" : ""} onClick={() => { setMovPagadoPor(""); setMovFormaPago("CREDITO"); }}>🧾 A crédito</button>
-                                  )}
                                   {otrosSocios.map((s) => (
                                     <button key={s.id} type="button" className={movPagadoPor === s.id ? "is-on" : ""}
                                       onClick={() => { setMovPagadoPor(s.id); setMovFormaPago("EFECTIVO"); }}>💳 Lo pagó {s.name}</button>

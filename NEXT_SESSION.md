@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🔠 Estado de cuenta del fomento más grande + 🧾 «A crédito (nos fiaron)» a la vista — PUBLICADO
+- Impresión del estado de cuenta del fomento: letras más grandes (tabla 15px, total 42px) y hoja A4 vertical (antes landscape y salía chiquito).
+- Compra / Gasto: «¿Cómo se pagó?» ahora tiene «🧾 A crédito (nos fiaron)» directo (antes escondido en «No es efectivo»); «No es efectivo» pasó a «🤝 Lo pagó otro socio».
+
 ## ▶ 10/12 · 🧾 Estado de cuenta del fomento con lo que REALMENTE debe + 📅 sacos de otro día — PUBLICADO
 - Imprimir estado de cuenta de un fomento: el recuadro final ya no dice solo «SALDADO $0.00»; usa `GET /fomentos/:id/posicion-agricultor` (sus otros fomentos abiertos de los socios visibles + Por Pagar a él: solo liquidaciones/saldo inicial, no las deudas entre socios con su nombre) y muestra «EL AGRICULTOR DEBE EN TOTAL / SE LE DEBE / SALDADO» con el detalle. Ej. VALENTIN: debe $743.33 (fomento renovado con ROVINSON).
 - Compra de sacos desde Compra / Gasto: «📅 Fecha de la compra»; `/sacks/purchases` acepta `fecha` y pasa el egreso y la entrada de sacos a ese día (cambiarFechaDeMovimiento).
