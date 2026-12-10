@@ -1138,24 +1138,16 @@ cuadrillaRouter.post("/pago-estibada", asyncRoute(async (req, res) => {
     }
     const extra = round2(body.monto - tomado);
     const tarifa = Number(activity.unit_rate) > 0 ? Number(activity.unit_rate) : 0.1;
-    let extraId: string | null = null;
-    const qqExtra = Math.round((extra / tarifa) * 1000) / 1000;
-    if (extra > 0.005) {
-      extraId = (await client.query(
-        `INSERT INTO cuadrilla_entries
-           (work_date, activity_id, activity_name, worker_name, quantity, unit_rate, subtotal, notes, created_by, origen, paid_at, cash_register_id)
-         VALUES (COALESCE($1::date, (now() AT TIME ZONE 'America/Guayaquil')::date), $2, $3, $4, $5, $6, $7, $8, $9, 'CAJA', now(), $10)
-         RETURNING id`,
-        [fechaMov, activity.id, activity.name, quien, qqExtra, tarifa, extra,
-         [body.description, "Notas de venta que trajo el estibador"].filter(Boolean).join(" · ").slice(0, 480), auth.user?.id ?? null, body.cash_register_id]
-      )).rows[0].id;
-    }
+    // Dueño 2026-12-09: lo que el cajero le paga por los bultos que contó ($0.10 c/u) NO va a la hoja de la cuadrilla;
+    // queda solo como egreso de mano de obra de la caja (anularlo lo devuelve sin nada más que deshacer).
+    const extraId: string | null = null;
+    const qqExtra = 0;
     if (ids.length) {
       await client.query("UPDATE cuadrilla_entries SET paid_at = now(), cash_register_id = $2 WHERE id = ANY($1::uuid[])", [ids, body.cash_register_id]);
     }
     const partes = [
       ids.length ? `${ids.length} pendiente${ids.length === 1 ? "" : "s"} $${tomado.toFixed(2)}` : "",
-      extra > 0.005 ? `${qqExtra} QQ × $${tarifa} = $${extra.toFixed(2)}` : ""
+      extra > 0.005 ? `$${extra.toFixed(2)} por los bultos que contó el cajero` : ""
     ].filter(Boolean).join(" + ");
     const mov = (await client.query(
       `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by)
@@ -1170,7 +1162,7 @@ cuadrillaRouter.post("/pago-estibada", asyncRoute(async (req, res) => {
         [[...ids, ...(extraId ? [extraId] : [])], mov.id]
       );
     }
-    return { cash_movement_id: mov.id, pendientes: ids.length, pagado_pendiente: tomado, extra, qq_extra: extra > 0.005 ? qqExtra : 0, tarifa };
+    return { cash_movement_id: mov.id, pendientes: ids.length, pagado_pendiente: tomado, extra, qq_extra: qqExtra, tarifa };
   });
   res.status(201).json(out);
 }));

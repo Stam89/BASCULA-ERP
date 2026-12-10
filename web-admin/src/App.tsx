@@ -11682,7 +11682,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       limpiarEgreso();
       addToast(`📦 Estibada de ${provTxt.toUpperCase()}: ${money(amount)}` +
         (r.pendientes ? ` · pagó ${r.pendientes} estibada${r.pendientes === 1 ? "" : "s"} pendiente${r.pendientes === 1 ? "" : "s"} (${money(r.pagado_pendiente)})` : "") +
-        (r.extra > 0 ? ` · ${r.qq_extra} QQ nuevos en Cuadrilla` : "") + " · Nómina planta", "success");
+        " · mano de obra (Nómina planta)", "success");
       await refreshCaja(registerId);
       return;
     }
@@ -23266,7 +23266,7 @@ Motivo (obligatorio):`, ""));
                             </div>
                           )}
                           <label style={{ fontSize: 13, fontWeight: 600 }}>
-                            <span style={{ display: "block", marginBottom: 4 }}>{credito ? "🏪 ¿A quién se le debe? *" : esEstibada(movCategory, movSubcategoria) && esMatrizActiva ? <>📦 ¿Qué estibador? * <span className="muted" style={{ fontWeight: 400 }}>(paga primero sus estibadas pendientes; queda en Cuadrilla / Nómina, no en Obra civil)</span></> : <>🏪 ¿A quién se le paga? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></>}</span>
+                            <span style={{ display: "block", marginBottom: 4 }}>{credito ? "🏪 ¿A quién se le debe? *" : esEstibada(movCategory, movSubcategoria) && esMatrizActiva ? <>📦 ¿Qué estibador? * <span className="muted" style={{ fontWeight: 400 }}>($0.10 por bulto que cuentas; sale como mano de obra, no va a la hoja de la Cuadrilla)</span></> : <>🏪 ¿A quién se le paga? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></>}</span>
                             <input list="proveedoresCajaList" value={movProveedor} onChange={(e) => setMovProveedor(e.target.value)}
                               placeholder="Busca o escribe el proveedor (si es nuevo se crea)" required={credito}
                               style={{ width: "100%", padding: "8px 10px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }} />

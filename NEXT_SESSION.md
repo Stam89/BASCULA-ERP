@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 📦 Estibada a mano: ya no va a la hoja de la cuadrilla — PUBLICADO
+- `POST /cuadrilla/pago-estibada`: lo que el cajero paga por los bultos que contó ($0.10 por bulto) queda solo como egreso PAGO_MANO_OBRA; ya no crea la fila origen CAJA en `cuadrilla_entries`. Sigue pagando primero las estibadas de venta pendientes del estibador (si alguna venta lo eligió a mano). Al anular, no hay nada más que deshacer.
+
 ## ▶ 09/12 · 🛒 Venta detalle más simple: dueño y embarque en un renglón — PUBLICADO
 - `VentaDetalleCard.tsx`: en la caja de la Matriz «¿De quién es el arroz?» queda cerrado en «🕒 Se asigna al cierre» (POR_ASIGNAR, como ya era por defecto) con «Es de un socio · cambiar»; se abre solo si elige cargar a cuenta/fomento. En cajas de socios no se pregunta (sale del socio, como antes).
 - «¿Quién lo embarcó?» cerrado. Desde el 09/12, por orden del dueño: hasta 2 QQ NO se anota estibada (al estibador se le paga a mano en Caja › 📦 Estibada; él dice cuánto despachó); más de 2 QQ, la cuadrilla. Antes era < 10 QQ el estibador de turno y ≥ 10 la cuadrilla con «Cambiar». El estibador de turno se recuerda en el equipo (localStorage `bascula-erp:vd-estibador`). Se abre solo si falta el nombre del estibador.
