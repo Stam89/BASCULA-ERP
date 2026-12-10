@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 💵 Venta detalle pagada entra a la caja al momento (se deshizo «por confirmar» SOLO en venta detalle) — PUBLICADO
+- El dueño aclaró: «las ventas de caja si se pone efectivo entra en efectivo». Se revirtió el cambio de 6a0f083 en `sales.ts` (git apply -R): contado, en parte, «asignar después» (ingreso VENTA_DETALLE_POR_ASIGNAR), arroz de otro socio (COBRO_POR_SOCIO + cobro_por_socio) y «la recibió el dueño» vuelven a meter la plata a la caja al vender; transferencia = traspaso al banco de la misma caja.
+- Los DESPACHOS de pedidos (orders.ts) siguen «⏳ por confirmar» (no se tocaron). La pantalla «Ventas por confirmar» sigue para esos y las viejas.
+
 ## ▶ 09/12 · 🛒 Venta detalle: «¿Efectivo o transferencia?» abajo — PUBLICADO
 - Prop `medioPago` de VentaDetalleCard: el MedioPagoSelector (cajas mixtas) va dentro de «¿Cómo paga?» y solo con «Pagó todo»/«Pagó una parte»; con fiado, cuenta o fomento no aparece. Mostrador y Caja.
 

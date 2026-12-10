@@ -9529,7 +9529,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       (porAsignar ? " · 🕒 por asignar: al cierre decide de quién es el arroz" : "") +
       (venta.por_confirmar ? ` · ⏳ pagó ${[venta.por_confirmar.efectivo > 0.005 ? `${money(venta.por_confirmar.efectivo)} 💵` : "", venta.por_confirmar.banco > 0.005 ? `${money(venta.por_confirmar.banco)} 🏦` : ""].filter(Boolean).join(" + ")}: POR CONFIRMAR en Por Cobrar de ${venta.por_confirmar.de} (no entra a la gaveta hasta que el encargado lo confirme)` : "") +
       (cr ? ` · 📝 queda debiendo ${money(cr.debe)} a ${cr.de} (Por Cobrar)` : "") +
-      (venta.dueno ? ` · arroz de ${venta.dueno}: salió de su inventario` : ""), "success");
+      (venta.dueno ? ` · arroz de ${venta.dueno}: salió de su inventario` : "") +
+      (venta.dueno && (venta.se_lo_debes ?? 0) > 0.005 ? ` · la plata entró a esta caja: le debes ${money(venta.se_lo_debes ?? 0)} a ${venta.dueno}` : ""), "success");
     cargarPorConfirmar();
     // Ticket térmico 80mm (comprobante de mostrador): las libras que se entregan (el cálculo ya las deja enteras por dólares).
     const lbTicket = (n: number) => String(Math.round(n * 1000) / 1000);
