@@ -1730,7 +1730,7 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
     // Solo REPARACION_MANT: tipo de mantenimiento, repuesto/trabajo y descripción.
     tipo_mant: "CORRECTIVO" as "PREVENTIVO" | "CORRECTIVO", repuesto: "", descripcion: "",
     // Proveedor y modalidad: Contado (sale de la cuenta) / A crédito (CxP de Transporte).
-    proveedor: "", modalidad: "CONTADO" as "CONTADO" | "CREDITO", vence: "",
+    proveedor: "", modalidad: "CONTADO" as "CONTADO" | "CREDITO" | "PERSONA", vence: "",
     // 🧾 Nota del taller con varios renglones (solo REPARACION_MANT): N° de la nota.
     factura: ""
   });
@@ -1772,7 +1772,10 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
   const unidad: "KM" | "HORAS" = f.unidad || info.unidad;
   const opcionesRep = useMemo(() => opcionesRepuesto(familia), [familia]);
   const notaActiva = esReparacion && modoNota;
-  const aCredito = f.modalidad === "CREDITO" && !f.es_anticipo && (!esReparacion || notaActiva);
+  // 👤 «Lo pagó una persona de su plata» (dueño 2026-12-10) = a crédito con esa persona: se le devuelve desde Por Pagar.
+  const dePersona = f.modalidad === "PERSONA";
+  const aCredito = (f.modalidad === "CREDITO" || dePersona) && !f.es_anticipo && (!esReparacion || notaActiva);
+  const notaPersona = "lo pagó de su plata · se le devuelve";
 
   // Última lectura conocida de la máquina (referencia y aviso si la nueva es menor).
   const [ultima, setUltima] = useState<{ lectura: number; unidad_lectura: "KM" | "HORAS"; fecha: string } | null>(null);
@@ -1792,7 +1795,7 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
       setBusy(true);
       if (!f.activo_sel) throw new Error("Elige la máquina/vehículo o Gastos Generales");
       if (!f.categoria_id) throw new Error("La categoría del gasto es obligatoria");
-      if (aCredito && f.proveedor.trim().length < 2) throw new Error("Para un egreso a crédito indica el proveedor");
+      if (aCredito && f.proveedor.trim().length < 2) throw new Error(dePersona ? "Escribe quién lo pagó de su plata" : "Para un egreso a crédito indica el proveedor");
       if (!aCredito && !f.cuenta_id) throw new Error("Elige la cuenta");
       if (notaActiva) {
         if (!activoSel) throw new Error("Selecciona la máquina o vehículo que recibió el arreglo");
@@ -1810,7 +1813,8 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           proveedor: f.proveedor.trim() || undefined, factura: f.factura.trim() || undefined,
           lectura: lecturaNota ?? undefined, unidad_lectura: lecturaNota != null ? unidad : undefined,
           modalidad_pago: aCredito ? "CREDITO" : "CONTADO", cuenta_id: aCredito ? undefined : f.cuenta_id,
-          vence: aCredito && f.vence ? f.vence : undefined, observaciones: f.descripcion.trim() || undefined,
+          vence: aCredito && f.vence ? f.vence : undefined,
+          observaciones: (aCredito && dePersona ? [f.descripcion.trim(), notaPersona].filter(Boolean).join(" · ") : f.descripcion.trim()) || undefined,
           lineas: usadas.map((l) => ({ cantidad: Number(l.cantidad), descripcion: l.descripcion.trim(), clase: l.clase, valor: Number(l.valor) }))
         });
         setF({ ...f, categoria_id: "", lectura: "", unidad: "", tipo_mant: "CORRECTIVO", descripcion: "", proveedor: "", modalidad: "CONTADO", vence: "", factura: "" });
@@ -1841,7 +1845,8 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
       } else {
         await apiPost("/campo/movimientos", {
           fecha: f.fecha, cuenta_id: aCredito ? undefined : f.cuenta_id, signo: "salida", monto,
-          concepto: (f.es_anticipo && f.operador ? [`Anticipo a ${f.operador}`, f.concepto.trim()].filter(Boolean).join(" · ") : f.concepto.trim()) || undefined,
+          concepto: (f.es_anticipo && f.operador ? [`Anticipo a ${f.operador}`, f.concepto.trim()].filter(Boolean).join(" · ")
+            : aCredito && dePersona ? [f.concepto.trim(), notaPersona].filter(Boolean).join(" · ") : f.concepto.trim()) || undefined,
           categoria_id: f.categoria_id,
           activo_id: activoSel?.id,
           es_anticipo: f.es_anticipo || undefined,
@@ -1974,28 +1979,32 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           : <label><span>Monto $ {req}</span><input type="number" step="0.01" min="0" value={f.monto} onChange={(e) => setF({ ...f, monto: e.target.value })} placeholder="0.00" /></label>}
         {(() => {
           const creditoPosible = !f.es_anticipo && (!esReparacion || notaActiva);
-          const opt = (valor: "CONTADO" | "CREDITO", titulo: string, sub: string) => (
+          const opt = (valor: "CONTADO" | "CREDITO" | "PERSONA", titulo: string, sub: string) => (
             <label style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8, padding: "8px 10px", borderRadius: 8, margin: 0,
-              cursor: valor === "CREDITO" && !creditoPosible ? "not-allowed" : "pointer", opacity: valor === "CREDITO" && !creditoPosible ? 0.5 : 1,
-              border: `1.5px solid ${f.modalidad === valor ? (valor === "CREDITO" ? "#7c3aed" : "#16a34a") : "#e5e7eb"}`,
-              background: f.modalidad === valor ? (valor === "CREDITO" ? "#f5f3ff" : "#f0fdf4") : "#fff" }}>
-              <input type="radio" checked={f.modalidad === valor} disabled={valor === "CREDITO" && !creditoPosible}
+              cursor: valor !== "CONTADO" && !creditoPosible ? "not-allowed" : "pointer", opacity: valor !== "CONTADO" && !creditoPosible ? 0.5 : 1,
+              border: `1.5px solid ${f.modalidad === valor ? (valor !== "CONTADO" ? "#7c3aed" : "#16a34a") : "#e5e7eb"}`,
+              background: f.modalidad === valor ? (valor !== "CONTADO" ? "#f5f3ff" : "#f0fdf4") : "#fff" }}>
+              <input type="radio" checked={f.modalidad === valor} disabled={valor !== "CONTADO" && !creditoPosible}
                 onChange={() => setF({ ...f, modalidad: valor })} style={{ width: "auto", marginTop: 2 }} />
               <span><strong style={{ fontSize: 13 }}>{titulo}</strong><small className="muted" style={{ display: "block", fontSize: 11 }}>{sub}</small></span>
             </label>
           );
           return (
             <>
-              <label style={{ margin: 0 }}><span>🏪 Proveedor {aCredito ? req : <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span>}</span>
+              <label style={{ margin: 0 }}><span>{dePersona ? "👤 ¿Quién lo pagó de su plata?" : "🏪 Proveedor"} {aCredito ? req : <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span>}</span>
                 <input list="campoProveedoresList" value={f.proveedor} onChange={(e) => setF({ ...f, proveedor: e.target.value })}
                   placeholder="Taller, gasolinera, repuestera…" />
                 <datalist id="campoProveedoresList">{proveedores.map((n) => <option key={n} value={n} />)}</datalist>
               </label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
                 {opt("CONTADO", "💵 Contado", "Sale de la cuenta ahora")}
                 {opt("CREDITO", "💳 A crédito", creditoPosible ? "Queda en Cuentas por Pagar" : f.es_anticipo ? "No aplica a un anticipo" : "Usa «Nota con varios renglones»")}
+                {opt("PERSONA", "👤 Lo pagó una persona de su plata", creditoPosible ? "Se le devuelve desde Cuentas por Pagar" : f.es_anticipo ? "No aplica a un anticipo" : "Usa «Nota con varios renglones»")}
               </div>
-              {aCredito && (
+              {aCredito && dePersona && (
+                <small style={{ color: "#6d28d9" }}>👤 No sale de ninguna cuenta: el gasto queda registrado y se crea una Cuenta por Pagar a esa persona para devolverle su plata.</small>
+              )}
+              {aCredito && !dePersona && (
                 <>
                   <label style={{ margin: 0 }}><span>Vence el <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></span>
                     <input type="date" value={f.vence} onChange={(e) => setF({ ...f, vence: e.target.value })} />

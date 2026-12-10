@@ -57,7 +57,7 @@ export type HojaNueva = {
   /** 🤝 Lo pagó un socio con su dinero: no sale de la gaveta y se le debe. */
   pagadoPor?: { id: string; nombre: string };
   /** 📝 A crédito: a quién se le queda debiendo. */
-  credito?: { acreedor: string };
+  credito?: { acreedor: string; dePersona?: boolean };
   /** Día del movimiento si no es hoy (AAAA-MM-DD). */
   fecha?: string;
   /** ⏳ Fondo a rendir: quién recibe. */
@@ -449,12 +449,14 @@ export function CajaHoja({
     return [
       ...banco,
       ...socios.map((x) => ({ clave: `SOCIO:${x.id}`, icono: "🤝", titulo: `Lo pagó ${x.name}`, detalle: "con su dinero: no sale de la gaveta y se le debe" })),
-      { clave: "CREDITO", icono: "📝", titulo: "A crédito", detalle: "queda debiendo: no sale de la gaveta" }
+      { clave: "CREDITO", icono: "📝", titulo: "A crédito", detalle: "queda debiendo: no sale de la gaveta" },
+      // 👤 Dueño 2026-12-10: CECILIA paga gastos del FIAT de su plata → se le devuelve (Por Pagar a ella).
+      { clave: "PERSONA", icono: "👤", titulo: "Lo pagó una persona de su plata", detalle: "no sale de la gaveta: queda en Por Pagar para devolvérselo" }
     ];
   }, [tipo, tipoQuien, puedeBanco, mixto, socios]);
   useEffect(() => { if (pago && !opcionesPago.some((o) => o.clave === pago)) setPago(PAGO_GAVETA); }, [pago, opcionesPago]);
   const pagoElegido = opcionesPago.find((o) => o.clave === pago);
-  const conCredito = pago === "CREDITO";
+  const conCredito = pago === "CREDITO" || pago === "PERSONA";
 
   // Memoria: el mismo concepto escrito antes sugiere su categoría.
   const catPorConcepto = useMemo(() => {
@@ -772,7 +774,7 @@ export function CajaHoja({
     if (conCredito && acreedor.trim().length < 2) { setError("¿A quién se le queda debiendo? Escríbelo debajo de la fila."); enfocar("acreedor"); return; }
     const socioPago = pago.startsWith("SOCIO:") ? socios.find((x) => `SOCIO:${x.id}` === pago) : undefined;
     encolar({ ...base, banco: pago === "BANCO" || undefined, pagadoPor: socioPago ? { id: socioPago.id, nombre: socioPago.name } : undefined,
-      credito: conCredito ? { acreedor: acreedor.trim().toUpperCase() } : undefined });
+      credito: conCredito ? { acreedor: acreedor.trim().toUpperCase(), dePersona: pago === "PERSONA" || undefined } : undefined });
   };
 
   // Enter = siguiente celda (Tab ya lo hace el navegador); Enter en el monto guarda; Esc limpia la fila.
@@ -1142,7 +1144,7 @@ export function CajaHoja({
                       <span className="cjh-extra__nota">Sale de la caja y queda por liquidar: cuando se sepa en qué se fue, se usa 💸 Liquidar en esta misma fila.</span>
                     </>)}
                     {conCredito && (
-                      <label className="is-ancho"><span>📝 ¿A quién se le debe?</span>
+                      <label className="is-ancho"><span>{pago === "PERSONA" ? "👤 ¿Quién lo pagó de su plata?" : "📝 ¿A quién se le debe?"}</span>
                         <input ref={(el) => { refs.current.acreedor = el; }} value={acreedor} aria-label="A quién se le debe" placeholder="Proveedor o persona" onKeyDown={pasa("acreedor")} onChange={(e) => setAcreedor(e.target.value)} />
                       </label>
                     )}
@@ -1350,7 +1352,7 @@ export function CajaHoja({
       </div>
       {menuPago && (
         <MenuPago ancla={menuPago} valor={pago} opciones={opcionesPago} onCerrar={() => setMenuPago(null)}
-          onElegir={(v) => { setPago(v); setMenuPago(null); enfocar(v === "CREDITO" ? "acreedor" : "salida"); }} />
+          onElegir={(v) => { setPago(v); setMenuPago(null); enfocar(v === "CREDITO" || v === "PERSONA" ? "acreedor" : "salida"); }} />
       )}
     </div>
   );

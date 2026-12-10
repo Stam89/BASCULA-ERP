@@ -3173,6 +3173,9 @@ export function App() {
   // ¿Cómo se pagó? en un toque (pedido del dueño 2026-10-22): efectivo, transferencia, tarjeta o crédito.
   type FormaPagoEgreso = "EFECTIVO" | "TRANSFERENCIA" | "TARJETA" | "CREDITO";
   const [movFormaPago, setMovFormaPagoState] = useState<FormaPagoEgreso>("EFECTIVO");
+  // 👤 Lo pagó una persona de su plata (dueño 2026-12-10: CECILIA paga gastos del FIAT): gasto sin caja + Por Pagar a ella.
+  const [movDePersona, setMovDePersona] = useState(false);
+  useEffect(() => { if (movModalidad !== "CREDITO" && movDePersona) setMovDePersona(false); }, [movModalidad, movDePersona]);
   const setMovFormaPago = (f: FormaPagoEgreso) => {
     setMovFormaPagoState(f);
     setMovModalidad(f === "CREDITO" ? "CREDITO" : "CONTADO");
@@ -5711,7 +5714,8 @@ export function App() {
       return;
     }
     await apiPost(`/cash/${registerId}/movements`, {
-      movement: f.movement, category: f.category, amount: f.amount, description: f.description, codigo: f.codigo, fecha: f.fecha,
+      movement: f.movement, category: f.category, amount: f.amount, codigo: f.codigo, fecha: f.fecha,
+      description: f.credito?.dePersona ? [f.description, "lo pagó de su plata · se le devuelve"].filter(Boolean).join(" · ") : f.description,
       medio: dashboard.current_cash_register?.tipo === "MIXTO" ? f.medio : undefined,
       maq_activo: d?.tipo === "planta" ? d.section : undefined,
       area: d?.tipo === "planta" ? d.area : undefined,
@@ -5724,7 +5728,7 @@ export function App() {
     });
     addToast(`${f.movement === "INCOME" ? "Entrada" : "Salida"} de ${money(f.amount)} registrada` +
       (d?.tipo === "socio" ? ` · gasto de ${d.valor.replace(/^🤝\s*/, "")}` : "") + (f.banco ? " · pagada con banco (no sale de la gaveta)" : "") +
-      (f.responsable ? ` · ⏳ fondo de ${f.responsable}` : "") + (f.pagadoPor ? ` · lo pagó ${f.pagadoPor.nombre}` : "") + (f.credito ? ` · a crédito con ${f.credito.acreedor}` : ""), "success");
+      (f.responsable ? ` · ⏳ fondo de ${f.responsable}` : "") + (f.pagadoPor ? ` · lo pagó ${f.pagadoPor.nombre}` : "") + (f.credito ? (f.credito.dePersona ? ` · 👤 lo pagó ${f.credito.acreedor} de su plata: queda en Por Pagar para devolvérselo` : ` · a crédito con ${f.credito.acreedor}`) : ""), "success");
   }
   // Categoría del gasto en Transporte a partir de la categoría de esta caja (o del concepto).
   function categoriaTransporteDe(codigo: string, concepto: string): string {
@@ -11804,7 +11808,9 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       movement,
       category,
       amount,
-      description: (conTarjeta ? [descripcionTxt, "pagado con tarjeta"].filter(Boolean).join(" · ") : descripcionTxt) || undefined,
+      description: (conTarjeta ? [descripcionTxt, "pagado con tarjeta"].filter(Boolean).join(" · ")
+        : aCredito && movDePersona ? [descripcionTxt, "lo pagó de su plata · se le devuelve"].filter(Boolean).join(" · ")
+        : descripcionTxt) || undefined,
       subcategoria: movSubcategoria.trim() || undefined,
       es_fondo: esFondo || undefined,
       responsable: esFondo ? movResponsable.trim() : undefined,
@@ -11831,7 +11837,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     setMovSubcategoria(""); setMovEsFondo(false); setMovResponsable("");
     setMovActivo({ nombre: "", tipo: "MAQUINARIA" });
     setMovProveedor(""); setMovModalidad("CONTADO"); setMovVence("");
-    setMovFormaPago("EFECTIVO"); setMovDeTransporte(false); setMovTrCategoria(""); setMovTrActivo("");
+    setMovFormaPago("EFECTIVO"); setMovDeTransporte(false); setMovTrCategoria(""); setMovTrActivo(""); setMovDePersona(false);
     setMovOpcionesOpen(false);
     await loadSubcategorias(); // refresca la memoria del datalist
     setCajaSubTab("resumen");
@@ -23417,9 +23423,9 @@ Motivo (obligatorio):`, ""));
                             </div>
                           )}
                           <label style={{ fontSize: 13, fontWeight: 600 }}>
-                            <span style={{ display: "block", marginBottom: 4 }}>{credito ? "🏪 ¿A quién se le debe? *" : esEstibada(movCategory, movSubcategoria) && esMatrizActiva ? <>📦 ¿Qué estibador? * <span className="muted" style={{ fontWeight: 400 }}>($0.10 por bulto que cuentas; sale como mano de obra, no va a la hoja de la Cuadrilla)</span></> : <>🏪 ¿A quién se le paga? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></>}</span>
+                            <span style={{ display: "block", marginBottom: 4 }}>{credito ? (movDePersona ? "👤 ¿Quién lo pagó de su plata? *" : "🏪 ¿A quién se le debe? *") : esEstibada(movCategory, movSubcategoria) && esMatrizActiva ? <>📦 ¿Qué estibador? * <span className="muted" style={{ fontWeight: 400 }}>($0.10 por bulto que cuentas; sale como mano de obra, no va a la hoja de la Cuadrilla)</span></> : <>🏪 ¿A quién se le paga? <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></>}</span>
                             <input list="proveedoresCajaList" value={movProveedor} onChange={(e) => setMovProveedor(e.target.value)}
-                              placeholder="Busca o escribe el proveedor (si es nuevo se crea)" required={credito}
+                              placeholder={credito && movDePersona ? "Busca la persona (ej. CECILIA SUELDO)" : "Busca o escribe el proveedor (si es nuevo se crea)"} required={credito}
                               style={{ width: "100%", padding: "8px 10px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }} />
                             <datalist id="proveedoresCajaList">{proveedoresCaja.map((p) => <option key={p.id} value={p.name} />)}</datalist>
                             {movProveedor.trim().length >= 2 && !proveedoresCaja.some((p) => p.name.trim().toLowerCase() === movProveedor.trim().toLowerCase()) && (
@@ -23445,12 +23451,16 @@ Motivo (obligatorio):`, ""));
                             <span style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>¿Cómo se pagó?</span>
                             <div className="teq-pago" role="radiogroup" aria-label="Cómo se pagó">
                               {formas.map(([f, t]) => (
-                                <button key={f} type="button" role="radio" aria-checked={!movNoEfectivo && movFormaPago === f} className={!movNoEfectivo && movFormaPago === f ? "is-on" : ""}
-                                  onClick={() => { setMovNoEfectivo(false); setMovPagadoPor(""); setMovFormaPago(f); }}>{t}</button>
+                                <button key={f} type="button" role="radio" aria-checked={!movNoEfectivo && !movDePersona && movFormaPago === f} className={!movNoEfectivo && !movDePersona && movFormaPago === f ? "is-on" : ""}
+                                  onClick={() => { setMovNoEfectivo(false); setMovPagadoPor(""); setMovDePersona(false); setMovFormaPago(f); }}>{t}</button>
                               ))}
+                              {creditoPosible && noEfectivoPosible && !(deTransportePosible && movDeTransporte) && (
+                                <button type="button" role="radio" aria-checked={movDePersona} className={movDePersona ? "is-on" : ""}
+                                  onClick={() => { setMovNoEfectivo(false); setMovPagadoPor(""); setMovDePersona(true); setMovFormaPago("CREDITO"); }}>👤 Lo pagó una persona de su plata</button>
+                              )}
                               {noEfectivoPosible && otrosSocios.length > 0 && (
                                 <button type="button" role="radio" aria-checked={movNoEfectivo} className={movNoEfectivo ? "is-on" : ""}
-                                  onClick={() => { setMovNoEfectivo(true); setMovPagadoPor(""); setMovFormaPago("EFECTIVO"); }}>🤝 Lo pagó otro socio</button>
+                                  onClick={() => { setMovNoEfectivo(true); setMovPagadoPor(""); setMovDePersona(false); setMovFormaPago("EFECTIVO"); }}>🤝 Lo pagó otro socio</button>
                               )}
                             </div>
                             {movNoEfectivo && (
@@ -23471,7 +23481,10 @@ Motivo (obligatorio):`, ""));
                               </div>
                             )}
                           </div>
-                          {credito && (
+                          {credito && movDePersona && (
+                            <small style={{ color: "#6d28d9" }}>👤 No sale de la caja: el gasto queda registrado y se crea una Cuenta por Pagar a esa persona para <b>devolverle</b> su plata. Cuando se la devuelvas en «Por Pagar», recién sale de la caja.</small>
+                          )}
+                          {credito && !movDePersona && (
                             <>
                               <label style={{ fontSize: 13, fontWeight: 600 }}>
                                 <span style={{ display: "block", marginBottom: 4 }}>Vence el <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></span>

@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 👤 «Lo pagó una persona de su plata» (devolución de gasto) — PUBLICADO
+- Pedido del dueño: CECILIA SUELDO paga gastos del FIAT con su plata. Opción nueva en Compra / Gasto (F3), Hoja del día (menú de pago «PERSONA») y gastos de Transporte (CampoModule, 3ª modalidad). Por dentro = a crédito con esa persona (CxP sin caja) y la descripción lleva «lo pagó de su plata · se le devuelve». Se le devuelve desde Por Pagar.
+
 ## ▶ 10/12 · 🖨️ Liquidación en hoja 15×21 + fomento de MARCELO MOTA descontado — PUBLICADO
 - Impresión de la liquidación: `@page size:auto` y en hoja chica (`@media print and (max-width:640px)`) baja letra y relleno para que entren las 7 columnas.
 - DATOS REALES (orden del dueño, respaldo `respaldo-mota-*.json` en el scratchpad): LIQ-20261210202647-7O8U (STALYN, neto $957.15) se había hecho con «No, dejarlo pendiente» en el fomento. Con `editarRubrosLiquidacion` fomento=957.15: neto 0, CxP del arroz anulada, fomento libreta 53 (ROVINSON) cerrado y renovado por $2,434.35, cruce STALYN→ROVINSON $957.15 (igual que VALENTIN). nota_fomento borrada. ⚠️ DESHECHO el mismo día: el dueño lo dejó pendiente A PROPÓSITO para hacerlo él a mano; todo volvió igual al respaldo (neto $957.15 en Por Pagar, libreta 53 ACTIVA, sin cruce).
