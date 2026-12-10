@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 💵 «La plata la recibió otra caja» + 📂 barra fija — PUBLICADO
+- ✏️ Corregir el cobro de una venta detalle de contado (categoría VENTA) → «💵 ¿Quién recibió la plata?»: `POST /cash/movements/:id/la-cobro-otra-caja {accionista_id}` (services/cobro-otra-caja.ts, con clave). El ingreso pasa a la caja abierta del otro socio como COBRO_POR_SOCIO, la venta queda del dueño sin caja, y se crean CxC del dueño + CxP del otro (`cobro_por_socio`), igual que cuando CEYRO cobra arroz de un socio. Solo cobro de una sola vez y las dos cajas abiertas.
+- Caso real: venta 0.11 de $20 del 10/12 en la caja de STALYN que cobró CEYRO — el dueño la corrige él con el botón (no se tocó).
+- «📂 Trabajando en» queda fija debajo de la cabecera (sticky, `--alto-topbar` medido) y con nombres cortos (`nombreCortoAccionista`: sin «OPERACION »); en celular solo 📂 y en una línea.
+
 ## ▶ 10/12 · 🧵 Cambio de saco baja el saco NUEVO — PUBLICADO (migración 20261175)
 - Pedido del dueño (prompt «centralizar sacos»). Revisado: Producción ya baja sacos una sola vez (Guardar/Finalizar, por deltas), el despacho solo baja lo que se ensaca en el momento (dueño: «sí, como hoy») y las alertas de mínimo ya existían (`sacos-alerta.ts`: cabecera X-Avisos-Sacos + campanita al cruzar el mínimo).
 - Lo nuevo: Nómina › Cuadrilla «CAMBIO DE SACO» tiene «🧵 Marca del Saco Nuevo» (opcional). `ajustarSacoNuevoCuadrilla` (services/sacos.ts) deja bajada exactamente la cantidad del registro: editar = solo la diferencia, cambiar marca = devuelve una y baja otra, otra actividad o borrar = devuelve todo. Kárdex con `ref_cuadrilla`; avisa del mínimo. Columnas `cuadrilla_entries.saco_nuevo_id / marca_saco_nuevo`.

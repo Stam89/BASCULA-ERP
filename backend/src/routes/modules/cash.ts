@@ -29,6 +29,7 @@ import { getMatrizId } from "../../services/matriz.js";
 import { anularDescuentoPrestamo, consultarPrestamo, descontarPrestamo, exigirFondoSinDescuentos } from "../../services/prestamo-selectora.js";
 import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { corregirIngresoDeCaja } from "../../services/corregir-ingreso.js";
+import { moverCobroAOtraCaja } from "../../services/cobro-otra-caja.js";
 import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
 import { corregirCobroDeVenta } from "../../services/corregir-venta-caja.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
@@ -1160,6 +1161,18 @@ cashRouter.post("/movements/:id/corregir", requirePermiso("ANULAR"), asyncRoute(
   }));
   res.locals.auditResumen = `Corrigió un ingreso de caja: «${out.antes.descripcion ?? ""}» ${dinero(out.antes.monto)}` +
     ` → «${out.ahora.descripcion}» ${dinero(out.ahora.monto)}`;
+  res.json(out);
+}));
+
+// 💵 La plata de una venta de contado la recibió OTRA caja (dueño 2026-12-10): el ingreso pasa a esa caja y queda la
+// deuda entre los dos socios. Ver services/cobro-otra-caja.ts.
+cashRouter.post("/movements/:id/la-cobro-otra-caja", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({ accionista_id: z.string().uuid() }).parse(req.body);
+  const auth = req as AuthenticatedRequest;
+  const out = await inTransaction((client) => moverCobroAOtraCaja(client, {
+    movId: String(req.params.id), accionistaId: auth.accionistaId, destinoAccionistaId: body.accionista_id, userId: auth.user?.id ?? null
+  }));
+  res.locals.auditResumen = `💵 La venta ${out.venta ?? ""} (${out.descripcion}) por ${dinero(out.monto)} la cobró ${out.a}: pasó de la caja de ${out.de} a la de ${out.a} y ${out.a} se lo debe`;
   res.json(out);
 }));
 

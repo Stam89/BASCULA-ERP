@@ -2528,6 +2528,11 @@ function AntiguedadDeuda({ fechas }: { fechas: Array<string | null | undefined> 
   return <small className={tono}>⏱ {dias === 0 ? "desde hoy" : dias === 1 ? "hace 1 día" : `hace ${dias} días`}</small>;
 }
 
+/** «OPERACION STALYN» → «STALYN»: en la barra «Trabajando en» los nombres van cortos para que quepan en una línea. */
+function nombreCortoAccionista(nombre: string): string {
+  return nombre.replace(/^OPERACI[OÓ]N\s+/i, "").replace(/\s+Y\s+COSECHADORA$/i, "").trim() || nombre;
+}
+
 export function App() {
   useTablasEnTarjetasErp();
   useRecargaAlCambiarDia();
@@ -4674,6 +4679,17 @@ export function App() {
     [insumos]
   );
   const activeAccionista = accionistas.find((a) => a.id === activeAccionistaId) ?? null;
+  // 📂 La barra «Trabajando en» queda fija debajo de la cabecera (dueño 2026-12-10: «no me percato en qué operación
+  // estoy»): la altura de la cabecera cambia con la pantalla, así que se mide.
+  useEffect(() => {
+    const t = document.querySelector<HTMLElement>(".topbar");
+    if (!t || typeof ResizeObserver === "undefined") return;
+    const medir = () => document.documentElement.style.setProperty("--alto-topbar", `${Math.round(t.getBoundingClientRect().height)}px`);
+    medir();
+    const ro = new ResizeObserver(medir);
+    ro.observe(t);
+    return () => ro.disconnect();
+  }, [authUser]);
   const moduloEnvejecidoHabilitado = accionistaEnvejecidoHabilitado(activeAccionista);
   const currentInventoryProducts = useMemo(
     () => products.filter((product) => isCurrentStockProduct(product) && (moduloEnvejecidoHabilitado || !isEnvejecidoProduct(product))),
@@ -16284,7 +16300,7 @@ Motivo (obligatorio):`, ""));
                       !(await confirmar(`Tienes cambios sin guardar en Configuración:\n\n• ${configPendientes.join("\n• ")}\n\nSi cambias de accionista se descartarán. ¿Cambiar de todas formas?`))) return;
                     irAOperacion(a.id);
                   }}>
-                  {a.tipo === "MATRIZ" ? "🏭" : "🤝"} {a.name}
+                  {a.tipo === "MATRIZ" ? "🏭" : "🤝"} {nombreCortoAccionista(a.name)}
                 </button>
               ))}
             </div>
@@ -22566,6 +22582,7 @@ Motivo (obligatorio):`, ""));
                           <CorregirIngreso
                             item={corregirIngreso}
                             personas={personasVentaDetalle}
+                            otrasCajas={accionistas.filter((a) => a.id !== activeAccionistaId && !/TRANSPORTE/i.test(a.name)).map((a) => ({ id: a.id, name: a.name }))}
                             onCerrar={() => setCorregirIngreso(null)}
                             onListo={async (mensaje, tipo) => {
                               setCorregirIngreso(null);

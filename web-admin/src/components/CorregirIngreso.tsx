@@ -25,9 +25,11 @@ export function clienteDelTexto(texto: string | null | undefined): string | null
   return nombre.length >= 2 ? nombre : null;
 }
 
-export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
+export function CorregirIngreso({ item, personas, otrasCajas = [], onCerrar, onListo }: {
   item: ACorregir;
   personas: PersonaVentaDetalle[];
+  /** 💵 Las otras cajas (socios) que pudieron recibir la plata de una venta de contado (2026-12-10). */
+  otrasCajas?: Array<{ id: string; name: string }>;
   onCerrar: () => void;
   /** Se guardó algo: refrescar la hoja y avisar. `tipo` warn = se guardó solo una parte. */
   onListo: (mensaje: string, tipo: "success" | "warn") => void;
@@ -49,6 +51,9 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
   const [fecha, setFecha] = useState(fechaAntes);
   const esIngreso = !mov || mov.movement === "INCOME";
   const [guardando, setGuardando] = useState(false);
+  // 💵 La plata la recibió otra caja: el ingreso pasa allá y queda la deuda entre los dos socios.
+  const puedeOtraCaja = !!mov && cobroVenta && mov.category === "VENTA" && otrasCajas.length > 0;
+  const [otraCaja, setOtraCaja] = useState("");
   const [error, setError] = useState("");
   const persona = personas.find((p) => normal(p.full_name) === normal(cliente)) ?? null;
   const similares = useMemo(() => (persona ? [] : parecidos(cliente, personas)), [cliente, persona, personas]);
@@ -79,7 +84,8 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
     if (cambios.descripcion !== undefined && cambios.descripcion.length < 2) { setError("Escribe el detalle."); return; }
     const cambiaVenta = venta2.monto !== undefined || venta2.medio !== undefined;
     const cambiaFecha = !!mov && !!fecha && fecha !== fechaAntes;
-    if (!cambiaCliente && !cambiaVenta && !cambiaFecha && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
+    if (otraCaja && cambiaVenta) { setError("Primero pasa la plata a la otra caja; el valor o la forma de pago se corrigen después en esa caja."); return; }
+    if (!otraCaja && !cambiaCliente && !cambiaVenta && !cambiaFecha && cambios.descripcion === undefined && cambios.monto === undefined) { setError("No cambiaste nada."); return; }
     setGuardando(true);
     const hecho: string[] = [];
     try {
@@ -111,6 +117,11 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
         const r = await apiPost<{ antes: string; ahora: string; otras_cajas: string[] }>(`/cash/movements/${mov.id}/fecha`, { fecha });
         const f = (x: string) => x.split("-").reverse().join("/");
         hecho.push(`fecha ${f(r.antes)} → ${f(r.ahora)}${r.otras_cajas.length ? ` (también en la caja de ${r.otras_cajas.join(", ")})` : ""}`);
+      }
+      // Al final: el ingreso se va de esta caja.
+      if (mov && otraCaja) {
+        const r = await apiPost<{ monto: number; de: string; a: string }>(`/cash/movements/${mov.id}/la-cobro-otra-caja`, { accionista_id: otraCaja });
+        hecho.push(`💵 ${money(r.monto)} pasaron a la caja de ${r.a}; ${r.a} se lo debe a ${r.de}`);
       }
       onListo(`✏️ Corregido: ${hecho.join(" · ")}`, "success");
     } catch (err) {
@@ -192,6 +203,21 @@ export function CorregirIngreso({ item, personas, onCerrar, onListo }: {
               )}
             </div>
           </>
+        )}
+        {puedeOtraCaja && (
+          <label>
+            <span>💵 ¿Quién recibió la plata? <small className="muted" style={{ fontWeight: 400 }}>(si la cobró otra caja: el arroz sigue siendo de este socio)</small></span>
+            <select value={otraCaja} onChange={(e) => setOtraCaja(e.target.value)}>
+              <option value="">Esta caja (está bien)</option>
+              {otrasCajas.map((c) => <option key={c.id} value={c.id}>La recibió {c.name}</option>)}
+            </select>
+          </label>
+        )}
+        {puedeOtraCaja && otraCaja && (
+          <p className="vdCard__aviso" style={{ marginTop: 0 }}>
+            💵 Los {money(Number(mov?.amount ?? 0))} salen de esta caja y entran a la de {otrasCajas.find((c) => c.id === otraCaja)?.name}.
+            La venta sigue siendo de este socio y <b>{otrasCajas.find((c) => c.id === otraCaja)?.name} se lo debe</b> (Por Cobrar / Por Pagar). No se anula nada.
+          </p>
         )}
         {mov && !montoEditable && !cobroVenta && (
           <p className="muted" style={{ fontSize: 12 }}>El monto de una venta, un cobro, un pago o una compra no se cambia aquí: si está mal, anúlalo y hazlo de nuevo.</p>

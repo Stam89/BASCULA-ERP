@@ -6299,7 +6299,20 @@ strong.prest__pagoTotal { color: #047857; font-size: 17px; }
 .campoDocs__renovar input { flex: 1 1 140px; min-width: 0; }
 
 /* Cambio rapido de accionista arriba de cada modulo */
-.accionistaBarra { margin: 0 0 12px; }
+.accionistaBarra {
+  margin: 0 0 12px; position: sticky; top: var(--alto-topbar, 60px); z-index: 15;
+  padding: 6px 10px; border-radius: 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  background: var(--c-surface, #fff); border: 1px solid var(--c-border, #e2e8f0);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: var(--shadow-xs);
+}
+.accionistaBarra::-webkit-scrollbar { display: none; }
+.accionistaBarra .ventaSesion__chip, .accionistaBarra .ventaSesion__label { white-space: nowrap; flex: 0 0 auto; }
+@media (max-width: 600px) {
+  .accionistaBarra { gap: 6px; padding: 5px 8px; }
+  .accionistaBarra .ventaSesion__label { font-size: 0; }
+  .accionistaBarra .ventaSesion__label::before { content: "📂"; font-size: 15px; }
+  .accionistaBarra .ventaSesion__chip { padding: 5px 10px; font-size: 12.5px; }
+}
 
 /* Bascula: pestanas Tickets / Corregir accionista / Sincronizacion */
 .basculaTabs { display: flex; flex-wrap: wrap; max-width: 100%; }
