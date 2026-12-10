@@ -10664,7 +10664,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   const quitarSacoDeLista = (i: number) => setSackCart((cur) => cur.filter((_, idx) => idx !== i));
 
   // Env\u00eda TODO el carrito: 1 solo egreso consolidado + stock por \u00edtem (backend at\u00f3mico).
-  const confirmarCompraSacos = async () => {
+  const confirmarCompraSacos = async (fecha?: string) => {
     const registerId = dashboard.current_cash_register?.id;
     if (!registerId) { addToast("No hay caja abierta", "error"); return; }
     if (sackCart.length === 0) { addToast("Agrega al menos un saco a la lista", "error"); return; }
@@ -10672,9 +10672,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       await apiPost("/sacks/purchases", {
         items: sackCart.map((it) => ({ sack_id: it.sack_id, cantidad: it.cantidad, precio: it.precio })),
         cash_register_id: registerId,
-        ...cuerpoMedio(movMedio)
+        ...cuerpoMedio(movMedio),
+        fecha
       });
       setMovMedio("EFECTIVO");
+      setMovFecha(hoyLocal());
       setSackCart([]);
       setSackBuyForm({ sack_id: "", cantidad: "", precio: "" });
       await refreshSacks();
@@ -11648,8 +11650,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     //    consolidado + la ENTRADA al inventario. El Monto = TOTAL de la lista.
     if (movement === "EXPENSE" && esCategoriaSacos(category)) {
       if (sackCart.length === 0) throw new Error("Agrega al menos un saco a la lista.");
-      soloHoy();
-      await confirmarCompraSacos(); // limpia carrito, refresca sacos y caja
+      await confirmarCompraSacos(fechaOtra); // limpia carrito, refresca sacos y caja
       setMovCategory("");
       setMovOpcionesOpen(false);
       return;
@@ -15787,10 +15788,23 @@ Motivo (obligatorio):`, ""));
   // Estado de Cuenta imprimible de UN fomento (histórico o activo): detalle de
   // entregas/créditos + intereses, total abonado por liquidación(es) y saldo
   // resultante (Saldado $0.00 o Saldo en Contra pendiente).
-  function printEstadoCuentaFomento(f: FomentoDetalle) {
+  async function printEstadoCuentaFomento(f: FomentoDetalle) {
     const esc = (s: unknown) => String(s ?? "").replace(/</g, "&lt;");
     const cerrado = f.status === "CERRADO_LIQUIDACION";
     const cuenta = obtenerResumenCuentaFomento(f);
+    // 🧾 Lo que REALMENTE debe o se le debe (dueño 2026-12-10): sus otros fomentos abiertos (p. ej. el renovado al
+    // liquidar) y lo que hay por pagarle, no solo este fomento.
+    const pos = await apiGet<{ fomentos: Array<{ socio: string; debe: number; folio: string | null }>; por_pagar: Array<{ socio: string; monto: number }> }>(
+      `/fomentos/${f.id}/posicion-agricultor`).catch(() => null);
+    const debeOtros = pos ? pos.fomentos.reduce((t, x) => t + Number(x.debe), 0) : 0;
+    const seLeDebe = (pos ? pos.por_pagar.reduce((t, x) => t + Number(x.monto), 0) : 0) + cuenta.saldoFavor;
+    const neto = Math.round((seLeDebe - cuenta.deudaPendiente - debeOtros) * 100) / 100;
+    const lineasPos = pos ? [
+      cuenta.deudaPendiente > 0.005 ? `Este fomento: debe ${money(cuenta.deudaPendiente)}` : "Este fomento quedó cubierto.",
+      ...pos.fomentos.map((x) => `Fomento pendiente con ${esc(x.socio)}${x.folio ? ` (libreta ${esc(x.folio)})` : ""}: debe ${money(Number(x.debe))}`),
+      ...pos.por_pagar.map((x) => `Por pagarle (${esc(x.socio)}): ${money(Number(x.monto))}`),
+      ...(cuenta.saldoFavor > 0 ? [`Saldo a favor en este fomento: ${money(cuenta.saldoFavor)}`] : [])
+    ] : [];
     const fechaFinal = obtenerFechaFinalFomento(f);
     const fechaDoc = new Date().toLocaleDateString("es-EC", { year: "numeric", month: "long", day: "numeric" });
     const liqFecha = f.liquidado_at ? new Date(f.liquidado_at).toLocaleDateString("es-EC", { year: "numeric", month: "long", day: "numeric" }) : null;
@@ -15882,11 +15896,15 @@ Motivo (obligatorio):`, ""));
         </table>
       </div>
 
-      <div class="result ${cuenta.saldado ? "favor" : "contra"}">
+      ${pos ? `<div class="result ${neto < -0.005 ? "contra" : "favor"}">
+        <div class="cap">${neto < -0.005 ? "EL AGRICULTOR DEBE EN TOTAL" : neto > 0.005 ? "SE LE DEBE AL AGRICULTOR" : "SALDADO · NO DEBE NADA"}</div>
+        <div class="amt">$ ${Math.abs(neto).enReal()}</div>
+        <div style="font-size:12px;margin-top:6px;font-weight:700;line-height:1.5">${lineasPos.join("<br/>")}</div>
+      </div>` : `<div class="result ${cuenta.saldado ? "favor" : "contra"}">
         <div class="cap">${cuenta.saldado ? "SALDADO" : "DEUDA PENDIENTE"}</div>
         <div class="amt">$ ${cuenta.deudaPendiente.enReal()}</div>
         <div style="font-size:12px;margin-top:4px;font-weight:700">${cuenta.saldoFavor > 0 ? `Saldo a favor del agricultor: ${money(cuenta.saldoFavor)}` : cuenta.saldado ? "Cuenta cubierta por completo." : "Monto pendiente de pago del agricultor."}</div>
-      </div>
+      </div>`}
 
       <div class="sigs">
         <div class="sig"><hr/><span>Agricultor</span></div>
@@ -23565,6 +23583,13 @@ Motivo (obligatorio):`, ""));
 
                     {/* Descripción y Monto genéricos: se OCULTAN en Sacos y Mantenimiento,
                         que traen su propio detalle y su propio monto total. */}
+                    {movType === "EXPENSE" && esCategoriaSacos(movCategory) && (
+                      <label style={{ display: "block", marginTop: 8 }}>
+                        <span>📅 Fecha de la compra {movFecha !== hoyLocal() && <b style={{ color: "#b45309" }}>· otro día</b>}</span>
+                        <input type="date" value={movFecha} max={hoyLocal()} onChange={(e) => setMovFecha(e.target.value || hoyLocal())}
+                          style={movFecha !== hoyLocal() ? { borderColor: "#d97706", boxShadow: "0 0 0 2px #fde68a" } : undefined} />
+                      </label>
+                    )}
                     {(movCategory || (movType === "INCOME" && movReceivableId)) && movCategory !== "MANTENIMIENTO_EQUIPO" && !esCategoriaSacos(movCategory) && (
                       <div className="cj-mov-core">
                         <div className="cj-mov-step__label"><b>2</b>Detalle y valor</div>
@@ -25197,7 +25222,7 @@ Motivo (obligatorio):`, ""));
                       <button type="button" onClick={() => setFomentoDetalle(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 18, color: "var(--c-muted)" }}>✕</button>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-                      <button type="button" onClick={() => printEstadoCuentaFomento(fomentoDetalle)}
+                      <button type="button" onClick={() => printEstadoCuentaFomento(fomentoDetalle).catch((e) => addToast(e instanceof Error ? e.message : "No se pudo imprimir", "error"))}
                         style={{ background: "var(--c-brand)", color: "#fff", border: "none", borderRadius: 8, padding: "7px 12px", cursor: "pointer", fontWeight: 700, fontSize: 12, whiteSpace: "nowrap" }}>
                         🖨️ Imprimir Estado de Cuenta
                       </button>

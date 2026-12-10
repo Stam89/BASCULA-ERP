@@ -788,6 +788,32 @@ fomentosRouter.post("/bulk-import", asyncRoute(async (req, res) => {
   res.json({ success: true, ...result });
 }));
 
+// 🧾 Lo que el agricultor REALMENTE debe o se le debe (dueño 2026-12-10: el estado de cuenta de un fomento cerrado
+// decía «SALDADO $0.00» aunque el resto había pasado al fomento nuevo). Suma sus fomentos abiertos (de los socios que el
+// usuario puede ver) y lo que hay por pagarle (Por Pagar con su nombre).
+fomentosRouter.get("/:id/posicion-agricultor", asyncRoute(async (req, res) => {
+  const f = (await pool.query("SELECT farmer_id, farmer_name FROM fomentos WHERE id = $1", [req.params.id])).rows[0];
+  if (!f) throw new ApiError(404, "Fomento no encontrado");
+  const visibles = await accionistasVisibles(req);
+  const fomentos = f.farmer_id ? (await pool.query(
+    `SELECT x.id, x.folio, x.deuda_total::float AS debe, a.name AS socio
+       FROM (${SELECT_FOMENTO} WHERE f.farmer_id = $1 AND f.status <> 'CERRADO_LIQUIDACION' AND f.accionista_id = ANY($2::uuid[])) x
+       JOIN accionistas a ON a.id = x.accionista_id
+      WHERE x.deuda_total > 0.005 AND x.id <> $3 ORDER BY x.created_at`,
+    [f.farmer_id, visibles, req.params.id]
+  )).rows : [];
+  const porPagar = f.farmer_id ? (await pool.query(
+    `SELECT a.name AS socio, SUM(ap.balance)::float AS monto
+       FROM accounts_payable ap JOIN accionistas a ON a.id = ap.accionista_id
+      WHERE ap.farmer_id = $1 AND ap.status IN ('CONFIRMED', 'PARTIAL') AND ap.balance > 0.005 AND ap.accionista_id = ANY($2::uuid[])
+        -- Solo lo que se le debe A ÉL (liquidaciones y saldo inicial), no las deudas entre socios que llevan su nombre.
+        AND (ap.reference_type IS NULL OR ap.reference_type IN ('saldo_inicial', 'liquidation'))
+      GROUP BY a.name ORDER BY a.name`,
+    [f.farmer_id, visibles]
+  )).rows : [];
+  res.json({ agricultor: f.farmer_name, fomentos, por_pagar: porPagar });
+}));
+
 fomentosRouter.get("/:id", asyncRoute(async (req, res) => {
   const accionistaId = getAccionistaId(req);
   const fomento = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [req.params.id, accionistaId]);

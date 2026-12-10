@@ -4,7 +4,9 @@ import { z } from "zod";
 import { pool } from "../../db/pool.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
-import { avisarSobregiro, medioParaCaja } from "../../services/caja.js";
+import { avisarSobregiro, fechaValidaDeCaja, medioParaCaja } from "../../services/caja.js";
+import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
+import { hoyEc } from "../../utils/fechas.js";
 import { inTransaction } from "../../db/transaction.js";
 import { round2 } from "../../utils/rice-formulas.js";
 import { requireAdmin, requirePermiso, type AuthenticatedRequest } from "../../auth/require-auth.js";
@@ -411,7 +413,9 @@ sacksRouter.post("/purchases", asyncRoute(async (req, res) => {
     cash_register_id: z.string().uuid(),
     concepto: z.string().optional(),
     medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional(),
-    created_by: z.string().uuid().optional()
+    created_by: z.string().uuid().optional(),
+    // 📅 Compra de otro día que recién se reporta (dueño 2026-12-10).
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
   }).parse({ ...raw, items: raw.items ?? single });
 
   // Permisos: la compra mueve inventario Y genera egreso de dinero, por eso
@@ -448,6 +452,7 @@ sacksRouter.post("/purchases", asyncRoute(async (req, res) => {
     );
     if (!reg.rows[0]) throw new ApiError(404, "Caja no disponible para el accionista activo");
     if (reg.rows[0].status !== "OPEN") throw new ApiError(409, "La caja no esta abierta");
+    const fechaMov = await fechaValidaDeCaja(client, body.cash_register_id, body.fecha);
 
     // Solo se compran sacos del catálogo del accionista activo (Matriz o socio).
     await assertSacosDelAmbito(client, ambito, body.items.map((i) => i.sack_id));
@@ -492,7 +497,9 @@ sacksRouter.post("/purchases", asyncRoute(async (req, res) => {
       );
     }
 
-    return { monto: total, items: body.items.length, detalle };
+    // El egreso y la entrada de sacos pasan juntos al día de la compra.
+    if (fechaMov) await cambiarFechaDeMovimiento(client, { id: cashId, accionistaId: authReq.accionistaId, fecha: fechaMov, hoy: hoyEc() });
+    return { monto: total, items: body.items.length, detalle, fecha: fechaMov };
   });
 
   res.status(201).json(result);

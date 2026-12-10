@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🧾 Estado de cuenta del fomento con lo que REALMENTE debe + 📅 sacos de otro día — PUBLICADO
+- Imprimir estado de cuenta de un fomento: el recuadro final ya no dice solo «SALDADO $0.00»; usa `GET /fomentos/:id/posicion-agricultor` (sus otros fomentos abiertos de los socios visibles + Por Pagar a él: solo liquidaciones/saldo inicial, no las deudas entre socios con su nombre) y muestra «EL AGRICULTOR DEBE EN TOTAL / SE LE DEBE / SALDADO» con el detalle. Ej. VALENTIN: debe $743.33 (fomento renovado con ROVINSON).
+- Compra de sacos desde Compra / Gasto: «📅 Fecha de la compra»; `/sacks/purchases` acepta `fecha` y pasa el egreso y la entrada de sacos a ese día (cambiarFechaDeMovimiento).
+
 ## ▶ 10/12 · 🚚 Flete con placa, saldo de fomento grande y aviso de Nómina — PUBLICADO
 - Cuenta del flete/cosechadora de Transporte en una liquidación: notas y Por Pagar dicen el carro con su placa, la liquidación y los QQ (campo-cxc-liquidacion.ts). Flete de tercero sin nombre usa «placa XXX» del ingreso. En la liquidación la lista de vehículos muestra «CAMION · PRZ-780».
 - DATOS REALES (orden del dueño, con respaldo en el scratchpad): el flete de VALENTIN BANCHON ($27.26, LIQ-20261210185325-YW53) era «chofer particular»; el CAMION PRZ-780 es de Transporte → se canceló esa CxP y se creó el cargo de Transporte a OPERACION STALYN. El abono de $20 a CAROLINA LIMPIEZA: se anuló el gasto «Cocinera» y se registró el abono (deuda $158).
