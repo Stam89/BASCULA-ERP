@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 📅 Fecha y 💳 abono en «Compra / Gasto» + ventana de cuenta — PUBLICADO
+- Compra / Gasto (F3, también ingreso) tiene **📅 Fecha** (hoy por defecto; si es otro día se marca). Se manda `fecha` a /cash/:id/movements, pago-estibada y transporte/gasto (ya la aceptaban); pagar agricultor, abono de CxC, sacos y repuestos piden hoy (luego ✏️ › 📅).
+- Si «¿A quién se le paga?» es un proveedor con Por Pagar abierta (`supplier_id`), sale «💳 se le debe $X: Abono a esa deuda / Otro gasto» y hay que elegir; el abono va por `/cash/payables/pay-group` (ahora acepta `fecha` → cambiarFechaDeMovimiento de todo lo del pago).
+- Caso real: el 10/12 13:37 se registró $20 «Cocinera · Limpieza» con CAROLINA LIMPIEZA como gasto suelto (su deuda de $178 no bajó). No se tocó: espera la orden del dueño.
+- Ventana de cuenta (Por Cobrar/Pagar): «¿Quién recibió el dinero?/¿Quién pagó?» sale en «— Elige —» y bloquea pagar hasta elegir; «Abono parcial» abre en blanco.
+
 ## ▶ 10/12 · ✏️ Corregir con más opciones (sin anular) — PUBLICADO
 Salieron de las anulaciones del último mes (services/corregir-mas.ts + cobro-otra-caja.ts; todas con clave). En la ventana solo aparece lo que sirve para ese movimiento:
 - 💵/🏦 de cualquier movimiento en caja MIXTA (`POST /cash/movements/:id/medio`); no en pasos gaveta↔banco, fondos ni con movimientos enlazados; si viene de la Hoja del día ajusta `caja_renglones.sin_gaveta`.

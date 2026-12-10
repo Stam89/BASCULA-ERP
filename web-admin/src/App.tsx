@@ -1244,6 +1244,7 @@ type AccountPayable = {
   detalle_humano?: string | null;
   /** Deuda entre socios / Matriz / Transporte (se espeja con la otra cara). */
   entre_socios?: boolean | null;
+  supplier_id?: string | null;
 };
 
 type ProductionPackageKey = "whiteRice" | "broken34" | "fineBroken" | "bran";
@@ -3099,6 +3100,7 @@ export function App() {
     setMovType(tipo); setMovCategory(""); setMovSubcategoria(""); setMovPayableId(""); setMovReceivableId(""); setMovMaquinaId("");
     setMovProveedor(""); setMovModalidad("CONTADO"); setMovVence(""); setMovEsFondo(false); setMovResponsable(""); setMovOpcionesOpen(false);
     setMovPorCuentaDe(""); setMovNoEfectivo(false); setMovPagadoPor("");
+    setMovFecha(hoyLocal()); setMovAbonoDeuda("");
     setMaintenanceForm((f) => ({ ...f, area: "", section: "" }));
     setTeqTipoInicial(undefined); setTeqKey((k) => k + 1);
     setCajaMenu(null);
@@ -3193,6 +3195,9 @@ export function App() {
   // A crédito (queda por pagar) o lo pagó otro socio con su tarjeta o su dinero (`movPagadoPor`).
   const [movNoEfectivo, setMovNoEfectivo] = useState(false);
   const [movPagadoPor, setMovPagadoPor] = useState("");
+  // 📅 Fecha del movimiento (si fue otro día) y 💳 «¿es abono a lo que se le debe?» (dueño 2026-12-10).
+  const [movFecha, setMovFecha] = useState(() => hoyLocal());
+  const [movAbonoDeuda, setMovAbonoDeuda] = useState<"" | "SI" | "NO">("");
   // 🤝 Cuentas entre socios (pantalla + los tres movimientos); `op` abre directo uno desde el buscador de Caja.
   const [entreSocios, setEntreSocios] = useState<null | { op?: OpEntreSocios; con?: string }>(null);
   // 💸 Préstamo a una persona (Caja › Otros registros).
@@ -11566,6 +11571,15 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     return /saco/i.test(cat?.nombre ?? "");
   }
 
+  /** Cuentas por pagar abiertas del proveedor escrito en «¿A quién se le paga?» (de la más vieja a la más nueva). */
+  function deudasDelProveedor(txt: string): AccountPayable[] {
+    const t = txt.trim().toLowerCase();
+    const prov = t ? proveedoresCaja.find((p) => p.name.trim().toLowerCase() === t) : undefined;
+    if (!prov) return [];
+    return cashPayables
+      .filter((p) => p.supplier_id === prov.id && Number(p.balance) > 0.005 && !p.entre_socios && !["PAID", "CANCELLED"].includes(p.status))
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  }
   async function submitCajaMovimiento(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -11576,10 +11590,16 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const category = form.get("category") as string;
     const amount = round2(Number(form.get("amount"))); // 2 decimales exactos
     if (!category && !(movement === "INCOME" && movReceivableId)) throw new Error("Escribe en el buscador qué se pagó o qué entró y elígelo");
+    const fechaOtra = movFecha && movFecha !== hoyLocal() ? movFecha : undefined;
+    if (fechaOtra && fechaOtra > hoyLocal()) throw new Error("La fecha no puede ser futura.");
+    const soloHoy = () => {
+      if (fechaOtra) throw new Error("Esta opción se registra con la fecha de hoy. Guárdala así y luego cámbiale el día con ✏️ Corregir › 📅 Fecha.");
+    };
     // Enlace directo: "Pago a Agricultor" con una liquidación vinculada usa el
     // flujo de pago de cuentas (descuenta caja + abona la liquidación, un solo
     // asiento; la relación queda cash_movement -> accounts_payable -> liquidation).
     if (category === "PAGO_AGRICULTOR" && movPayableId) {
+      soloHoy();
       await pagarCuenta(movPayableId, amount, movMedio);
       setMovMedio("EFECTIVO");
       safeResetForm(formElement);
@@ -11592,6 +11612,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     // ABONO a esa CxC (reduce su saldo) en una sola transacción. El backend crea el
     // movimiento de caja (COBRO_CREDITO) y baja el saldo (y espeja si aplica).
     if (movement === "INCOME" && movReceivableId) {
+      soloHoy();
       if (!(amount > 0)) throw new Error("Ingresa el monto del abono");
       await apiPost(`/receivable/${movReceivableId}/pay`, {
         amount,
@@ -11621,6 +11642,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     //    consolidado + la ENTRADA al inventario. El Monto = TOTAL de la lista.
     if (movement === "EXPENSE" && esCategoriaSacos(category)) {
       if (sackCart.length === 0) throw new Error("Agrega al menos un saco a la lista.");
+      soloHoy();
       await confirmarCompraSacos(); // limpia carrito, refresca sacos y caja
       setMovCategory("");
       setMovOpcionesOpen(false);
@@ -11633,6 +11655,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     }
     if (movement === "EXPENSE" && category === "REPUESTOS" && repCart.length > 0) {
       if (movEsFondo) throw new Error("Un fondo a rendir cuentas no lleva lista de repuestos: registra la compra cuando se rinda.");
+      soloHoy();
       if (repCart.some((l) => !(Number(l.cant) > 0) || !(Number(l.cost) > 0))) throw new Error("Cada repuesto necesita cantidad y costo mayores a 0.");
       const provTxtR = movProveedor.trim();
       const provSelR = provTxtR ? proveedoresCaja.find((p) => p.name.trim().toLowerCase() === provTxtR.toLowerCase()) : undefined;
@@ -11705,13 +11728,38 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       setMovCategory(""); setMovSubcategoria(""); setMovProveedor(""); setMovVence(""); setMovOpcionesOpen(false);
       setMovFormaPago("EFECTIVO"); setMovDeTransporte(false); setMovTrCategoria(""); setMovTrActivo(""); setMovTrOperador("");
       setMovNoEfectivo(false); setMovPagadoPor(""); setMovPorCuentaDe("");
+      setMovFecha(hoyLocal()); setMovAbonoDeuda("");
     };
+    // 💳 Abono a lo que se le debe al proveedor (dueño 2026-12-10: «abone a CAROLINA LIMPIEZA y no se le bajó en CxP»).
+    const deudasProv = movement === "EXPENSE" ? deudasDelProveedor(provTxt) : [];
+    if (deudasProv.length && !aCredito && !esFondo && !movDeTransporte && !porCuentaDe && !pagadoPor && !esActivo && !maquinaId) {
+      const debe = round2(deudasProv.reduce((t, d) => t + Number(d.balance), 0));
+      if (!movAbonoDeuda) throw new Error(`A ${provTxt.toUpperCase()} se le debe ${money(debe)}: elige si es un ABONO a esa deuda o un gasto aparte.`);
+      if (movAbonoDeuda === "SI") {
+        if (!(amount > 0)) throw new Error("Escribe el monto del abono.");
+        if (amount > debe + 0.005) throw new Error(`El abono (${money(amount)}) es mayor que lo que se le debe (${money(debe)}).`);
+        await apiPost("/cash/payables/pay-group", {
+          payable_ids: deudasProv.map((d) => d.id),
+          cash_register_id: registerId,
+          amount,
+          ...cuerpoMedio(conTarjeta ? "BANCO" : movMedio),
+          comentario: [movSubcategoria.trim(), descripcionTxt].filter(Boolean).join(" · ") || undefined,
+          fecha: fechaOtra
+        });
+        limpiarEgreso(); setMovMedio("EFECTIVO");
+        addToast(`💳 Abono a ${provTxt.toUpperCase()}: ${money(amount)} · le queda por pagar ${money(round2(debe - amount))}` +
+          (fechaOtra ? ` · con fecha ${fechaOtra.split("-").reverse().join("/")}` : ""), "success");
+        await refreshCaja(registerId);
+        await refresh();
+        return;
+      }
+    }
     // 📦 Estibada (dueño 2026-12-08): ya no es «Obra civil». Es el pago al estibador por las notas de venta que trae: paga
     //    primero sus estibadas pendientes y lo demás queda como estibada suya en Cuadrilla (egreso de Nómina).
     if (movement === "EXPENSE" && esMatrizActiva && esEstibada(category, movSubcategoria) && !esFondo && !aCredito && !movDeTransporte && !pagadoPor && !porCuentaDe) {
       if (provTxt.length < 2) throw new Error("📦 Estibada: escribe el nombre del estibador en «¿A quién se le paga?».");
       const r = await apiPost<{ pendientes: number; pagado_pendiente: number; extra: number; qq_extra: number }>("/cuadrilla/pago-estibada", {
-        cash_register_id: registerId, worker_name: provTxt, monto: amount, description: descripcionTxt || undefined
+        cash_register_id: registerId, worker_name: provTxt, monto: amount, description: descripcionTxt || undefined, fecha: fechaOtra
       });
       limpiarEgreso();
       addToast(`📦 Estibada de ${provTxt.toUpperCase()}: ${money(amount)}` +
@@ -11733,7 +11781,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         monto: amount,
         description: [category === "GASTO_OPERATIVO" && (movSubcategoria.trim() || descripcionTxt) ? "" : catNombre, movSubcategoria.trim(), descripcionTxt, conTarjeta ? "pagado con tarjeta" : ""].filter(Boolean).join(" · ") || "Gasto de Transporte",
         pagado_a: provTxt || undefined,
-        medio_pago: movFormaPago === "EFECTIVO" ? "EFECTIVO" : "BANCO"
+        medio_pago: movFormaPago === "EFECTIVO" ? "EFECTIVO" : "BANCO",
+        fecha: fechaOtra
       });
       limpiarEgreso();
       addToast(`🚜 Gasto de Transporte: salió ${money(r.total)} de esta caja` +
@@ -11762,9 +11811,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       maquina_id: maquinaId,
       medio: dashboard.current_cash_register?.tipo === "MIXTO" ? movMedio : undefined,
       por_cuenta_de: porCuentaDe,
-      pagado_por: pagadoPor
+      pagado_por: pagadoPor,
+      fecha: fechaOtra
     });
     safeResetForm(formElement);
+    setMovFecha(hoyLocal()); setMovAbonoDeuda("");
     setMovPorCuentaDe(""); setMovNoEfectivo(false); setMovPagadoPor("");
     setMovMedio("EFECTIVO");
     setMovCategory("");
@@ -23329,6 +23380,21 @@ Motivo (obligatorio):`, ""));
                               <small style={{ display: "block", marginTop: 4, color: "#2563eb" }}>➕ «{movProveedor.trim().toUpperCase()}» se agregará a Proveedores al guardar.</small>
                             )}
                           </label>
+                          {!credito && movType === "EXPENSE" && (() => {
+                            const deudas = deudasDelProveedor(movProveedor);
+                            if (!deudas.length) return null;
+                            const debe = deudas.reduce((t, d) => t + Number(d.balance), 0);
+                            return (
+                              <div style={{ border: `1px solid ${movAbonoDeuda ? "#93c5fd" : "#f59e0b"}`, background: movAbonoDeuda ? "#eff6ff" : "#fffbeb", borderRadius: 8, padding: "8px 10px", fontSize: 13 }}>
+                                <div>💳 A <b>{movProveedor.trim().toUpperCase()}</b> se le debe <b>{money(debe)}</b> en Por Pagar. ¿Esto es…?</div>
+                                <div className="buttonRow" style={{ marginTop: 6 }}>
+                                  <button type="button" className={movAbonoDeuda === "SI" ? "primary" : ""} onClick={() => setMovAbonoDeuda("SI")}>Abono a esa deuda</button>
+                                  <button type="button" className={movAbonoDeuda === "NO" ? "primary" : ""} onClick={() => setMovAbonoDeuda("NO")}>Otro gasto (no toca la deuda)</button>
+                                </div>
+                                {movAbonoDeuda === "SI" && <small className="muted">Baja de Por Pagar (de la deuda más vieja a la más nueva) y sale de esta caja.</small>}
+                              </div>
+                            );
+                          })()}
                           <div>
                             <span style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>¿Cómo se pagó?</span>
                             <div className="teq-pago" role="radiogroup" aria-label="Cómo se pagó">
@@ -23506,6 +23572,11 @@ Motivo (obligatorio):`, ""));
                             <input readOnly tabIndex={-1} value={repCartTotal.enReal()} aria-readonly="true" className="montoAuto" />
                           </label>
                         ) : <Input name="amount" label="Monto $" type="number" />}
+                        <label>
+                          <span>📅 Fecha {movFecha !== hoyLocal() && <b style={{ color: "#b45309" }}>· otro día</b>}</span>
+                          <input type="date" value={movFecha} max={hoyLocal()} onChange={(e) => setMovFecha(e.target.value || hoyLocal())}
+                            style={movFecha !== hoyLocal() ? { borderColor: "#d97706", boxShadow: "0 0 0 2px #fde68a" } : undefined} />
+                        </label>
                       </div>
                     )}
                     {(movCategory || (movType === "INCOME" && movReceivableId)) && movCategory !== "MANTENIMIENTO_EQUIPO" && dashboard.current_cash_register?.tipo === "MIXTO"
@@ -32574,7 +32645,11 @@ function CuentaDetalleModal(props: {
   const saldoTotal = props.rows.reduce((s, r) => s + Number(r.saldo), 0);
   const barColor = props.color === "cobrar" ? "#16a34a" : "#dc2626";
   const [modoAbono, setModoAbono] = React.useState(false);
-  const [monto, setMonto] = React.useState(String(saldoTotal.enReal()));
+  const [monto, setMonto] = React.useState("");
+  // «¿Quién recibió el dinero?» no viene elegido (dueño 2026-12-10): hay que tocarlo antes de pagar o abonar.
+  const [quienElegido, setQuienElegido] = React.useState(false);
+  const faltaQuien = !!props.recibidoPor && props.recibidoPor.opciones.length > 0 && !quienElegido && !props.recibidoPor.value;
+  const bloqueado = !!props.disabled || !!props.medioSinElegir || faltaQuien;
   const [marcadas, setMarcadas] = React.useState<string[]>([]);
   // 📒 Vista: historial completo (kardex) o solo las cuentas con saldo (para marcar cuáles pagar).
   // Dueño 2026-12-09: el historial largo va en su propia ventana para que abonar no se haga extenso ni confuso;
@@ -32685,7 +32760,9 @@ function CuentaDetalleModal(props: {
             <div className="cobroRecibe">
               <label>
                 <span>{cobrar ? "¿Quién recibió el dinero?" : "¿Quién pagó?"}</span>
-                <select value={rp.value} onChange={(e) => rp.onChange(e.target.value)}>
+                <select value={faltaQuien ? "__" : rp.value} onChange={(e) => { setQuienElegido(true); rp.onChange(e.target.value); }}
+                  style={faltaQuien ? { borderColor: "#d97706", boxShadow: "0 0 0 2px #fde68a" } : undefined}>
+                  {faltaQuien && <option value="__" disabled>— Elige —</option>}
                   <option value="">{cobrar ? "Yo · entra a mi caja" : "Yo · sale de mi caja"}</option>
                   {rp.opciones.map((o) => <option key={o.id} value={o.id}>{cobrar ? `Le depositaron a ${o.name}` : `Lo pagó ${o.name}`}</option>)}
                 </select>
@@ -32751,17 +32828,18 @@ function CuentaDetalleModal(props: {
               ? (props.color === "cobrar" ? "¿Cómo le llegó: en efectivo o al banco?" : "¿Cómo pagó: en efectivo o por el banco?")
               : props.color === "cobrar" ? "¿Te pagan en efectivo o por transferencia?" : "¿Pagas en efectivo o por el banco?"} />
         )}
+        {!props.disabled && faltaQuien && <small style={{ display: "block", color: "#b45309", fontWeight: 600, marginTop: 4 }}>{props.color === "cobrar" ? "Elige quién recibió el dinero." : "Elige quién pagó."}</small>}
         {props.medio && !props.disabled && props.medioSinElegir && <small style={{ display: "block", color: "#b45309", fontWeight: 600, marginTop: 4 }}>Elige primero cómo pagó (efectivo o transferencia).</small>}
         {props.medioNota && !props.disabled && <small className="muted" style={{ display: "block", marginTop: 4 }}>{props.medioNota}</small>}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
           {marcadas.length > 0 && props.onPagarSeleccion ? (
-            <button type="button" className="primary" disabled={props.disabled || props.medioSinElegir} onClick={() => { props.onPagarSeleccion!(marcadas); setMarcadas([]); }} style={{ fontWeight: 700 }}>
+            <button type="button" className="primary" disabled={bloqueado} onClick={() => { props.onPagarSeleccion!(marcadas); setMarcadas([]); }} style={{ fontWeight: 700 }}>
               ☑️ Pagar {marcadas.length === 1 ? "la marcada" : `las ${marcadas.length} marcadas`} · {money(totalMarcado)}
             </button>
           ) : (
-            <button type="button" className="primary" disabled={props.disabled || props.medioSinElegir} onClick={props.onPagarTotal} style={{ fontWeight: 700 }}>✅ Pagar total</button>
+            <button type="button" className="primary" disabled={bloqueado} onClick={props.onPagarTotal} style={{ fontWeight: 700 }}>✅ Pagar total</button>
           )}
-          <button type="button" disabled={props.disabled} onClick={() => { setMonto(String(saldoTotal.enReal())); setModoAbono((v) => !v); }}>💳 Abono parcial</button>
+          <button type="button" disabled={props.disabled} onClick={() => { setMonto(""); setModoAbono((v) => !v); }}>💳 Abono parcial</button>
           <button type="button" onClick={props.onImprimir}>🖨️ Imprimir</button>
           <button type="button" onClick={props.onClose} style={{ marginLeft: "auto" }}>Cerrar</button>
         </div>
@@ -32769,8 +32847,8 @@ function CuentaDetalleModal(props: {
         {modoAbono && (
           <div ref={abonoRef} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 10, background: "#f8fafc", border: "1px solid #e5e7eb", borderRadius: 8, padding: "10px 12px" }}>
             <span className="muted" style={{ fontSize: 12 }}>Monto a abonar</span>
-            <input type="number" min="0.01" step="0.01" max={saldoTotal} value={monto} onChange={(e) => setMonto(e.target.value)} className="payableInput" style={{ maxWidth: 140 }} />
-            <button type="button" className="primary" disabled={props.disabled || props.medioSinElegir || !(valor > 0) || valor > saldoTotal + 0.001} onClick={() => props.onAbonar(valor)}>Registrar abono</button>
+            <input type="number" min="0.01" step="0.01" max={saldoTotal} value={monto} autoFocus placeholder="¿Cuánto?" onChange={(e) => setMonto(e.target.value)} className="payableInput" style={{ maxWidth: 140 }} />
+            <button type="button" className="primary" disabled={bloqueado || !(valor > 0) || valor > saldoTotal + 0.001} onClick={() => props.onAbonar(valor)}>Registrar abono</button>
             {valor > 0 && valor < saldoTotal - 0.001 && <small className="muted">Se aplica a las deudas más antiguas. Queda {money(round2(saldoTotal - valor))}.</small>}
           </div>
         )}

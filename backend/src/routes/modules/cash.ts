@@ -2580,21 +2580,34 @@ cashRouter.post("/payables/pay-group", asyncRoute(async (req, res) => {
       pagado_por: z.string().uuid(),
       amount: z.number().positive().transform(round2),
       medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional()
-    }).optional()
+    }).optional(),
+    // 📅 Si el pago fue otro día (dueño 2026-12-10, abono desde «Compra / Gasto»).
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
   }).parse(req.body);
-  const { otra_parte: otra, ...propia } = body;
+  const { otra_parte: otra, fecha, ...propia } = body;
   if (!otra && !(propia.amount > 0)) throw new ApiError(400, "Escribe cuánto se paga.");
   if (otra && (otra.pagado_por === (req as AuthenticatedRequest).accionistaId || propia.pagado_por)) {
     throw new ApiError(400, "La otra parte tiene que pagarla OTRO socio.");
   }
   res.json(await inTransaction(async (client) => {
+    const fechaMov = propia.cash_register_id ? await fechaValidaDeCaja(client, propia.cash_register_id, fecha) : null;
+    if (fecha && fecha !== hoyEc() && !propia.cash_register_id) throw new ApiError(400, "Para poner otra fecha elige la caja.");
+    // Todo lo que nació en este pago (caja, abono, espejo) pasa al día elegido.
+    const fechar = async () => {
+      if (!fechaMov) return;
+      const mid = (await client.query(
+        "SELECT id FROM cash_movements WHERE cash_register_id = $1 AND created_at = now() AND reversal_of IS NULL ORDER BY id LIMIT 1", [propia.cash_register_id]
+      )).rows[0]?.id as string | undefined;
+      if (mid) await cambiarFechaDeMovimiento(client, { id: mid, accionistaId: (req as AuthenticatedRequest).accionistaId, fecha: fechaMov, hoy: hoyEc() });
+    };
     const r1 = propia.amount > 0 ? await pagarCuentasEnGrupo(client, req as AuthenticatedRequest, propia) : null;
-    if (!otra) return r1;
+    if (!otra) { await fechar(); return r1; }
     // Cada parte con su medio (el disparador de la caja lo lee de la transacción).
     if (otra.medio_pago) await client.query("SELECT set_config('app.medio_pago', $1, true)", [otra.medio_pago]);
     const r2 = await pagarCuentasEnGrupo(client, req as AuthenticatedRequest, {
       payable_ids: propia.payable_ids, amount: otra.amount, pagado_por: otra.pagado_por, medio_pago: otra.medio_pago, comentario: propia.comentario
     });
+    await fechar();
     return { ...r2, paid: round2((r1?.paid ?? 0) + r2.paid), propia: r1, otra_parte: r2 };
   }));
 }));
