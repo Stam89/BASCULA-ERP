@@ -178,6 +178,44 @@ async function verEnHojaDeCaja(client: PoolClient, saleId: string, cajaId: strin
 // 🌾 Venta detalle A CUENTA de la persona (sin caja): la venta es del dueño del arroz y queda pagada; el valor se
 // carga a la persona en las cuentas de ese dueño: AGRICULTOR → anticipo que se descuenta de lo que se le debe (o de
 // su próxima liquidación); FOMENTO → entrega de su fomento.
+/** 🌱 El fomento al que se carga una venta detalle: primero el del dueño del arroz (o el socio elegido); si no tiene, el de
+ *  otro socio; si no tiene ninguno, se le abre uno con el dueño (o el socio elegido). */
+async function buscarOAbrirFomento(client: PoolClient, body: RetailBody, clienteNombre: string, duenoId: string, duenoNombre: string) {
+  let fomento: { id: string; farmer_name: string; accionista_id: string; socio: string } | null = null;
+  let fomentoNuevo = false;
+  const cliente = { full_name: clienteNombre };
+    // 🤝 Primero el fomento con el dueño del arroz; si no tiene, el de OTRO socio (pedido del dueño 2026-12-03: VIENTO
+  // tiene fomento con ROVINSON y se lleva 1 QQ de arroz de STALYN). Entonces el arroz sale de STALYN, se suma al
+  // fomento de ROVINSON y ROVINSON le queda debiendo ese arroz a STALYN (Por Cobrar ↔ Por Pagar entre socios).
+  const socioFomento = body.fomento_socio_id
+    ? (await client.query("SELECT id, name FROM accionistas WHERE id = $1", [body.fomento_socio_id])).rows[0] as { id: string; name: string } | undefined
+    : undefined;
+  if (body.fomento_socio_id && !socioFomento) throw new ApiError(400, "El socio del fomento no existe.");
+  fomento = (await client.query(
+    `SELECT f.id, f.farmer_name, f.accionista_id, a.name AS socio FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id
+      WHERE f.status IN ('ACTIVOS', 'APROBADOS') AND f.liquidado_at IS NULL
+        AND (($2::uuid IS NOT NULL AND f.farmer_id = $2) OR upper(trim(f.farmer_name)) = upper(trim($3)))
+        AND ($4::uuid IS NULL OR f.accionista_id = $4)
+      ORDER BY (f.accionista_id = $1) DESC, f.created_at DESC LIMIT 1 FOR UPDATE OF f`,
+    [duenoId, body.buyer.farmer_id ?? null, cliente.full_name, socioFomento?.id ?? null]
+  )).rows[0] ?? null;
+  if (!fomento) {
+    // 🌱 Sin fomento todavía (dueño 2026-12-04: «FELIPE SALTO aún no tiene fomento pero va a llevar un arroz de fomento,
+    // que se agregue automáticamente»): se le ABRE un fomento con el dueño del arroz y la venta es su primera entrega.
+    // Cuadras y demás datos se completan después en Fomentos.
+    const persona = await resolveGlobalFarmer(client, body.buyer.farmer_id ?? undefined, cliente.full_name);
+    const nuevo = (await client.query(
+      `INSERT INTO fomentos (accionista_id, farmer_name, farmer_id, cuadras, inicio, cosecha, renta, status, notes)
+       VALUES ($1, $2, $3, 0, COALESCE($4::date, CURRENT_DATE), COALESCE($4::date, CURRENT_DATE) + interval '4 months', 0.07, 'ACTIVOS', $5)
+       RETURNING id, farmer_name`,
+      [socioFomento?.id ?? duenoId, persona.full_name, persona.id, body.fecha ?? null, "Abierto solo desde Venta detalle (arroz de fomento): completar cuadras y datos"]
+    )).rows[0];
+    fomento = { id: nuevo.id, farmer_name: nuevo.farmer_name, accionista_id: socioFomento?.id ?? duenoId, socio: socioFomento?.name ?? duenoNombre };
+    fomentoNuevo = true;
+  }
+  return { fomento: fomento!, nuevo: fomentoNuevo };
+}
+
 async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest, body: RetailBody, dueno: string | null, lineas: LineaDetalle[]) {
   const accionistaId = req.accionistaId;
   const duenoId = dueno ?? accionistaId;
@@ -195,35 +233,8 @@ async function ventaDetalleACuenta(client: PoolClient, req: AuthenticatedRequest
     )).rows[0]?.id ?? null;
     if (!farmerId) throw new ApiError(400, `${cliente.full_name} no está registrado como agricultor: elige su nombre de la lista de agricultores.`);
   } else {
-    // 🤝 Primero el fomento con el dueño del arroz; si no tiene, el de OTRO socio (pedido del dueño 2026-12-03: VIENTO
-    // tiene fomento con ROVINSON y se lleva 1 QQ de arroz de STALYN). Entonces el arroz sale de STALYN, se suma al
-    // fomento de ROVINSON y ROVINSON le queda debiendo ese arroz a STALYN (Por Cobrar ↔ Por Pagar entre socios).
-    const socioFomento = body.fomento_socio_id
-      ? (await client.query("SELECT id, name FROM accionistas WHERE id = $1", [body.fomento_socio_id])).rows[0] as { id: string; name: string } | undefined
-      : undefined;
-    if (body.fomento_socio_id && !socioFomento) throw new ApiError(400, "El socio del fomento no existe.");
-    fomento = (await client.query(
-      `SELECT f.id, f.farmer_name, f.accionista_id, a.name AS socio FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id
-        WHERE f.status IN ('ACTIVOS', 'APROBADOS') AND f.liquidado_at IS NULL
-          AND (($2::uuid IS NOT NULL AND f.farmer_id = $2) OR upper(trim(f.farmer_name)) = upper(trim($3)))
-          AND ($4::uuid IS NULL OR f.accionista_id = $4)
-        ORDER BY (f.accionista_id = $1) DESC, f.created_at DESC LIMIT 1 FOR UPDATE OF f`,
-      [duenoId, body.buyer.farmer_id ?? null, cliente.full_name, socioFomento?.id ?? null]
-    )).rows[0] ?? null;
-    if (!fomento) {
-      // 🌱 Sin fomento todavía (dueño 2026-12-04: «FELIPE SALTO aún no tiene fomento pero va a llevar un arroz de fomento,
-      // que se agregue automáticamente»): se le ABRE un fomento con el dueño del arroz y la venta es su primera entrega.
-      // Cuadras y demás datos se completan después en Fomentos.
-      const persona = await resolveGlobalFarmer(client, body.buyer.farmer_id ?? undefined, cliente.full_name);
-      const nuevo = (await client.query(
-        `INSERT INTO fomentos (accionista_id, farmer_name, farmer_id, cuadras, inicio, cosecha, renta, status, notes)
-         VALUES ($1, $2, $3, 0, COALESCE($4::date, CURRENT_DATE), COALESCE($4::date, CURRENT_DATE) + interval '4 months', 0.07, 'ACTIVOS', $5)
-         RETURNING id, farmer_name`,
-        [socioFomento?.id ?? duenoId, persona.full_name, persona.id, body.fecha ?? null, "Abierto solo desde Venta detalle (arroz de fomento): completar cuadras y datos"]
-      )).rows[0];
-      fomento = { id: nuevo.id, farmer_name: nuevo.farmer_name, accionista_id: socioFomento?.id ?? duenoId!, socio: socioFomento?.name ?? duenoNombre };
-      fomentoNuevo = true;
-    }
+    const f = await buscarOAbrirFomento(client, body, cliente.full_name, duenoId!, duenoNombre);
+    fomento = f.fomento; fomentoNuevo = f.nuevo;
   }
   const venta = await crearVenta(client, duenoId, {
     customer_id: cliente.id,
@@ -343,20 +354,33 @@ async function ventaDetallePorAsignar(client: PoolClient, req: AuthenticatedRequ
   const medio = caja?.tipo === "BANCO" ? "BANCO" : caja?.tipo === "MIXTO" ? (body.medio ?? "EFECTIVO") : "EFECTIVO";
   const totalVenta = round2(lineas.reduce((t, l) => t + l.total, 0));
   // 📝 Fiada (2026-10-22): lo pagado se reparte entre los productos según su valor (la última línea lleva el resto).
-  let porRepartir = fiada ? round2(Math.min(Number(body.pagado ?? 0), totalVenta)) : totalVenta;
+  // 🌱 A su fomento (dueño 2026-12-09): no entra plata; cada producto se entrega al fomento ya, el arroz se asigna después.
+  const aFomento = body.a_cuenta === "FOMENTO";
+  const fomento = aFomento
+    ? (await buscarOAbrirFomento(client, body, cliente.full_name, accionistaId!, (await client.query("SELECT name FROM accionistas WHERE id = $1", [accionistaId])).rows[0]?.name ?? "la Matriz"))
+    : null;
+  let porRepartir = aFomento ? 0 : fiada ? round2(Math.min(Number(body.pagado ?? 0), totalVenta)) : totalVenta;
   // Una fila (y un ingreso, si pagó algo) por producto: cada uno se puede asignar a un dueño distinto.
   const ids: string[] = [];
   let total = 0;
   for (const [i, l] of lineas.entries()) {
-    const pagadoLinea = !fiada ? l.total
+    const pagadoLinea = aFomento ? 0 : !fiada ? l.total
       : i === lineas.length - 1 ? porRepartir : round2(Math.min(porRepartir, (Number(body.pagado ?? 0) * l.total) / totalVenta));
     porRepartir = round2(porRepartir - pagadoLinea);
     const id = (await client.query(
       `INSERT INTO ventas_detalle_por_asignar (accionista_id, cash_register_id, product_id, warehouse_id, product_name, quantity_qq, unit_price_qq, total, libras, customer_id, customer_name, created_by, pagado)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [accionistaId, body.cash_register_id, l.product_id, l.warehouse_id, l.product_name, l.quantity_qq, l.unit_price_qq, l.total,
-       round2(l.quantity_qq * QQ_TO_LB), cliente.id, cliente.full_name, req.user?.id ?? null, fiada ? pagadoLinea : null]
+       round2(l.quantity_qq * QQ_TO_LB), cliente.id, cliente.full_name, req.user?.id ?? null, aFomento ? 0 : fiada ? pagadoLinea : null]
     )).rows[0].id as string;
+    if (fomento) {
+      const ent = (await client.query(
+        "INSERT INTO fomento_entregas (fomento_id, fecha, valor, concepto) VALUES ($1, COALESCE($4::date, CURRENT_DATE), $2, $3) RETURNING id",
+        [fomento.fomento.id, l.total, `Arroz ${l.product_name} (venta detalle, el dueño del arroz se asigna al cierre)`, body.fecha ?? null]
+      )).rows[0].id as string;
+      await client.query("UPDATE fomentos SET status = 'ACTIVOS' WHERE id = $1 AND status = 'APROBADOS'", [fomento.fomento.id]);
+      await client.query("UPDATE ventas_detalle_por_asignar SET fomento_id = $2, fomento_entrega_id = $3 WHERE id = $1", [id, fomento.fomento.id, ent]);
+    }
     if (pagadoLinea > 0.005) {
       const mov = (await client.query(
         `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, medio, created_by)
@@ -372,7 +396,8 @@ async function ventaDetallePorAsignar(client: PoolClient, req: AuthenticatedRequ
   const pagado = fiada ? round2(Math.min(Number(body.pagado ?? 0), totalVenta)) : totalVenta;
   return {
     id: ids[0], ids, total_amount: total, customer_id: cliente.id, customer_name: cliente.full_name, por_asignar: true,
-    ...(fiada ? { credito: { pagado, debe: round2(total - pagado), de: "quien se le asigne el arroz" } } : {})
+    ...(fomento ? { a_cuenta: { tipo: "FOMENTO" as const, fomento: fomento.fomento.farmer_name, total, de: fomento.fomento.socio, ...(fomento.nuevo ? { fomento_nuevo: true } : {}) } } : {}),
+    ...(fiada && !fomento ? { credito: { pagado, debe: round2(total - pagado), de: "quien se le asigne el arroz" } } : {})
   };
 }
 
@@ -429,14 +454,15 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
       if (v.asignado_at || v.anulado_at || v.reversed_at) throw new ApiError(409, "Alguna venta ya se asignó o se anuló. Refresca la pantalla.");
       const fecha = new Date(v.created_at).toLocaleDateString("es-EC", { timeZone: "America/Guayaquil" });
       // 📝 Fiada: la venta del dueño nace A CRÉDITO a nombre del cliente y lo que pagó (ya en la caja) se le abona.
-      const esFiada = v.pagado != null && Number(v.pagado) < Number(v.total) - 0.005;
+      const deFomento = !!v.fomento_entrega_id;
+      const esFiada = !deFomento && v.pagado != null && Number(v.pagado) < Number(v.total) - 0.005;
       let venta;
       try {
         venta = await crearVenta(client, dueno.id, {
           customer_id: v.customer_id,
           payment_method: esFiada ? "CREDIT" : "CASH",
           sack_weight_lb: 100,
-          description: `Venta detalle ${v.product_name} · ${v.customer_name ?? "cliente"} (del ${fecha}${esFiada ? ", fiado" : ""}${esPropia ? "" : `, cobró ${cajero}`})`,
+          description: `Venta detalle ${v.product_name} · ${v.customer_name ?? "cliente"} (del ${fecha}${deFomento ? ", a su fomento" : esFiada ? ", fiado" : ""}${esPropia || deFomento ? "" : `, cobró ${cajero}`})`,
           items: [{ product_id: v.product_id, warehouse_id: v.warehouse_id, quantity: Number(v.quantity_qq), unit_price: Number(v.unit_price_qq) }]
         }, { permitirNegativo: true }); // el arroz ya se entregó: si al dueño no le alcanza, queda en negativo (pedido del dueño 2026-11-10)
       } catch (e) {
@@ -457,6 +483,34 @@ salesRouter.post("/retail/por-asignar/asignar", asyncRoute(async (req, res) => {
           WHERE reference_type = 'sales' AND reference_id = $1 AND created_at = now() AND EXISTS (SELECT 1 FROM abierto)`,
         [venta.id, v.created_at, dueno.id]
       );
+      if (deFomento) {
+        // 🌱 Ya se entregó al fomento al vender: el arroz sale del dueño; si el fomento es de otro socio, ese socio se lo debe.
+        await verEnHojaDeCaja(client, venta.id, v.cash_register_id, "FOMENTO");
+        const fo = (await client.query(
+          "SELECT f.farmer_name, f.accionista_id, a.name AS socio FROM fomentos f JOIN accionistas a ON a.id = f.accionista_id WHERE f.id = $1", [v.fomento_id]
+        )).rows[0] as { farmer_name: string; accionista_id: string; socio: string } | undefined;
+        await client.query("UPDATE fomento_entregas SET concepto = $2 WHERE id = $1",
+          [v.fomento_entrega_id, `Arroz ${v.product_name} (venta ${venta.sale_number})`]);
+        if (fo && fo.accionista_id !== dueno.id) {
+          const detalle = `${v.product_name} (venta ${venta.sale_number}) para el fomento de ${fo.farmer_name}`;
+          await client.query(
+            `INSERT INTO accounts_receivable (accionista_id, reference_type, reference_id, description, amount, balance, status)
+             VALUES ($1, 'compra_producto_socio', $2, $3, $4, $4, 'CONFIRMED')`,
+            [dueno.id, venta.id, `${fo.socio} se llevó tu arroz ${detalle}`, round2(Number(v.total))]
+          );
+          await client.query(
+            `INSERT INTO accounts_payable (accionista_id, reference_type, reference_id, description, amount, balance, status)
+             VALUES ($1, 'compra_producto_socio', $2, $3, $4, $4, 'CONFIRMED')`,
+            [fo.accionista_id, venta.id, `Arroz de ${dueno.name}: ${detalle}`, round2(Number(v.total))]
+          );
+        }
+        await client.query(
+          "UPDATE ventas_detalle_por_asignar SET asignado_a = $2, sale_id = $3, asignado_at = now(), asignado_by = $4 WHERE id = $1",
+          [v.id, dueno.id, venta.id, r.user?.id ?? null]
+        );
+        total = round2(total + Number(v.total));
+        continue;
+      }
       const monto = esFiada ? round2(Number(v.pagado)) : round2(Number(v.total));
       if (esFiada) {
         fiado = round2(fiado + Number(v.total) - monto);
@@ -563,10 +617,12 @@ salesRouter.post("/retail/por-asignar/:id/anular", requirePermiso("ANULAR"), asy
   const accionistaId = (req as AuthenticatedRequest).accionistaId;
   const v = (await pool.query(
     `UPDATE ventas_detalle_por_asignar SET anulado_at = now()
-      WHERE id = $1 AND accionista_id = $2 AND asignado_at IS NULL AND anulado_at IS NULL AND cash_movement_id IS NULL RETURNING id`,
+      WHERE id = $1 AND accionista_id = $2 AND asignado_at IS NULL AND anulado_at IS NULL AND cash_movement_id IS NULL RETURNING id, fomento_entrega_id`,
     [req.params.id, accionistaId]
   )).rows[0];
   if (!v) throw new ApiError(409, "Esa venta ya se asignó, ya se anuló o cobró algo: si cobró, anula su ingreso en Caja.");
+  // 🌱 Si se cargó al fomento, la entrega se quita.
+  if (v.fomento_entrega_id) await pool.query("DELETE FROM fomento_entregas WHERE id = $1", [v.fomento_entrega_id]);
   res.json({ ok: true });
 }));
 
@@ -580,8 +636,8 @@ salesRouter.post("/retail", asyncRoute(async (req, res) => {
   if (aCredito && /consumidor\s*final/i.test(body.buyer.full_name)) {
     throw new ApiError(400, "Para fiar escribe el nombre de la persona que queda debiendo (no «Consumidor final»).");
   }
-  if (body.por_asignar && (dueno || body.a_cuenta)) {
-    throw new ApiError(400, "«Decidir después» no se carga a la cuenta de la persona: para eso elige de quién es el arroz.");
+  if (body.por_asignar && (dueno || body.a_cuenta === "AGRICULTOR")) {
+    throw new ApiError(400, "«Decidir después» no se carga a la cuenta de agricultor: para eso elige de quién es el arroz.");
   }
   if (body.cobra_dueno && (!dueno || body.a_cuenta || body.por_asignar || aCredito)) {
     throw new ApiError(400, "«La recibió el dueño» es solo para una venta de contado de arroz de otro socio.");

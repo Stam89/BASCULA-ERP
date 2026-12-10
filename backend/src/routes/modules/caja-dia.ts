@@ -252,8 +252,11 @@ async function anularSinGaveta(client: PoolClient, r: Renglon, motivo: string): 
   }
   const porAsignar = de("por_asignar");
   if (porAsignar.length) {
-    const n = await client.query("UPDATE ventas_detalle_por_asignar SET anulado_at = now() WHERE id = ANY($1::uuid[]) AND asignado_at IS NULL AND anulado_at IS NULL AND cash_movement_id IS NULL", [porAsignar]);
+    const n = await client.query("UPDATE ventas_detalle_por_asignar SET anulado_at = now() WHERE id = ANY($1::uuid[]) AND asignado_at IS NULL AND anulado_at IS NULL AND cash_movement_id IS NULL RETURNING fomento_entrega_id", [porAsignar]);
     if (n.rowCount !== porAsignar.length) throw new ApiError(409, "Esa venta ya se asignó a su dueño: se anula en Ventas.");
+    // 🌱 Las cargadas al fomento: se quita la entrega.
+    const entregas = n.rows.map((x: { fomento_entrega_id: string | null }) => x.fomento_entrega_id).filter(Boolean);
+    if (entregas.length) await client.query("DELETE FROM fomento_entregas WHERE id = ANY($1::uuid[])", [entregas]);
   }
   for (const id of de("fomento_entregas")) await quitarDeFomento(client, { reference_type: "fomento_entregas", reference_id: id });
   for (const id of de("sales")) await anularVentaSinCaja(client, id, motivo);

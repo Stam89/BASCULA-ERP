@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🌱 Venta detalle al fomento también «asignar después» — PUBLICADO (migración 20261172)
+- Dueño: desde CEYRO la venta va a «asignar después» aunque sea a un fomentado. `por_asignar` + `a_cuenta: FOMENTO` ya se acepta (agricultor sigue pidiendo dueño). Al vender: una `fomento_entregas` por producto (helper `buscarOAbrirFomento`, sacado de ventaDetalleACuenta) y la fila por asignar guarda `fomento_id`/`fomento_entrega_id`; sin plata. Al asignar: venta del dueño (sale de su inventario) y, si el fomento es de otro socio, par compra_producto_socio. Anular quita la entrega. En la hoja: tipo POR_ASIGNAR_FO.
+
 ## ▶ 09/12 · 📋 Pedidos: siempre a Por Cobrar, sin forma de pago — PUBLICADO
 - Dueño: «todos los pedidos vayan a CxC directamente; el que coge el pedido no tiene que poner si fue en efectivo o transferencia». `POST /orders/:id/deliver` fuerza CREDIT (ignora efectivo_ahora/pagado_ahora): la cuenta queda Por Cobrar normal, sin «por confirmar», y se cobra en Caja › Cobro de deuda. El formulario del pedido ya no muestra «Forma de pago» (siempre CREDIT) y la ventana de despacho no pregunta cobro.
 - Las «⏳ por confirmar» de pedidos ya despachados antes siguen en su pantalla (confirmar o «📝 No pagó»).

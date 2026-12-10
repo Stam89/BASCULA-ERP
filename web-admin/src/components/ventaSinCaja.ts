@@ -32,6 +32,7 @@ export function notaVentaSinCaja(v: VentaSinCaja): string {
       : v.sin_confirmar ? "" : v.saldo < 0.005 ? " · ✅ ya confirmado" : " · ✅ revisado";
     return `⏳ Dijo que pagó ${money(v.pagado)}${v.dueno ? ` (arroz de ${v.dueno})` : ""}: por confirmar en Por Cobrar · no entra a la gaveta${debe}${estado}`;
   }
+  if (v.a_cuenta === "POR_ASIGNAR_FO") return "🌱 Al fomento · el dueño del arroz se asigna al cierre · no entra plata";
   if (v.a_cuenta === "AGRICULTOR") return `🌾 A su cuenta de agricultor (arroz de ${v.dueno}) · no entra plata`;
   if (v.a_cuenta === "DUENO") return `💵 La plata la recibió ${v.dueno}: entró a su caja, no a esta`;
   if (v.a_cuenta === "FIADO" || v.a_cuenta === "POR_ASIGNAR") {

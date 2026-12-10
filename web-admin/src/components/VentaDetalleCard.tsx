@@ -244,7 +244,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
     if (sinNombre && formaPago !== "todo") { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
     const nombreCliente = sinNombre ? "Consumidor final" : compradorTexto.trim();
     const totalVenta = Math.round(todas.reduce((s, l) => s + l.total, 0) * 100) / 100;
-    if ((formaPago === "cuenta" || formaPago === "fomento") && dueno === "POR_ASIGNAR") { setVerDueno(true); onAviso("Para cargar a su cuenta elige de quién es el arroz (no «Decidir después»)"); return; }
+    if (formaPago === "cuenta" && dueno === "POR_ASIGNAR") { setVerDueno(true); onAviso("Para cargar a su cuenta elige de quién es el arroz (no «Decidir después»)"); return; }
     if (formaPago !== "todo" && /consumidor\s*final/i.test(nombreCliente)) { onAviso("Para fiar escribe el nombre de la persona que queda debiendo"); return; }
     const pagadoAhora = formaPago === "fiado" ? 0 : formaPago === "parte" ? Math.round(Number(pagadoTxt) * 100) / 100 : undefined;
     if (formaPago === "parte" && !(Number(pagadoAhora) > 0 && Number(pagadoAhora) < totalVenta)) {
@@ -480,7 +480,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
               <button key={a.id} type="button" className={`cj-dequien__op ${dueno === a.id ? "is-on" : ""}`} onClick={() => onDueno(a.id)}>🤝 De {a.name}</button>
             ))}
             {permitirDespues && (
-              <button type="button" className={`cj-dequien__op ${dueno === "POR_ASIGNAR" ? "is-on" : ""}`} onClick={() => { onDueno("POR_ASIGNAR"); if (formaPago === "cuenta" || formaPago === "fomento") setFormaPago("todo"); }}>🕒 Decidir después</button>
+              <button type="button" className={`cj-dequien__op ${dueno === "POR_ASIGNAR" ? "is-on" : ""}`} onClick={() => { onDueno("POR_ASIGNAR"); if (formaPago === "cuenta") setFormaPago("todo"); }}>🕒 Decidir después</button>
             )}
           </div>
           {dueno === "POR_ASIGNAR" && (
@@ -558,15 +558,15 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
             // 🌱 Sin fomento todavía: se le abre uno solo al guardar (dueño 2026-12-04, FELIPE SALTO).
             ...(tieneFomento ? [["fomento", "🌱 Cargar a su fomento"]] : puedeAbrirFomento ? [["fomento", "🌱 Abrir fomento y cargar"]] : [])] as Array<[FormaPago, string]>).map(([k, t]) => (
             <button key={k} type="button" role="radio" aria-checked={formaPago === k} className={formaPago === k ? "is-on" : ""}
-              style={(k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR" ? { opacity: 0.55 } : undefined}
+              style={k === "cuenta" && dueno === "POR_ASIGNAR" ? { opacity: 0.55 } : undefined}
               onClick={() => {
                 // 2026-12-08 (VALENTIN BANCHON): apagado no decía nada en el celular. Ahora avisa a la vista.
-                if ((k === "cuenta" || k === "fomento") && dueno === "POR_ASIGNAR") { setFaltaDueno(true); setVerDueno(true); onAviso("Para cargarlo a su cuenta, primero elige de quién es el arroz (no «Decidir después»)."); return; }
+                if (k === "cuenta" && dueno === "POR_ASIGNAR") { setFaltaDueno(true); setVerDueno(true); onAviso("Para cargarlo a su cuenta, primero elige de quién es el arroz (no «Decidir después»)."); return; }
                 setFormaPago(k);
               }}>{t}</button>
           ))}
         </div>
-        {dueno === "POR_ASIGNAR" && (faltaDueno || tieneFomento) && (tieneFomento || persona?.farmer_id) && (() => {
+        {dueno === "POR_ASIGNAR" && faltaDueno && persona?.farmer_id && formaPago !== "fomento" && (() => {
           // Con quién tiene el fomento (del directorio: «Agricultor · Fomento con X»).
           const con = (persona?.roles.find((r) => /fomento con/i.test(r)) ?? "").replace(/^.*fomento con\s*/i, "");
           const socios = duenos.filter((a) => con.split(" y ").some((n) => n.trim().toUpperCase() === a.name.trim().toUpperCase()));
@@ -621,6 +621,12 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
               ? <>No entra plata a la caja: se <b>descuenta de lo que se le debe</b> a {compradorTexto.trim() || "este agricultor"} (o de su próxima liquidación), en las cuentas de {dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio}.</>
               : (() => {
                 // 🌱 Con quién tiene el fomento (el servidor elige primero el del dueño del arroz y si no, el del otro socio).
+                // 🕒 Asignar después: el arroz se decide al cierre; aquí solo se dice a qué fomento va.
+                if (dueno === "POR_ASIGNAR") {
+                  const socios0 = (persona?.roles.find((r) => /fomento con /i.test(r)) ?? "").replace(/^.*fomento con /i, "").split(" y ").map((x) => x.trim()).filter(Boolean);
+                  const el = fomentoCon ? duenos.find((a) => a.id === fomentoCon)?.name : socios0[0];
+                  return <>No entra plata a la caja: se <b>suma a su fomento</b>{el ? <> con {el}</> : tieneFomento ? null : <> (se le abre uno)</>}. De quién es el arroz se decide al cierre en «🕒 Por asignar».</>;
+                }
                 const nomDueno = (dueno && dueno !== "POR_ASIGNAR" ? duenos.find((a) => a.id === dueno)?.name : duenoPropio) ?? "";
                 const socios = (persona?.roles.find((r) => /fomento con /i.test(r)) ?? "").replace(/^.*fomento con /i, "").split(" y ").map((x) => x.trim()).filter(Boolean);
                 const elegido = fomentoCon ? duenos.find((a) => a.id === fomentoCon)?.name : undefined;

@@ -34,6 +34,7 @@ export function detalleVentaSinPlata(v: VentaSinPlata): string {
   if (v.tipo === "FIADO") return `${que}${de}${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
   // ⏳ 2026-12-08: dijo que pagó, pero no entra a la gaveta hasta que el encargado lo confirme en Por Cobrar.
   if (v.tipo === "POR_CONFIRMAR") return `${que}${de} · ${v.sin_confirmar === false ? `✅ dijo que pagó ${dinero(v.pagado)}: ya revisado en Por Cobrar` : `⏳ dijo que pagó ${dinero(v.pagado)}: por confirmar`}`;
+  if (v.tipo === "POR_ASIGNAR_FO") return `${que} · a su fomento · de quién es el arroz se decide después`;
   if (v.tipo === "POR_ASIGNAR_PC") return `${que} · de quién es el arroz se decide después · ⏳ dijo que pagó ${dinero(v.pagado)}: por confirmar`;
   if (v.tipo === "POR_ASIGNAR") return `${que} · de quién es el arroz se decide después${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
   if (v.tipo === "DUENO") return `${que}${de}`;
@@ -41,7 +42,7 @@ export function detalleVentaSinPlata(v: VentaSinPlata): string {
 }
 
 const sinGavetaDeVenta = (tipo: string): SinGaveta => (tipo === "POR_CONFIRMAR" || tipo === "POR_ASIGNAR_PC" ? "confirmar"
-  : tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : "cuenta");
+  : tipo === "POR_ASIGNAR_FO" ? "cuenta" : tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : "cuenta");
 
 export type FilaDia = {
   k: string;

@@ -704,7 +704,7 @@ cashRouter.get("/registers/:id/sin-caja", asyncRoute(async (req, res) => {
               (CASE WHEN v.cash_movement_id IS NULL THEN v.total ELSE GREATEST(0, v.total - COALESCE(v.pagado, 0)) END)::float, COALESCE(v.pagado, 0)::float,
               GREATEST(0, v.total - COALESCE(v.pagado, 0))::float, v.cash_movement_id IS NULL AND COALESCE(v.pagado, v.total) > 0.005,
               v.created_at, NULL, v.customer_name, v.product_name,
-              CASE WHEN v.cash_movement_id IS NULL AND COALESCE(v.pagado, v.total) > 0.005 THEN 'POR_ASIGNAR_PC' ELSE 'POR_ASIGNAR' END, NULL
+              CASE WHEN v.fomento_entrega_id IS NOT NULL THEN 'POR_ASIGNAR_FO' WHEN v.cash_movement_id IS NULL AND COALESCE(v.pagado, v.total) > 0.005 THEN 'POR_ASIGNAR_PC' ELSE 'POR_ASIGNAR' END, NULL
          FROM ventas_detalle_por_asignar v
          JOIN cash_registers cr ON cr.id = v.cash_register_id AND cr.accionista_id = $2
          LEFT JOIN cash_movements m ON m.id = v.cash_movement_id
