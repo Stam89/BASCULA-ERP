@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-09
 
+## ▶ 09/12 · 🛒 Venta detalle sin los cuadros de dueño y embarque — PUBLICADO
+- Por orden del dueño ya NO se ven «🕒 El arroz se asigna al cierre» ni «🧺 Lo embarca». Por dentro: CEYRO → POR_ASIGNAR; caja de socio → ese socio; ≤ 2 QQ sin estibada, > 2 QQ cuadrilla. El selector de dueño solo aparece si se carga a cuenta/fomento.
+
 ## ▶ 09/12 · 📦 Estibada a mano: ya no va a la hoja de la cuadrilla — PUBLICADO
 - `POST /cuadrilla/pago-estibada`: lo que el cajero paga por los bultos que contó ($0.10 por bulto) queda solo como egreso PAGO_MANO_OBRA; ya no crea la fila origen CAJA en `cuadrilla_entries`. Sigue pagando primero las estibadas de venta pendientes del estibador (si alguna venta lo eligió a mano). Al anular, no hay nada más que deshacer.
 

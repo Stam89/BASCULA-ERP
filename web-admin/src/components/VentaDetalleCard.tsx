@@ -466,12 +466,8 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       })()}
 
       {/* 🤝 ¿De quién es el arroz? Al final, antes de registrar (pedido del dueño 2026-10-21). */}
-      {duenos.length > 0 && onDueno && !verDueno && dueno === "POR_ASIGNAR" && (
-        <div className="cj-dequien" style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-          <span>🕒 <b>El arroz se asigna al cierre</b> <small className="muted">(«Ventas por asignar»)</small></span>
-          <button type="button" className="btnGhost" onClick={() => setVerDueno(true)}>Es de un socio · cambiar</button>
-        </div>
-      )}
+      {/* Dueño 2026-12-09: no se muestra. En CEYRO va a «asignar después»; en la caja de un socio, a ese socio.
+         Solo se abre si se carga a cuenta/fomento (hace falta saber el dueño). */}
       {duenos.length > 0 && onDueno && (verDueno || dueno !== "POR_ASIGNAR") && (
         <div className={`cj-dequien ${dueno ? "is-socio" : ""}`}>
           <span className="cj-dequien__tit">¿De quién es el arroz?</span>
@@ -528,16 +524,7 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
       )}
 
       {/* 🧺 ¿Quién lo embarcó? (dueño 2026-12-04): bastante → cuadrilla; poco, por unidades → estibador. Se le paga la estibada. */}
-      {!verEmbarque && qqEmbarque > 0 && (embarco !== "ESTIBADOR" || estibador.trim()) && (
-        <div className="vdPago" style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-          <span>🧺 {embarco === "CUADRILLA" ? <>Lo embarca: <b>la cuadrilla</b></>
-              : embarco === "ESTIBADOR" ? <>Lo embarca: <b>estibador {estibador}</b> (queda pendiente de pagarle)</>
-              : embarcoElegido ? <>Lo embarca: <b>nadie (se lo llevó él)</b></>
-              : <>Hasta {QQ_ESTIBADOR_MAX} QQ: <b>al estibador se le paga a mano</b> en Caja › 📦 Estibada</>}
-            {" "}<small className="muted">{embarcoElegido ? "(cambiado a mano)" : `(automático: ${qqEmbarque > QQ_ESTIBADOR_MAX ? `más de ${QQ_ESTIBADOR_MAX} QQ` : `${QQ_ESTIBADOR_MAX} QQ o menos`})`}</small></span>
-          <button type="button" className="btnGhost" onClick={() => setVerEmbarque(true)}>Cambiar</button>
-        </div>
-      )}
+      {/* Dueño 2026-12-09: no se muestra. Hasta 2 QQ nada (el estibador se paga a mano); más de 2 QQ, la cuadrilla. */}
       {(verEmbarque || (qqEmbarque > 0 && embarco === "ESTIBADOR" && !estibador.trim())) && (
       <div className="vdPago">
         <span className="vdPago__tit">¿Quién lo embarcó?</span>
