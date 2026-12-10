@@ -447,7 +447,7 @@ export async function registrarLiquidacion(client: PoolClient, data: Liquidation
       `INSERT INTO accounts_payable (farmer_id, liquidation_id, amount, balance, status, accionista_id, reference_type, reference_id, description)
        VALUES (NULL, $1, $2, $2, 'CONFIRMED', $3, 'flete_tercero', $1, $4)`,
       [liquidation.rows[0].id, data.flete_detalle.monto, accionistaId,
-       `Servicio de flete de ${farmerName} · Prestador: ${prestador}`]
+       `Servicio de flete de ${farmerName} · Prestador: ${prestador} · ${liquidation.rows[0].liquidation_number ?? ""} · ${data.quintals} QQ`]
     );
   }
 

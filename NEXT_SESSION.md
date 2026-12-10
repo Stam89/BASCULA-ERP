@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🚚 Flete con placa, saldo de fomento grande y aviso de Nómina — PUBLICADO
+- Cuenta del flete/cosechadora de Transporte en una liquidación: notas y Por Pagar dicen el carro con su placa, la liquidación y los QQ (campo-cxc-liquidacion.ts). Flete de tercero sin nombre usa «placa XXX» del ingreso. En la liquidación la lista de vehículos muestra «CAMION · PRZ-780».
+- DATOS REALES (orden del dueño, con respaldo en el scratchpad): el flete de VALENTIN BANCHON ($27.26, LIQ-20261210185325-YW53) era «chofer particular»; el CAMION PRZ-780 es de Transporte → se canceló esa CxP y se creó el cargo de Transporte a OPERACION STALYN. El abono de $20 a CAROLINA LIMPIEZA: se anuló el gasto «Cocinera» y se registró el abono (deuda $158).
+- Impresión de liquidación: «Nuevo saldo pendiente de fomento» en recuadro grande.
+- Sin permiso de Nómina ya no sale «No se pudo cargar el personal» al abonar (loadAdminStaff silencioso por permiso).
+
 ## ▶ 10/12 · 📅 Fecha y 💳 abono en «Compra / Gasto» + ventana de cuenta — PUBLICADO
 - Compra / Gasto (F3, también ingreso) tiene **📅 Fecha** (hoy por defecto; si es otro día se marca). Se manda `fecha` a /cash/:id/movements, pago-estibada y transporte/gasto (ya la aceptaban); pagar agricultor, abono de CxC, sacos y repuestos piden hoy (luego ✏️ › 📅).
 - Si «¿A quién se le paga?» es un proveedor con Por Pagar abierta (`supplier_id`), sale «💳 se le debe $X: Abono a esa deuda / Otro gasto» y hay que elegir; el abono va por `/cash/payables/pay-group` (ahora acepta `fecha` → cambiarFechaDeMovimiento de todo lo del pago).

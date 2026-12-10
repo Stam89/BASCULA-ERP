@@ -2997,15 +2997,15 @@ export function App() {
   const [liqAnticipos, setLiqAnticipos] = useState(0);
   const [liqSinAnticipos, setLiqSinAnticipos] = useState(false);
   // Flota Propia (campo_activos) para el selector de vehículo del cruce de flete.
-  const [fletaActivos, setFletaActivos] = useState<Array<{ id: string; nombre: string; tipo?: string }>>([]);
+  const [fletaActivos, setFletaActivos] = useState<Array<{ id: string; nombre: string; tipo?: string; placa_codigo?: string | null }>>([]);
   // Carga tolerante a fallos: si el módulo Campo no responde, el cruce de flete
   // sigue disponible (auto-detección desde la placa); solo faltaría el override manual.
   useEffect(() => {
     // Se vuelve a pedir al iniciar sesión y al abrir un despacho: en el celular la app se abría antes de entrar y la
     // lista de carros quedaba vacía («no apareció el carro de Transporte» al despachar, 2026-11-12).
     if (!authUser?.id) return;
-    apiGet<Array<{ id: string; nombre: string; tipo?: string }>>("/campo/activos?solo_activos=1")
-      .then((rows) => setFletaActivos(rows.map((r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo }))))
+    apiGet<Array<{ id: string; nombre: string; tipo?: string; placa_codigo?: string | null }>>("/campo/activos?solo_activos=1")
+      .then((rows) => setFletaActivos(rows.map((r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo, placa_codigo: r.placa_codigo }))))
       .catch(() => { /* Campo opcional: se ignora */ });
   }, [authUser?.id]);
   // Lo elegido (descontar o no, reparto) se reinicia SOLO al cambiar de agricultor: una recarga de la lista no lo toca.
@@ -4378,8 +4378,8 @@ export function App() {
   const fleteModalAbierto = !!fleteModal;
   useEffect(() => {
     if (!fleteModalAbierto || fletaActivos.length) return;
-    apiGet<Array<{ id: string; nombre: string; tipo?: string }>>("/campo/activos?solo_activos=1")
-      .then((rows) => setFletaActivos(rows.map((r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo })))).catch(() => undefined);
+    apiGet<Array<{ id: string; nombre: string; tipo?: string; placa_codigo?: string | null }>>("/campo/activos?solo_activos=1")
+      .then((rows) => setFletaActivos(rows.map((r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo, placa_codigo: r.placa_codigo })))).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fleteModalAbierto]);
   /** Pedido que se está editando (sus líneas vuelven al carrito). */
@@ -5846,8 +5846,8 @@ export function App() {
   useEffect(() => {
     if (activeTab !== "Caja" || !esMatrizActiva) return;
     if (!campoOperadores.length) apiGet<Array<{ nombre: string }>>("/campo/operadores?solo_activos=1").then((r) => setCampoOperadores(r.map((x) => x.nombre))).catch(() => undefined);
-    if (!fletaActivos.length) apiGet<Array<{ id: string; nombre: string; tipo?: string }>>("/campo/activos?solo_activos=1")
-      .then((rows) => setFletaActivos(rows.map((r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo })))).catch(() => undefined);
+    if (!fletaActivos.length) apiGet<Array<{ id: string; nombre: string; tipo?: string; placa_codigo?: string | null }>>("/campo/activos?solo_activos=1")
+      .then((rows) => setFletaActivos(rows.map((r) => ({ id: r.id, nombre: r.nombre, tipo: r.tipo, placa_codigo: r.placa_codigo })))).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, esMatrizActiva, authUser?.id]);
   // 🚜 Lo que se registró a crédito en Transporte desde que se abrió esta caja: no mueve la gaveta pero se ve en la hoja.
@@ -7896,7 +7896,13 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   // ── Personal administrativo (Sueldos) ──────────────────────────────────
   async function loadAdminStaff() {
     try { setAdminStaff(await apiGet<AdminStaff[]>("/admin-payroll/staff")); }
-    catch (e) { addToast(`No se pudo cargar el personal: ${e instanceof Error ? e.message : "error"}`, "error"); }
+    catch (e) {
+      // Sin permiso de Nómina (dueño 2026-12-10: salía al abonar en Liquidaciones): la lista solo ayuda a elegir
+      // el responsable de un fondo, así que queda vacía sin avisar.
+      const msg = e instanceof Error ? e.message : "error";
+      if (/permiso|acceso|403/i.test(msg)) { setAdminStaff([]); return; }
+      addToast(`No se pudo cargar el personal: ${msg}`, "error");
+    }
     apiGet<Array<AdminStaff & { pagos: number }>>("/admin-payroll/staff/bajas").then(setAdminBajas).catch(() => setAdminBajas([]));
   }
   async function reactivarAdminStaff(st: AdminStaff) {
@@ -15457,7 +15463,7 @@ Motivo (obligatorio):`, ""));
           : undefined,
         flete_detalle: lineFlete > 0
           ? { monto: lineFlete, tipo: line.flete_tipo, activo_id: line.flete_activo_id || null,
-              prestador: line.flete_tipo === "tercero" ? (line.flete_prestador.trim() || undefined) : undefined }
+              prestador: line.flete_tipo === "tercero" ? (line.flete_prestador.trim() || (() => { const pl = farmerLots.find((c) => c.id === line.lot_id)?.placa; return pl ? `placa ${pl}` : undefined; })()) : undefined }
           : undefined,
         // Una fila por maquina/prestador. El total ya viaja en discount_breakdown
         // para conservar el calculo historico del neto.
@@ -15646,7 +15652,7 @@ Motivo (obligatorio):`, ""));
     const fomentoRows = fomentoRecibo && (fomentoRecibo.descuentos.length || fomentoRecibo.nuevos_saldos.length)
       ? `<tr><td colspan="2" style="padding-top:6px;font-weight:bold;color:#15803d">Amortización de Fomentos (LIFO)</td></tr>`
         + fomentoRecibo.descuentos.map((d) => `<tr><td class="lbl">Descuento a ${d.accionista_nombre}:</td><td class="val disc">-${money(Number(d.monto))}</td></tr>`).join("")
-        + fomentoRecibo.nuevos_saldos.map((n) => `<tr><td class="lbl">Nuevo saldo pendiente (${n.accionista_nombre}):</td><td class="val" style="color:#b45309">${money(Number(n.monto))}</td></tr>`).join("")
+        + fomentoRecibo.nuevos_saldos.map((n) => `<tr><td class="lbl" style="font-size:14px;font-weight:bold;color:#92400e;padding-top:6px">Nuevo saldo pendiente de fomento (${n.accionista_nombre}):</td><td class="val" style="padding-top:6px"><span style="display:inline-block;border:2px solid #b45309;padding:4px 12px;font-size:20px;font-weight:bold;color:#b45309;background:#fffbeb">${money(Number(n.monto))}</span></td></tr>`).join("")
       : "";
 
     // 📒 Hoja tipo Excel (pedido del dueño 2026-11-12): fecha de cada ingreso y los pagos hechos, con saldo acumulado.
@@ -24421,7 +24427,7 @@ Motivo (obligatorio):`, ""));
                           <select value={line.flete_activo_id}
                             onChange={(e) => { const u = [...liqLines]; u[i] = { ...u[i], flete_activo_id: e.target.value }; setLiqLines(u); }}>
                             <option value="">— vehículo —</option>
-                            {fletaActivos.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+                            {fletaActivos.map((a) => <option key={a.id} value={a.id}>{a.nombre}{a.placa_codigo ? ` · ${a.placa_codigo}` : ""}</option>)}
                           </select>
                         ) : (
                           <input type="text" placeholder={selEntry?.placa ? `Chofer (placa ${selEntry.placa})` : "Chofer / prestador"}

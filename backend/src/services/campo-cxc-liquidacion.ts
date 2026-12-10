@@ -70,9 +70,12 @@ export async function registrarCargoCampoLiquidacion(
   }
 
   const etiqueta = input.tipo === "cosecha" ? "Cosechadora" : "Flete";
-  const prestador = input.prestador?.trim();
-  const notas = `${etiqueta} descontado en ${origen.liquidation_number} · Agricultor: ${origen.agricultor}${prestador ? ` · Equipo: ${prestador}` : ""}`;
+  // 🚚 El carro/máquina con su placa (dueño 2026-12-10: «que salga la placa y de qué fue ese cobro»).
+  const maq = (await client.query("SELECT nombre, placa_codigo FROM campo_activos WHERE id = $1", [activoId])).rows[0] as { nombre: string; placa_codigo: string | null } | undefined;
+  const equipo = input.prestador?.trim() || (maq ? [maq.nombre, maq.placa_codigo?.trim()].filter(Boolean).join(" ") : "");
+  const prestador = equipo;
   const qq = input.qq != null && Number(input.qq) > 0 ? round2(Number(input.qq)) : null;
+  const notas = `${etiqueta} descontado en ${origen.liquidation_number}${qq ? ` (${qq} QQ)` : ""} · Agricultor: ${origen.agricultor}${prestador ? ` · Equipo: ${prestador}` : ""}`;
   const precio = input.precioUnitario != null && Number(input.precioUnitario) >= 0
     ? Number(input.precioUnitario)
     : (qq ? monto / qq : null);
@@ -102,7 +105,7 @@ export async function registrarCargoCampoLiquidacion(
      SELECT $1, 'campo_servicio', $2, $3, $4, $4, 'CONFIRMED'
      WHERE NOT EXISTS (SELECT 1 FROM accounts_payable WHERE reference_type = 'campo_servicio' AND reference_id = $2)`,
     [origen.accionista_id, servicioId,
-     `Servicio de ${etiqueta.toLowerCase()} de ${origen.agricultor}${prestador ? ` · Prestador/equipo: ${prestador}` : ""}`, monto]
+     `Servicio de ${etiqueta.toLowerCase()} de ${origen.agricultor}${prestador ? ` · ${prestador}` : ""} · ${origen.liquidation_number}${qq ? ` · ${qq} QQ` : ""}`, monto]
   );
   await cruzarMatrizConTransporte(client, origen.accionista_id, input.createdBy ?? null);
   return { servicio_id: servicioId, cliente: cliente.nombre, tipo: input.tipo, monto };
