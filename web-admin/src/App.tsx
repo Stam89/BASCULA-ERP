@@ -3257,7 +3257,8 @@ export function App() {
   // Liquidar un fondo: gasto real + (solo fondos de «Repuestos») las piezas que se
   // compraron con ese dinero, que entran a bodega.
   type RepFondo = { key: string; repuesto_id?: string; nombre: string; cant: string; cost: string; compat: string };
-  const [liquidarFondo, setLiquidarFondo] = useState<{ mov: CashMovement; gasto_real: string; description: string; repuestos: RepFondo[]; repAbierto: boolean; corregir?: boolean } | null>(null);
+  const [liquidarFondo, setLiquidarFondo] = useState<{ mov: CashMovement; gasto_real: string; description: string; repuestos: RepFondo[]; repAbierto: boolean; corregir?: boolean;
+    sacos?: Array<{ sack_id: string; cant: string; precio: string }> } | null>(null);
   const [liquidarBusy, setLiquidarBusy] = useState(false);
   const [cashCategories, setCashCategories] = useState<CashCat[]>([]);
   const [catForm, setCatForm] = useState({ codigo: "", nombre: "", tipo: "EGRESO", aplicable_a: "AMBOS", incluir_resultado: true });
@@ -11652,7 +11653,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     // ── Categoría COMPRA DE SACOS: usa el widget COMPLETO embebido (lista con
     //    precio unitario) y su flujo (/sacks/purchases) que genera el egreso
     //    consolidado + la ENTRADA al inventario. El Monto = TOTAL de la lista.
-    if (movement === "EXPENSE" && esCategoriaSacos(category)) {
+    if (movement === "EXPENSE" && esCategoriaSacos(category) && !movEsFondo) {
       if (sackCart.length === 0) throw new Error("Agrega al menos un saco a la lista.");
       await confirmarCompraSacos(fechaOtra); // limpia carrito, refresca sacos y caja
       setMovCategory("");
@@ -11891,18 +11892,26 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     if (lf.repuestos.some((l) => !(Number(l.cant) > 0) || !(Number(l.cost) > 0))) { addToast("Cada repuesto necesita cantidad y costo mayores a 0", "error"); return; }
     const totalRep = round2(lf.repuestos.reduce((s2, l) => s2 + Number(l.cant) * Number(l.cost), 0));
     if (totalRep > gasto + 0.01) { addToast(`Los repuestos suman ${money(totalRep)}: el gasto real no puede ser menor`, "error"); return; }
+    const sacosLf = (lf.sacos ?? []).filter((x) => x.sack_id);
+    if (sacosLf.some((x) => !(Number.isInteger(Number(x.cant)) && Number(x.cant) > 0) || !(Number(x.precio) >= 0) || x.precio === "")) {
+      addToast("Cada saco necesita cantidad (entera) y precio", "error"); return;
+    }
+    const totalSacosLf = round2(sacosLf.reduce((t, x) => t + Number(x.cant) * Number(x.precio), 0));
+    if (totalSacosLf > gasto + 0.01) { addToast(`Los sacos suman ${money(totalSacosLf)}: el gasto real no puede ser menor`, "error"); return; }
     setLiquidarBusy(true);
     try {
       const r = await apiPost<{ diferencia: number; ajuste: { movement: string; amount: number } | null; en_linea?: boolean }>(
         `/cash/movements/${lf.mov.id}/liquidar`,
         {
           cash_register_id: registerId, gasto_real: gasto, description: lf.description.trim() || undefined, corregir: lf.corregir || undefined,
+          sacos: sacosLf.length ? sacosLf.map((x) => ({ sack_id: x.sack_id, cantidad: Number(x.cant), precio: round2(Number(x.precio)) })) : undefined,
           repuestos: lf.repuestos.length ? lf.repuestos.map((l) => ({
             repuesto_id: l.repuesto_id, nombre: l.nombre, cantidad: round2(Number(l.cant)), costo_unitario: round2(Number(l.cost)), compatibilidad: l.compat || undefined
           })) : undefined
         }
       );
       if (lf.repuestos.length) cargarRepCatalogo();
+      if (sacosLf.length) refreshSacks().catch(() => undefined);
       const msg = lf.corregir
         ? (!r.ajuste ? "Gasto sin cambio." : r.ajuste.movement === "INCOME"
           ? `Gasto corregido a ${money(gasto)} · ${money(r.ajuste.amount)} volvieron a la caja.`
@@ -23539,7 +23548,13 @@ Motivo (obligatorio):`, ""));
                     {/* Widget COMPLETO de Compra de Sacos: tipo (con stock) · cantidad
                         · precio unitario · [➕ Agregar]. La lista calcula el Monto Total
                         del egreso y al guardar (/sacks/purchases) suma al inventario. */}
-                    {movType === "EXPENSE" && esCategoriaSacos(movCategory) && (
+                    {movType === "EXPENSE" && esCategoriaSacos(movCategory) && movEsFondo && (
+                      <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 8, padding: "10px 12px", marginBottom: 12, fontSize: 13 }}>
+                        ⏳ <b>Plata para comprar sacos</b>: sale de la caja como fondo a rendir. Cuando traiga los sacos, toca <b>💸 Liquidar</b> en esa fila y ahí
+                        eliges cuáles, cuántos y a qué precio: recién entonces entran al inventario.
+                      </div>
+                    )}
+                    {movType === "EXPENSE" && esCategoriaSacos(movCategory) && !movEsFondo && (
                       <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 8, padding: "14px", marginBottom: 16 }}>
                         <div style={{ fontSize: 12, fontWeight: 700, color: "#15803d", marginBottom: 10 }}>📦 Compra de sacos (suma al inventario de la Matriz)</div>
                         <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Tipo de saco
@@ -23615,14 +23630,14 @@ Motivo (obligatorio):`, ""));
 
                     {/* Descripción y Monto genéricos: se OCULTAN en Sacos y Mantenimiento,
                         que traen su propio detalle y su propio monto total. */}
-                    {movType === "EXPENSE" && esCategoriaSacos(movCategory) && (
+                    {movType === "EXPENSE" && esCategoriaSacos(movCategory) && !movEsFondo && (
                       <label style={{ display: "block", marginTop: 8 }}>
                         <span>📅 Fecha de la compra {movFecha !== hoyLocal() && <b style={{ color: "#b45309" }}>· otro día</b>}</span>
                         <input type="date" value={movFecha} max={hoyLocal()} onChange={(e) => setMovFecha(e.target.value || hoyLocal())}
                           style={movFecha !== hoyLocal() ? { borderColor: "#d97706", boxShadow: "0 0 0 2px #fde68a" } : undefined} />
                       </label>
                     )}
-                    {(movCategory || (movType === "INCOME" && movReceivableId)) && movCategory !== "MANTENIMIENTO_EQUIPO" && !esCategoriaSacos(movCategory) && (
+                    {(movCategory || (movType === "INCOME" && movReceivableId)) && movCategory !== "MANTENIMIENTO_EQUIPO" && (!esCategoriaSacos(movCategory) || movEsFondo) && (
                       <div className="cj-mov-core">
                         <div className="cj-mov-step__label"><b>2</b>Detalle y valor</div>
                         <Input name="description" required={false}
@@ -24190,6 +24205,40 @@ Motivo (obligatorio):`, ""));
                 <p className="muted" style={{ margin: "6px 0 0" }}>
                   {lf.corregir ? <>Se anotó <strong>{money(entregado)}</strong></> : <>Entregado a <strong>{lf.mov.responsable ?? "—"}</strong>: <strong>{money(entregado)}</strong></>}{lf.mov.description ? ` · ${lf.mov.description}` : ""}
                 </p>
+
+                {/* 🧺 Sacos comprados con el fondo (dueño 2026-12-10): entran al inventario al rendir. */}
+                {esCategoriaSacos(lf.mov.category) && !lf.corregir && (() => {
+                  const filas = lf.sacos ?? [];
+                  const setFila = (i: number, c: Partial<{ sack_id: string; cant: string; precio: string }>) =>
+                    setLf({ sacos: filas.map((x, j) => (j === i ? { ...x, ...c } : x)) });
+                  const total = round2(filas.reduce((t, x) => t + (Number(x.cant) || 0) * (Number(x.precio) || 0), 0));
+                  return (
+                    <div style={{ marginTop: 12, border: "1px solid #bbf7d0", background: "#f0fdf4", borderRadius: 8, padding: "10px 12px", display: "grid", gap: 8 }}>
+                      <b style={{ fontSize: 13, color: "#15803d" }}>🧺 ¿Qué sacos trajo? <span className="muted" style={{ fontWeight: 400 }}>(entran al inventario)</span></b>
+                      {filas.map((x, i) => (
+                        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 80px 90px auto", gap: 6, alignItems: "center" }}>
+                          <select value={x.sack_id} aria-label="Tipo de saco" onChange={(e) => {
+                            const sk = sacosDelActivo.find((k) => k.id === e.target.value);
+                            setFila(i, { sack_id: e.target.value, precio: x.precio || (sk && Number(sk.precio_compra_default) > 0 ? String(sk.precio_compra_default) : "") });
+                          }}>
+                            <option value="">— Tipo de saco —</option>
+                            {sacosDelActivo.filter((k) => k.activo !== false).map((k) => <option key={k.id} value={k.id}>{k.tipo}</option>)}
+                          </select>
+                          <input type="number" min={1} step={1} placeholder="Cant." aria-label="Cantidad" value={x.cant} onChange={(e) => setFila(i, { cant: e.target.value })} />
+                          <input type="number" min={0} step="0.01" placeholder="$ c/u" aria-label="Precio por saco" value={x.precio} onChange={(e) => setFila(i, { precio: e.target.value })} />
+                          <button type="button" aria-label="Quitar" onClick={() => setLf({ sacos: filas.filter((_, j) => j !== i) })}>✕</button>
+                        </div>
+                      ))}
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <button type="button" onClick={() => setLf({ sacos: [...filas, { sack_id: "", cant: "", precio: "" }] })}>➕ Agregar saco</button>
+                        {filas.length > 0 && <span style={{ fontSize: 13 }}>Total sacos: <b>{money(total)}</b></span>}
+                        {filas.length > 0 && total > 0 && !lf.gasto_real && (
+                          <button type="button" className="mantLink" onClick={() => setLf({ gasto_real: String(total) })}>Usar como gasto real</button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* 1 · Repuestos comprados con el fondo (opcional, oculto hasta pedirlo) */}
                 {conBodega && (

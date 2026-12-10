@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🧺 Plata para comprar sacos sin saber cuáles (fondo a rendir) — PUBLICADO
+- F3 con categoría de sacos + «☑️ Rendir cuentas»: no pide la lista; sale como fondo con monto/responsable. Al «💸 Liquidar» el fondo aparece «🧺 ¿Qué sacos trajo?» (tipo, cantidad, precio); `/cash/movements/:id/liquidar` acepta `sacos[]` y los entra al inventario enlazados al egreso (registrarEntradaSacosDesdeCaja; anular el fondo los revierte). Probado en la copia: +30 sacos, vuelto $2.
+
 ## ▶ 10/12 · 👤 «Lo pagó una persona de su plata» (devolución de gasto) — PUBLICADO
 - Pedido del dueño: CECILIA SUELDO paga gastos del FIAT con su plata. Opción nueva en Compra / Gasto (F3), Hoja del día (menú de pago «PERSONA») y gastos de Transporte (CampoModule, 3ª modalidad). Por dentro = a crédito con esa persona (CxP sin caja) y la descripción lleva «lo pagó de su plata · se le devuelve». Se le devuelve desde Por Pagar.
 

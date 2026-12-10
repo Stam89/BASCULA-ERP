@@ -1660,10 +1660,18 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
       compatibilidad: z.string().trim().max(40).optional().nullable(),
       area: z.string().trim().max(80).optional(),
       section: z.string().trim().max(80).optional()
+    })).max(40).optional(),
+    // 🧺 Sacos comprados con el fondo (dueño 2026-12-10: se da plata para comprar sacos sin saber cuáles): entran al
+    // inventario enlazados a este egreso (si se anula, salen).
+    sacos: z.array(z.object({
+      sack_id: z.string().uuid(),
+      cantidad: z.number().int().positive(),
+      precio: z.number().nonnegative()
     })).max(40).optional()
   }).parse(req.body);
   const accionistaId = (req as AuthenticatedRequest).accionistaId ?? null;
   const repuestosFondo = body.repuestos ?? [];
+  const sacosFondo = body.sacos ?? [];
   const userIdFondo = (req as AuthenticatedRequest).user?.id ?? body.created_by ?? null;
 
   const result = await inTransaction(async (client) => {
@@ -1707,6 +1715,19 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
         cashMovementIdExistente: orig.id
       });
     }
+    let textoSacos = "";
+    if (sacosFondo.length) {
+      const totalSacos = round2(sacosFondo.reduce((s, l) => s + round2(l.cantidad * l.precio), 0));
+      if (totalSacos > gastoReal + 0.01) throw new ApiError(400, "Los sacos comprados suman más que el gasto real.");
+      const ya = Number((await client.query("SELECT count(*)::int AS n FROM sack_movements WHERE ref_cash_movement = $1", [orig.id])).rows[0].n);
+      if (ya > 0) throw new ApiError(409, "Este fondo ya tiene sacos cargados.");
+      await registrarEntradaSacosDesdeCaja(client, orig.id, sacosFondo.map((l) => ({ sack_id: l.sack_id, cantidad: l.cantidad })), accionistaId);
+      await client.query(
+        "UPDATE sack_movements SET concepto = 'Compra con fondo a rendir' WHERE ref_cash_movement = $1 AND movement = 'ENTRADA'", [orig.id]);
+      const tipos = new Map<string, string>((await client.query("SELECT id, tipo FROM sack_inventory WHERE id = ANY($1::uuid[])", [sacosFondo.map((l) => l.sack_id)])).rows
+        .map((r: { id: string; tipo: string }) => [r.id, r.tipo] as [string, string]));
+      textoSacos = ` · Sacos: ${sacosFondo.map((l) => `${tipos.get(l.sack_id) ?? "saco"} x${l.cantidad} @ $${l.precio}`).join(", ")}`;
+    }
     const diff = round2(entregado - gastoReal); // + = vuelto a caja; - = faltante
     const resp = orig.responsable ? ` · ${orig.responsable}` : "";
     const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -1714,7 +1735,7 @@ cashRouter.post("/movements/:id/liquidar", asyncRoute(async (req, res) => {
     const detalle = corrige && diff > 0.005 ? `volvió a caja ${usd(diff)}` : corrige && diff < -0.005 ? `salió de caja ${usd(Math.abs(diff))} más`
       : diff > 0.005 ? `Vuelto devuelto a caja: ${usd(diff)}`
       : diff < -0.005 ? `Faltante pagado de caja: ${usd(Math.abs(diff))}` : "Sin vuelto";
-    const comprobante = (body.description?.trim() ? ` · ${body.description.trim()}` : "") + (repuestosFondo.length ? ` · Repuestos: ${textoRep(repuestosFondo)}` : "");
+    const comprobante = (body.description?.trim() ? ` · ${body.description.trim()}` : "") + (repuestosFondo.length ? ` · Repuestos: ${textoRep(repuestosFondo)}` : "") + textoSacos;
     const descLiquidada = corrige
       ? `${base} · Corregido al gasto real: ${usd(gastoReal)} (antes ${usd(entregado)} | ${detalle})${comprobante}`
       : `${base} · Gasto real: ${usd(gastoReal)} (Entregado: ${usd(entregado)} | ${detalle})${comprobante}`;
