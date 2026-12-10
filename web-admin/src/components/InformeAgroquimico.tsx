@@ -32,6 +32,11 @@ export function InformeAgroquimico({ avisar, onCargado }: { avisar: Avisar; onCa
   const [enviando, setEnviando] = useState(false);
   const [cargados, setCargados] = useState<Cargado[]>([]);
   const [soloDeuda, setSoloDeuda] = useState(false);
+  // 🚚 Flete de la llevada de insumos (dueño 2026-12-10): valor fijo por viaje y cada agricultor paga el suyo completo.
+  // Va al fomento del agricultor + CxC de Transporte contra el socio + su Por Pagar espejo.
+  const [carros, setCarros] = useState<Array<{ id: string; nombre: string }>>([]);
+  const [carro, setCarro] = useState("");
+  const [fletes, setFletes] = useState<Record<string, string>>({});
   const agricultorRefs = useRef(new Map<number, HTMLInputElement | null>());
   const enfocar = useRef<number | null>(null);
 
@@ -45,6 +50,8 @@ export function InformeAgroquimico({ avisar, onCargado }: { avisar: Avisar; onCa
       // Por defecto el agroquímico de siempre (INSUMO LISSETTE); si no está con ese nombre exacto, el que diga LISSETTE.
       setProveedor((p) => p || r.find((s) => norm(s.name) === "INSUMO LISSETTE")?.name || r.find((s) => /LISSETTE/i.test(s.name) && !/DEMO|QA/i.test(s.name))?.name || "");
     }).catch(() => undefined);
+    apiGet<Array<{ id: string; nombre: string; tipo?: string }>>("/campo/activos?solo_activos=1")
+      .then((r) => setCarros(r.filter((a) => String(a.tipo ?? "").toLowerCase() !== "cosechadora"))).catch(() => setCarros([]));
     recargarCargados();
   }, [recargarCargados]);
   useEffect(() => {
@@ -85,31 +92,44 @@ export function InformeAgroquimico({ avisar, onCargado }: { avisar: Avisar; onCa
     return [...m];
   }, [listas, fomentos]);
 
+  // Un renglón de flete por cada agricultor del informe.
+  const agricultoresInforme = useMemo(() => {
+    const ids = [...new Set(listas.map((f) => f.fomento_id))];
+    return ids.map((id) => fomentos.find((x) => x.id === id)).filter((x): x is Fomento => !!x);
+  }, [listas, fomentos]);
+  const fletesListos = agricultoresInforme.map((f) => ({ fomento_id: f.id, monto: Number(fletes[f.id] || 0) })).filter((x) => x.monto > 0);
+  const totalFletes = Math.round(fletesListos.reduce((s, x) => s + x.monto, 0) * 100) / 100;
+
   const cargar = async () => {
     if (!proveedor.trim()) { avisar("Elige el agroquímico.", "error"); return; }
     if (!llenas.length) { avisar("Escribe al menos un renglón del informe.", "error"); return; }
     const malos = problemas.filter(Boolean).length;
     if (malos) { avisar(`Revisa ${malos} renglón${malos === 1 ? "" : "es"} marcados en rojo.`, "error"); return; }
+    if (fletesListos.length && !carro) { avisar("Elige el carro de Transporte que llevó los insumos (o deja el flete en blanco).", "error"); return; }
     const ok = await confirmar({
       titulo: `📥 Cargar informe de ${proveedor}`,
-      mensaje: `${listas.length} retiro${listas.length === 1 ? "" : "s"} por ${money(total)}. Cada uno se suma al fomento del agricultor y queda como deuda a ${proveedor} en Por Pagar. No mueve caja ni banco.`,
+      mensaje: `${listas.length} retiro${listas.length === 1 ? "" : "s"} por ${money(total)}. Cada uno se suma al fomento del agricultor y queda como deuda a ${proveedor} en Por Pagar. No mueve caja ni banco.` +
+        (fletesListos.length ? `\n\n🚚 ${fletesListos.length} flete${fletesListos.length === 1 ? "" : "s"} por ${money(totalFletes)}: se suman al fomento de cada agricultor y quedan por cobrar en Transporte y Cosechadora (por pagar del socio).` : ""),
       confirmar: "Sí, cargar"
     });
     if (!ok) return;
     setEnviando(true);
     try {
       const sup = proveedores.find((s) => norm(s.name) === norm(proveedor));
-      const r = await apiPost<{ creados: unknown[]; repetidos: Array<{ agricultor: string; valor: number }>; total: number; proveedor: string }>("/fomentos/informe-proveedor", {
+      const r = await apiPost<{ creados: unknown[]; repetidos: Array<{ agricultor: string; valor: number }>; total: number; proveedor: string; fletes?: unknown[] }>("/fomentos/informe-proveedor", {
         ...(sup ? { supplier_id: sup.id } : { nombre: proveedor.trim() }),
         ...(informe.trim() ? { informe: informe.trim() } : {}),
         ...(vence ? { vence } : {}),
-        filas: listas.map((f) => ({ fomento_id: f.fomento_id, fecha: f.fecha, valor: Number(f.valor), concepto: f.producto.trim() }))
+        filas: listas.map((f) => ({ fomento_id: f.fomento_id, fecha: f.fecha, valor: Number(f.valor), concepto: f.producto.trim() })),
+        ...(fletesListos.length ? { fletes: fletesListos.map((x) => ({ ...x, activo_id: carro })) } : {})
       });
       avisar(`📥 ${r.creados.length} retiro${r.creados.length === 1 ? "" : "s"} de fomentados cargado${r.creados.length === 1 ? "" : "s"} a ${r.proveedor} por ${money(r.total)}` +
+        (r.fletes?.length ? ` · 🚚 ${r.fletes.length} flete${r.fletes.length === 1 ? "" : "s"} a Transporte` : "") +
         (r.repetidos.length ? ` · ${r.repetidos.length} ya estaban y no se repitieron (${r.repetidos.map((x) => `${x.agricultor} ${money(x.valor)}`).join(", ")})` : ""),
         r.repetidos.length ? "warn" : "success");
       setFilas([filaNueva(listas[listas.length - 1]?.fecha || hoyEc())]);
       setInforme("");
+      setFletes({});
       recargarCargados();
       onCargado();
     } catch (e) { avisar((e as Error).message, "error"); } finally { setEnviando(false); }
@@ -180,6 +200,30 @@ export function InformeAgroquimico({ avisar, onCargado }: { avisar: Avisar; onCa
             </tbody>
           </table>
         </div>
+        {agricultoresInforme.length > 0 && (
+          <div className="fleteFomento">
+            <b>🚚 Flete de la llevada (carro de Transporte)</b>
+            <small className="muted"> · valor por viaje, cada agricultor el suyo; en blanco = sin flete</small>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "6px 0" }}>
+              <label>Carro{" "}
+                <select value={carro} onChange={(e) => setCarro(e.target.value)}>
+                  <option value="">— elegir —</option>
+                  {carros.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="fleteFomento__lista">
+              {agricultoresInforme.map((f) => (
+                <label key={f.id}>
+                  <span>{f.farmer_name} <small className="muted">· {f.socio}</small></span>
+                  <input type="number" step="0.01" min="0" inputMode="decimal" placeholder="$ flete" value={fletes[f.id] ?? ""}
+                    onChange={(e) => setFletes((x) => ({ ...x, [f.id]: e.target.value }))} />
+                </label>
+              ))}
+            </div>
+            {totalFletes > 0 && <small>Fletes: <b>{money(totalFletes)}</b> → al fomento de cada uno y por cobrar en Transporte</small>}
+          </div>
+        )}
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
           <button type="button" className="btnSecondary" onClick={agregar}>+ Renglón (o Enter en el valor)</button>
           <span style={{ marginLeft: "auto" }}>

@@ -33,6 +33,7 @@ import { ImportarActivosExcel } from "./components/ImportarActivosExcel";
 import { MatrizPorPagar } from "./components/MatrizPorPagar";
 import { CuentasSaldadas, EstadoCuenta, EstadoCuentaModal } from "./components/EstadoCuenta";
 import { CrucePersona, UnirCliente } from "./components/CrucePersona";
+import { FleteFomento } from "./components/FleteFomento";
 import { ConfigImpresoras } from "./components/ConfigImpresoras";
 import { imprimirDocumento, ventanaDeImpresion } from "./impresion";
 import { TEMAS, guardarTema, temaGuardado, type Tema } from "./tema";
@@ -25570,6 +25571,11 @@ Motivo (obligatorio):`, ""));
                         </button>
                       </form>
                     </details>
+
+                    {!fomentoDetalle.liquidado_at && (
+                      <FleteFomento fomentoId={fomentoDetalle.id} agricultor={fomentoDetalle.farmer_name} avisar={addToast}
+                        onHecho={async () => { await loadFomentoDetalle(fomentoDetalle.id); await refreshFomentos(); }} />
+                    )}
 
                     {/* Pagos recibidos */}
                     <details style={{ border: "1px solid #bbf7d0", borderRadius: 8, padding: "10px 14px", marginTop: 10 }}>

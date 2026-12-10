@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-10
 
+## ▶ 10/12 · 🚚 Flete al fomentado — PUBLICADO (sin migración)
+- Carro de Transporte lleva insumos o semilla/arroz al agricultor: valor fijo por viaje, cada agricultor paga el suyo completo.
+- `services/fomento-flete.ts`: una entrega en el fomento (concepto «🚚 Flete · …») + `campo_servicios` tipo flete, origen `fomento_flete` = la entrega (CxC de Transporte contra el socio dueño) + Por Pagar espejo `campo_servicio` + `cruzarMatrizConTransporte`. Sin caja. No cuenta como costo del socio en finance (se le cobra al agricultor).
+- Entradas: `POST /fomentos/:id/flete` (detalle del fomento, «🚚 Flete», motivo SEMILLA/INSUMOS) y `fletes[]` en `POST /fomentos/informe-proveedor` (un valor por agricultor y un carro para todo el informe; no repite). Borrar la entrega quita el flete; cambiarle el valor se bloquea.
+- En la base real hay 2 fletes viejos cargados como proveedor «FLETE DE INSUMO» (ROVINSON, $10 HARRY PLUAS 04/12 y $9 del 09/12): pasarlos a Transporte solo si el dueño lo pide.
+- Préstamo hipotecario Pichincha 0563649100: el dueño espera la tabla nueva del banco; está cargado SOLO en la copia (script `_hipoteca.mjs` en el scratchpad).
+
 ## ▶ 10/12 · ⇄ Cruce a mano con la misma persona + 🔗 unir clientes — PUBLICADO (migración 20261174)
 - Caso JACOBO MACIAS en OPERACION STALYN: le debe arroz (CxC) y STALYN le debe la selectora (CxP). Dueño: «descuentos manual, no automático».
 - `services/cruce-persona.ts` + `/estado-cuenta/cruce` (GET, POST {nombre, monto, nota}, POST /:lote/anular con ANULAR). La persona = mismo nombre en Por Cobrar y Por Pagar (`filasDeLaCuenta`). Baja las DOS deudas en el monto escrito, de la más vieja a la más nueva, SIN caja; tabla `cruces_persona`. No entran cuentas entre socios, Transporte (`campo_cxp`) ni «por confirmar». El kardex los muestra como «⇄ Cruce» / «Cruce anulado».

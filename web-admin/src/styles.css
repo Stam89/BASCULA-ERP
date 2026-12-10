@@ -7677,3 +7677,9 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .unirCliente__lista { display: grid; gap: 6px; max-height: 280px; overflow: auto; margin-top: 8px; }
 .unirCliente__lista button { text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--c-border, #cbd5e1); background: transparent; }
 .unirCliente__lista button.is-on { border-color: var(--c-brand); background: var(--c-tint-1); font-weight: 600; }
+
+/* 🚚 Flete al fomentado (informe del agroquímico y fomento) */
+.fleteFomento { margin-top: 10px; padding: 10px; border: 1px dashed rgba(234, 179, 8, 0.7); border-radius: 10px; background: rgba(234, 179, 8, 0.06); }
+.fleteFomento__lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 12px; }
+.fleteFomento__lista label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fleteFomento__lista input { width: 100px; }

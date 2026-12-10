@@ -126,7 +126,7 @@ export const REGLAS_CONSISTENCIA: ReglaConsistencia[] = [
      WHERE a.reference_type = 'campo_cxp' AND a.status <> 'CANCELLED'
        AND abs(a.balance - GREATEST(0, c.monto - COALESCE((SELECT SUM(m.monto) FROM campo_movimientos m WHERE m.cxp_id = c.id AND m.signo = 'salida'), 0))) > 0.01` },
   { modulo: "Transporte", nombre: "Servicios de Campo huérfanos de su Por Pagar espejo (flete/cosecha de liquidación o de deuda del Excel, envejecido o venta)", sql: `
-    SELECT s.id FROM campo_servicios s WHERE s.origen_tipo IN ('liquidacion_flete','liquidacion_cosechadora','cuenta_flete','cuenta_cosechadora','envejecido_flete','envejecido_regreso','venta_flete')
+    SELECT s.id FROM campo_servicios s WHERE s.origen_tipo IN ('liquidacion_flete','liquidacion_cosechadora','cuenta_flete','cuenta_cosechadora','envejecido_flete','envejecido_regreso','venta_flete','fomento_flete')
        AND NOT EXISTS (SELECT 1 FROM accounts_payable p WHERE p.reference_type = 'campo_servicio' AND p.reference_id = s.id)` },
   // ── Agricultores: anticipos y liquidaciones ──
   { modulo: "Liquidaciones", nombre: "Anticipos: saldo = monto − aplicado en liquidaciones vigentes", sql: `

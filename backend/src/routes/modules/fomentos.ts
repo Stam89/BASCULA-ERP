@@ -20,6 +20,7 @@ import { cruzarGastoPorSocio, validarSocioDelGasto } from "../../services/gasto-
 import { registrarCobroEnBanco, registrarPagoConBanco } from "../../services/pagado-con-banco.js";
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { resolverProveedor } from "../../services/proveedores.js";
+import { quitarFleteDeEntrega, registrarFleteFomento } from "../../services/fomento-flete.js";
 
 export const fomentosRouter = Router();
 
@@ -1027,6 +1028,9 @@ fomentosRouter.patch("/:id/entregas/:entregaId", requirePermiso("ANULAR", "FOMEN
     if (body.fecha && (body.fecha < "2000-01-01" || body.fecha > hoy)) throw new ApiError(400, "La fecha de la entrega no puede ser futura.");
 
     const cambiaValor = body.valor !== undefined && Math.abs(body.valor - Number(e.valor)) > 0.004;
+    if (cambiaValor && (await client.query("SELECT 1 FROM campo_servicios WHERE origen_tipo = 'fomento_flete' AND origen_id = $1", [entregaId])).rowCount) {
+      throw new ApiError(409, "Es un flete de Transporte: para cambiar el valor, elimínalo y regístralo otra vez.");
+    }
     if (cambiaValor) {
       const mov = await client.query(
         `SELECT 1 FROM cash_movements
@@ -1144,7 +1148,13 @@ const informeSchema = z.object({
     fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     valor: z.number().positive().max(1000000),
     concepto: z.string().trim().min(1).max(200)
-  })).min(1).max(200)
+  })).min(1).max(200),
+  // 🚚 Flete de la llevada de insumos: uno por agricultor (valor fijo por viaje, cada uno paga el suyo completo).
+  fletes: z.array(z.object({
+    fomento_id: z.string().uuid(),
+    activo_id: z.string().uuid(),
+    monto: z.number().positive().max(1000)
+  })).max(200).optional()
 }).refine((b) => !!b.supplier_id || !!b.nombre, { message: "Elige el agroquímico (proveedor)." });
 
 fomentosRouter.post("/informe-proveedor", asyncRoute(async (req, res) => {
@@ -1203,13 +1213,55 @@ fomentosRouter.post("/informe-proveedor", asyncRoute(async (req, res) => {
       });
       creados.push({ agricultor: f.farmer_name, socio: f.socio, valor: fl.valor, concepto: fl.concepto });
     }
+    // 🚚 Fletes: con la fecha del último retiro de ese agricultor en el informe; no se repiten si ya hay uno igual ese día.
+    const fletes: Array<{ agricultor: string; monto: number; carro: string }> = [];
+    for (const fl of body.fletes ?? []) {
+      const f = fomentos.get(fl.fomento_id);
+      if (!f) throw new ApiError(400, "El flete es de un agricultor que no está en el informe.");
+      const fecha = body.filas.filter((x) => x.fomento_id === fl.fomento_id).map((x) => x.fecha).sort().pop()!;
+      const ya = await client.query(
+        `SELECT 1 FROM fomento_entregas e JOIN campo_servicios s ON s.origen_tipo = 'fomento_flete' AND s.origen_id = e.id
+          WHERE e.fomento_id = $1 AND e.fecha = $2::date AND e.valor = $3 LIMIT 1`, [fl.fomento_id, fecha, fl.monto]
+      );
+      if (ya.rowCount) continue;
+      const r = await registrarFleteFomento(client, {
+        fomentoId: fl.fomento_id, fecha, activoId: fl.activo_id, monto: fl.monto, motivo: "INSUMOS",
+        nota: body.informe ? `informe ${body.informe}` : `insumos de ${proveedor.name}`, userId
+      });
+      fletes.push({ agricultor: r.agricultor, monto: r.monto, carro: r.carro });
+    }
     const total = Math.round(creados.reduce((s, c) => s + c.valor, 0) * 100) / 100;
-    return { proveedor: proveedor.name, creados, repetidos, total };
+    return { proveedor: proveedor.name, creados, repetidos, total, fletes };
   });
   res.locals.auditResumen = `📥 Informe de ${out.proveedor}: ${out.creados.length} retiros de fomentados por ${dinero(out.total)} a Por Pagar` +
     (out.repetidos.length ? ` (${out.repetidos.length} ya estaban)` : "");
   res.status(201).json(out);
 }));
+// 🚚 Flete al fomentado (insumos o semilla/arroz llevados en un carro de Transporte): suma al fomento + CxC de
+// Transporte contra el socio dueño + su Por Pagar espejo. Sin caja. Ver services/fomento-flete.ts.
+fomentosRouter.post("/:id/flete", asyncRoute(async (req, res) => {
+  const body = z.object({
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    activo_id: z.string().uuid(),
+    monto: z.number().positive().max(1000),
+    motivo: z.enum(["INSUMOS", "SEMILLA"]).default("INSUMOS"),
+    nota: z.string().trim().max(200).optional()
+  }).parse(req.body);
+  if (body.fecha > hoyEc()) throw new ApiError(400, "La fecha del flete no puede ser futura.");
+  const fomentoId = String(req.params.id);
+  const visibles = await accionistasVisibles(req);
+  const userId = (req as AuthenticatedRequest).user?.id ?? null;
+  const out = await inTransaction(async (client) => {
+    const dueno = (await client.query("SELECT accionista_id FROM fomentos WHERE id = $1", [fomentoId])).rows[0];
+    if (!dueno || !visibles.includes(dueno.accionista_id)) throw new ApiError(404, "Fomento no encontrado.");
+    return registrarFleteFomento(client, {
+      fomentoId, fecha: body.fecha, activoId: body.activo_id, monto: body.monto, motivo: body.motivo, nota: body.nota ?? null, userId
+    });
+  });
+  res.locals.auditResumen = `🚚 Flete al fomentado ${out.agricultor}: ${dinero(out.monto)} (${out.carro}) → fomento + CxC de Transporte a ${out.socio}`;
+  res.status(201).json(out);
+}));
+
 fomentosRouter.post("/:id/entregas", asyncRoute(async (req, res) => {
   const accionistaId = getAccionistaId(req);
   const fomentoId = String(req.params.id);
@@ -1407,6 +1459,8 @@ fomentosRouter.delete("/:fomentoId/entregas/:id", requirePermiso("FOMENTO_ELIMIN
       await client.query("UPDATE accounts_payable SET balance = 0, status = 'CANCELLED' WHERE id = $1", [cxp.id]);
     }
 
+    // 🚚 Si era un flete al fomentado, se van su CxC de Transporte y la Por Pagar espejo del socio.
+    await quitarFleteDeEntrega(client, entregaId);
     await client.query("DELETE FROM fomento_entregas WHERE id=$1 AND fomento_id=$2", [entregaId, fomentoId]);
   });
   res.json({ ok: true });
