@@ -92,6 +92,7 @@ import { CajaDia } from "./components/CajaDia";
 import { anuladosDeLaSesion, CajaHoja, claveMaq, neutrosDeLaSesion, traspasosDeLaSesion, type HojaCredito, type HojaDestino, type HojaNueva } from "./components/CajaHoja";
 import { notaVentaSinCaja, type VentaSinCaja } from "./components/ventaSinCaja";
 import { CajaResumenGlobal } from "./components/CajaResumenGlobal";
+import { leerComprobante } from "./utils/comprobante";
 
 // Módulos bajo demanda: si la pestaña quedó con una versión anterior y el
 // archivo ya no existe, se recarga sola en vez de quedar en blanco.
@@ -3100,7 +3101,7 @@ export function App() {
     setMovType(tipo); setMovCategory(""); setMovSubcategoria(""); setMovPayableId(""); setMovReceivableId(""); setMovMaquinaId("");
     setMovProveedor(""); setMovModalidad("CONTADO"); setMovVence(""); setMovEsFondo(false); setMovResponsable(""); setMovOpcionesOpen(false);
     setMovPorCuentaDe(""); setMovNoEfectivo(false); setMovPagadoPor("");
-    setMovFecha(hoyLocal()); setMovAbonoDeuda("");
+    setMovFecha(hoyLocal()); setMovAbonoDeuda(""); setMovComprobante(null);
     setMaintenanceForm((f) => ({ ...f, area: "", section: "" }));
     setTeqTipoInicial(undefined); setTeqKey((k) => k + 1);
     setCajaMenu(null);
@@ -3201,6 +3202,9 @@ export function App() {
   // 📅 Fecha del movimiento (si fue otro día) y 💳 «¿es abono a lo que se le debe?» (dueño 2026-12-10).
   const [movFecha, setMovFecha] = useState(() => hoyLocal());
   const [movAbonoDeuda, setMovAbonoDeuda] = useState<"" | "SI" | "NO">("");
+  // 📎 Foto de la nota de venta o factura en Compra / Gasto (dueño 2026-12-11), opcional.
+  const [movComprobante, setMovComprobante] = useState<{ dataUrl: string; nombre: string } | null>(null);
+  const [movLeyendo, setMovLeyendo] = useState(false);
   // 🤝 Cuentas entre socios (pantalla + los tres movimientos); `op` abre directo uno desde el buscador de Caja.
   const [entreSocios, setEntreSocios] = useState<null | { op?: OpEntreSocios; con?: string }>(null);
   // 💸 Préstamo a una persona (Caja › Otros registros).
@@ -11598,8 +11602,24 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       .filter((p) => p.supplier_id === prov.id && Number(p.balance) > 0.005 && !p.entre_socios && !["PAID", "CANCELLED"].includes(p.status))
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   }
+  // 📎 Envoltura: si hay foto de la nota, pide la marca antes de guardar y la sube después (cualquier camino del egreso).
   async function submitCajaMovimiento(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const registerId = dashboard.current_cash_register?.id;
+    const foto = movType === "EXPENSE" ? movComprobante : null;
+    const marca = foto && registerId ? (await apiGet<{ marca: number }>("/cash/comprobantes/marca")).marca : null;
+    await submitCajaMovimientoSinFoto(event);
+    if (!foto || marca == null || !registerId) return;
+    setMovComprobante(null);
+    try {
+      await apiPost(`/cash/registers/${registerId}/comprobante`, { marca, archivo: foto.dataUrl, nombre: foto.nombre });
+      addToast("📎 Nota de venta guardada con el gasto", "success");
+      await refreshCaja(registerId);
+    } catch (e) {
+      addToast(`El gasto SÍ se guardó, pero la foto de la nota no se pudo subir: ${(e as Error).message}`, "error");
+    }
+  }
+  async function submitCajaMovimientoSinFoto(event: FormEvent<HTMLFormElement>) {
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const registerId = dashboard.current_cash_register?.id;
@@ -23676,8 +23696,28 @@ Motivo (obligatorio):`, ""));
                         <label className={movMedio === "BANCO" ? "is-on" : ""}><input type="radio" checked={movMedio === "BANCO"} onChange={() => setMovMedio("BANCO")} /> 🏦 Banco / transferencia</label>
                       </div>
                     )}
+                    {movType === "EXPENSE" && movCategory && movCategory !== "MANTENIMIENTO_EQUIPO" && (
+                      <div style={{ border: "1px dashed #94a3b8", borderRadius: 10, padding: "10px 12px", display: "grid", gap: 6, marginTop: 8 }}>
+                        <span style={{ fontWeight: 600 }}>📎 Foto de la nota de venta o factura <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></span>
+                        {movComprobante ? (
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                            {movComprobante.dataUrl.startsWith("data:image/") ? <img src={movComprobante.dataUrl} alt="Nota de venta" style={{ height: 64, borderRadius: 6, border: "1px solid #e5e7eb" }} /> : <span>📄 {movComprobante.nombre}</span>}
+                            <button type="button" onClick={() => setMovComprobante(null)}>✕ Quitar</button>
+                          </div>
+                        ) : (
+                          <input type="file" accept="image/*,application/pdf" disabled={movLeyendo} style={{ width: "100%" }}
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0]; e.target.value = "";
+                              if (!file) return;
+                              setMovLeyendo(true);
+                              try { setMovComprobante(await leerComprobante(file)); } catch (err) { addToast((err as Error).message, "error"); } finally { setMovLeyendo(false); }
+                            }} />
+                        )}
+                        {movLeyendo && <small className="muted">Preparando la foto…</small>}
+                      </div>
+                    )}
                     {movCategory !== "MANTENIMIENTO_EQUIPO" && <button className="primary"
-                      disabled={(!movCategory && !(movType === "INCOME" && movReceivableId)) || CASH_REUSE[movCategory] === "pilado" || CASH_REUSE[movCategory] === "fomento" || (CASH_REUSE[movCategory] === "agricultor" && !movPayableId)
+                      disabled={movLeyendo || (!movCategory && !(movType === "INCOME" && movReceivableId)) || CASH_REUSE[movCategory] === "pilado" || CASH_REUSE[movCategory] === "fomento" || (CASH_REUSE[movCategory] === "agricultor" && !movPayableId)
                         || (movType === "EXPENSE" && movCategory === "MANTENIMIENTO_EQUIPO" && !mantPuedeGuardar)
                         || (movType === "EXPENSE" && movCategory === CATEGORIA_MATERIALES && !movMaquinaId)}
                       title={CASH_REUSE[movCategory] === "agricultor" && !movPayableId ? "Elige la liquidación que se paga (así baja la deuda con el agricultor)"

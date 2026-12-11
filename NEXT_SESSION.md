@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 11/12 · 🧾 Compra / Gasto con 📎 foto de la nota + Por Cobrar «también debe en otra carpeta» — PUBLICADO
+- F3 Compra / Gasto: recuadro 📎 opcional (`utils/comprobante.ts` achica la foto). `submitCajaMovimiento` es una ENVOLTURA: si hay foto pide `GET /cash/comprobantes/marca` (txid), guarda por cualquier camino (`submitCajaMovimientoSinFoto`) y sube `POST /cash/registers/:id/comprobante {marca, archivo}` → `services/comprobantes-caja.ts` busca filas con `xmin >= marca` (última operación de esa caja; si no hubo movimiento, la CxP con `origen_cash_register_id`) → tabla `caja_comprobantes` (migración 20261177), `uploads/caja/`. OJO: muchos egresos tienen `created_by` NULL.
+- «📎 Ver nota» en la hoja de siempre (movimientos y créditos), `/cash/payables` y el estado de cuenta (cargo = cuenta_id, abono = mov_id).
+- Por Cobrar: si la persona debe en otra carpeta (p. ej. DANIELA $8 Anticipos + $93 Préstamos) la fila dice «➕ También debe … · en total …» (689b9dc). El cobro de $20 de DANIELA del 11/12 fue correcto (lo confirmó el dueño).
+
 ## ▶ 11/12 · 🚜 Transporte: «Un solo trabajo» a crédito + 📎 foto de la nota de venta — PUBLICADO
 - Reparación «Un solo trabajo» ya permite 💳 A crédito y 👤 Lo pagó una persona: se guarda como nota de UN renglón (`/campo/mantenimientos/nota`, CxP sin tocar cuentas).
 - 📎 Foto/PDF OPCIONAL de la nota o factura en el egreso de Transporte: el navegador achica la foto (1600 px JPG), se sube DESPUÉS de guardar a `POST /campo/comprobantes {refs[], archivo}` → `uploads/campo/` + tabla `campo_comprobantes (ref_id, archivo_url)` (migración 20261176). Listas `/campo/mantenimientos`, `/campo/caja/libro` y `/campo/cxp` traen `comprobante_url` firmada → «📎 Ver nota».

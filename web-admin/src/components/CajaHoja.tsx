@@ -19,12 +19,15 @@ export type HojaMov = {
   reversed_reason?: string | null; subcategoria?: string | null; proveedor_nombre?: string | null; medio?: string | null;
   es_fondo?: boolean; fondo_estado?: string | null; responsable?: string | null; codigo?: string | null;
   maq_activo?: string | null; area?: string | null;
+  /** 📎 Foto de la nota de venta o factura (URL firmada). */
+  comprobante_url?: string | null;
   /** Orden real en que se guardó (la fecha puede ser de un día anterior). */
   registro?: string | number | null;
 };
 export type HojaCredito = {
   id: string; amount: string | number; balance: string | number; status: string; created_at: string;
   description?: string | null; categoria?: string | null; proveedor_nombre?: string | null;
+  comprobante_url?: string | null;
   /** Lo registró Transporte: no es de esta caja y se anula allá. */
   transporte?: boolean;
   /** 🌱📝 Venta detalle hecha desde esta caja cuya plata no entra a ella (a cuenta, fiada, la cobró el dueño): solo se
@@ -1212,6 +1215,7 @@ export function CajaHoja({
                       {c.description ?? "—"}
                       <span className="cjh-tags"><span className="cjh-tag">{etiquetaCat(c.categoria)}</span></span>
                       <small>💳 A crédito · 🏪 {c.proveedor_nombre ?? "—"}{anulado ? " · ANULADO" : Number(c.balance) < 0.005 ? " · pagada" : abonado > 0.005 ? ` · saldo ${money(Number(c.balance))}` : " · en Por Pagar"}</small>
+                      {c.comprobante_url && <small><a href={c.comprobante_url} target="_blank" rel="noreferrer">📎 Ver nota</a></small>}
                     </td>
                     <td />
                     <td className="num cjh-sin">{money(Number(c.amount))}<small>no sale de caja</small></td>
@@ -1287,6 +1291,7 @@ export function CajaHoja({
                         {m.fondo_estado === "LIQUIDADO" ? "✅ Fondo liquidado" : "⏳ Fondo por liquidar"}{m.responsable ? ` · 👤 ${m.responsable}` : ""}
                       </small>
                     )}
+                    {m.comprobante_url && <small><a href={m.comprobante_url} target="_blank" rel="noreferrer">📎 Ver nota</a></small>}
                   </td>
                   <td className="num cjh-entra">{entra ? money(Number(m.amount)) : ""}</td>
                   <td className="num cjh-sale">{entra ? "" : money(Number(m.amount))}</td>

@@ -12,6 +12,7 @@
 import { listarPorPagar } from "../routes/modules/cash.js";
 import { listarPorCobrar } from "../routes/modules/receivable.js";
 import { round2 } from "../utils/rice-formulas.js";
+import { comprobantesCaja } from "./comprobantes-caja.js";
 import type { pool as Pool } from "../db/pool.js";
 
 type Db = { query: typeof Pool.query };
@@ -272,6 +273,12 @@ export async function estadoDeCuenta(db: Db, lado: Lado, accionistaId: string, n
       concepto: "Diferencia entre el historial y el saldo de las cuentas: avise para revisarla", comprobante: null,
       cargo: dif > 0 ? dif : 0, abono: dif < 0 ? -dif : 0, saldo, cuenta_id: "", orden: 9, seq: seq++
     });
+  }
+  // 📎 Foto de la nota de venta (Compra / Gasto a crédito o el abono que la trajo), si la subieron.
+  const notas = await comprobantesCaja(db as never, juntos.map((m) => (m.tipo === "CARGO" ? m.cuenta_id : (m as { mov_id?: string | null }).mov_id ?? "")).filter((x): x is string => !!x && /^[0-9a-f-]{36}$/i.test(x)));
+  for (const m of juntos) {
+    const ref = m.tipo === "CARGO" ? m.cuenta_id : (m as { mov_id?: string | null }).mov_id;
+    if (ref && notas.has(ref)) (m as { comprobante_url?: string }).comprobante_url = notas.get(ref);
   }
   return {
     lado, nombre: filas[0] ? nombreDeFila(lado, filas[0]) : nombre,

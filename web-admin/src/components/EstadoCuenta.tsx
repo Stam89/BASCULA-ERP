@@ -15,6 +15,8 @@ export type MovimientoCuenta = {
   mov_id?: string | null; anulable?: boolean; mov_cuentas?: number; mov_total?: number; aproximada?: boolean;
   liquidation_id?: string | null;
   liquidation_batch?: string | null;
+  /** 📎 Foto de la nota de venta o factura (URL firmada). */
+  comprobante_url?: string | null;
 };
 type Estado = {
   lado: Lado; nombre: string; estado: "PENDIENTE" | "SALDADA"; cuadra: boolean;
@@ -279,7 +281,8 @@ export function EstadoCuenta(p: EstadoCuentaProps) {
                   <td data-label="Fecha" title={m.aproximada ? "Fecha aproximada" : new Date(m.fecha).toLocaleString("es-EC", { timeZone: ZONA })}>{m.aproximada ? "≈ " : ""}{fechaCorta(m.fecha)}</td>
                   <td data-label="Tipo"><span className={`ec__clase is-${m.tipo.toLowerCase()}`}>{m.clase}</span></td>
                   <td data-label="Concepto" className="ec__concepto">{m.concepto}</td>
-                  <td data-label="Comprobante">{m.comprobante ?? <span className="muted">—</span>}</td>
+                  <td data-label="Comprobante">{m.comprobante ?? (m.comprobante_url ? null : <span className="muted">—</span>)}
+                    {m.comprobante_url && <> {m.comprobante ? " · " : ""}<a href={m.comprobante_url} target="_blank" rel="noreferrer">📎 Ver nota</a></>}</td>
                   <td data-label="Cargo (+)" className="num ec__cargo">{m.cargo ? `+${money(m.cargo)}` : ""}</td>
                   <td data-label="Abono (−)" className="num ec__abono">{m.abono ? `−${money(m.abono)}` : ""}</td>
                   <td data-label="Saldo" className="num ec__saldo">{m.tipo === "INFO" ? "" : money(m.saldo)}</td>

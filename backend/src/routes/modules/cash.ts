@@ -35,6 +35,7 @@ import { cambiarFechaDeMovimiento, fecharOperacionActual } from "../../services/
 import { corregirCobroDeVenta } from "../../services/corregir-venta-caja.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
 import type { PoolClient } from "pg";
+import { comprobantesCaja, conComprobante, filasDesdeMarca, guardarArchivoComprobante, insertarComprobantes, marcaComprobante } from "../../services/comprobantes-caja.js";
 
 export const cashRouter = Router();
 
@@ -661,7 +662,7 @@ cashRouter.get("/registers/:id/movements", asyncRoute(async (req, res) => {
       WHERE cm.cash_register_id = $1 ORDER BY cm.created_at DESC, cm.registro DESC`,
     [req.params.id]
   );
-  res.json(result.rows);
+  res.json(await conComprobante(pool, result.rows));
 }));
 
 // Egresos A CRÉDITO registrados en esta sesión de caja (son Cuentas por Pagar:
@@ -677,7 +678,7 @@ cashRouter.get("/registers/:id/creditos", asyncRoute(async (req, res) => {
       ORDER BY ap.created_at DESC`,
     [req.params.id, accionistaId]
   );
-  res.json(r.rows);
+  res.json(await conComprobante(pool, r.rows));
 }));
 
 // 🌱📝 Ventas detalle hechas desde esta caja cuya plata no entra (toda) a ella: a cuenta (fomento / agricultor), FIADAS
@@ -1961,7 +1962,32 @@ export async function listarPorPagar(db: { query: typeof pool.query }, accionist
 }
 
 cashRouter.get("/payables", asyncRoute(async (req, res) => {
-  res.json(await listarPorPagar(pool, (req as AuthenticatedRequest).accionistaId));
+  const lista = await listarPorPagar(pool, (req as AuthenticatedRequest).accionistaId) as unknown;
+  res.json(Array.isArray(lista) ? await conComprobante(pool, lista as Array<{ id: string }>) : lista);
+}));
+
+// ── 📎 Nota de venta / factura de Compra / Gasto (dueño 2026-12-11), OPCIONAL ──────────────────────────────────
+// 1) antes de guardar el gasto: GET marca · 2) guardar como siempre · 3) POST con la marca y la foto (ya achicada).
+cashRouter.get("/comprobantes/marca", asyncRoute(async (_req, res) => {
+  res.json({ marca: await marcaComprobante(pool) });
+}));
+
+cashRouter.post("/registers/:id/comprobante", asyncRoute(async (req, res) => {
+  const auth = req as AuthenticatedRequest;
+  const body = z.object({
+    marca: z.number().int().nonnegative(),
+    archivo: z.string().min(20).max(2_000_000),
+    nombre: z.string().trim().max(160).optional()
+  }).parse(req.body);
+  const reg = await pool.query("SELECT id FROM cash_registers WHERE id = $1 AND accionista_id = $2", [req.params.id, auth.accionistaId]);
+  if (!reg.rowCount) throw new ApiError(404, "Caja no disponible para el accionista activo");
+  const userId = auth.user?.id ?? null;
+  const refs = await filasDesdeMarca(pool, String(req.params.id), userId, body.marca);
+  if (!refs.length) throw new ApiError(404, "No encontré el gasto recién guardado para ponerle la nota.");
+  const url = guardarArchivoComprobante(body.archivo);
+  await inTransaction((client) => insertarComprobantes(client, refs, url, body.nombre ?? null, userId));
+  const firmadas = await comprobantesCaja(pool, refs);
+  res.status(201).json({ url: firmadas.get(refs[0]) ?? null, filas: refs.length });
 }));
 
 // ── Exportar movimientos del día en Excel ────────────────────────────────────
