@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 11/12 · 💵 Bajada de carro redondeada — PUBLICADO (fb4bd66)
+- `resumirBajadas` (cuadrilla.ts): el monto de cada persona = `redondeoBajada` (10 centavos); `total` = suma de los redondeados (lo que sale de caja), `total_exacto` aparte; los tickets guardan su subtotal exacto. Pantalla «Por pagar de la semana» y arrastre igual.
+
 ## ▶ 11/12 · 📦 Preparar y despachar aunque el arroz quede en negativo — PUBLICADO
 - `descontarInventarioPreparacion` (orders.ts): la salida de la PILADORA siempre lleva `permitirNegativo` (antes solo con «se está pilando»); lo de allá nunca. Caso real: 2 pedidos de OPERACION STALYN frenados por «Stock insuficiente de Producto 0.11» (ya estaba en −26 QQ). Botón «⚙️ Preparar igual (queda en negativo)».
 - Reclasificados por orden del dueño (respaldo en scratchpad `respaldo-categorias-*.json`): 3 botellones de CEYRO → ALIMENTACION›Agua; «POR ALQUILER DE CAMION» (ROVINSON) → FLETE. Después (dc355a4, migración 20261179) ALIMENTACION y GASTOS_FIAT pasan a AMBOS y se movieron los 3 de ROVINSON: agua nevera y comida → Alimentación; llantas plataforma → GASTOS_FIAT›Llantas.
