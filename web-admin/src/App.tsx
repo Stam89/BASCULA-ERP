@@ -27966,7 +27966,10 @@ Motivo (obligatorio):`, ""));
               const filas = d?.filas ?? [];
               const conMonto = filas.filter((f) => f.entry_id);
               const totalSemana = round2(conMonto.reduce((a, f) => a + Number(f.monto ?? 0), 0));
-              const pendienteSemana = round2(conMonto.filter((f) => !f.paid_at).reduce((a, f) => a + Number(f.monto ?? 0), 0));
+              // 💵 Redondeado a 10 centavos por persona, como se paga (dueño 2026-12-11).
+              const porPersona = new Map<string, number>();
+              for (const f of conMonto.filter((x) => !x.paid_at)) porPersona.set(f.trabajador ?? "", round2((porPersona.get(f.trabajador ?? "") ?? 0) + Number(f.monto ?? 0)));
+              const pendienteSemana = round2([...porPersona.values()].reduce((a, v) => a + Math.round(v * 10) / 10, 0));
               // Pedido del dueño 2026-11-19: lo de semanas anteriores aún sin pagar sale arriba, en la misma tabla.
               const anteriores = bajadaTodo ? [] : (d?.anteriores ?? []);
               const idsAnteriores = new Set(anteriores.map((f) => f.ticket_id));

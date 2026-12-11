@@ -1781,7 +1781,7 @@ cuadrillaRouter.get("/bajadas", asyncRoute(async (req, res) => {
        FROM cuadrilla_entries WHERE origen = 'BASCULA' AND paid_at IS NULL AND work_date < $1::date
       GROUP BY worker_name ORDER BY worker_name`,
     [ini]
-  )).rows;
+  )).rows.map((r) => ({ ...r, monto: redondeoBajada(Number(r.monto)) }));
   // Nombre dudoso: solo si lo escribió la báscula (uno corregido a mano ya está confirmado) y no está pagado.
   const roster = await cargarRosterBajada(pool);
   const conAviso = (f: Record<string, any>) => ({
@@ -1863,16 +1863,21 @@ cuadrillaRouter.put("/bajadas/desde", requireAdmin, asyncRoute(async (req, res) 
 // ── Bajada de carro: se paga como UN SOLO pago (todas las personas juntas) ──
 // El recibo sale desglosado: cuánto le toca a cada quien y sus tickets.
 type DetalleBajada = { entry_id: string; fecha: string; trabajador: string; qq: number; tarifa: number; monto: number; numero: string | null; cliente: string | null; placa: string | null };
+/** 💵 Lo que se le paga a cada persona va redondeado a 10 centavos (dueño 2026-12-11: «$28.71 → 28.7»). */
+export const redondeoBajada = (n: number) => Math.round(round2(n) * 10) / 10;
 function resumirBajadas(det: DetalleBajada[]) {
-  const porTrab = new Map<string, { trabajador: string; tickets: number; qq: number; monto: number }>();
+  const porTrab = new Map<string, { trabajador: string; tickets: number; qq: number; monto: number; monto_exacto: number }>();
   for (const d of det) {
-    const t = porTrab.get(d.trabajador) ?? { trabajador: d.trabajador, tickets: 0, qq: 0, monto: 0 };
-    t.tickets += 1; t.qq = round2(t.qq + d.qq); t.monto = round2(t.monto + d.monto);
+    const t = porTrab.get(d.trabajador) ?? { trabajador: d.trabajador, tickets: 0, qq: 0, monto: 0, monto_exacto: 0 };
+    t.tickets += 1; t.qq = round2(t.qq + d.qq); t.monto_exacto = round2(t.monto_exacto + d.monto);
+    t.monto = redondeoBajada(t.monto_exacto);
     porTrab.set(d.trabajador, t);
   }
   const fechas = det.map((d) => d.fecha).sort();
   return {
-    total: round2(det.reduce((a, d) => a + d.monto, 0)),
+    // El total es la suma de lo que se le paga a cada uno (ya redondeado); el exacto queda aparte.
+    total: round2([...porTrab.values()].reduce((a, t) => a + t.monto, 0)),
+    total_exacto: round2(det.reduce((a, d) => a + d.monto, 0)),
     tickets: det.length,
     desde: fechas[0] ?? null,
     hasta: fechas[fechas.length - 1] ?? null,
