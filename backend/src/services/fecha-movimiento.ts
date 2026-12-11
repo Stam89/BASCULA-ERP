@@ -100,3 +100,17 @@ export async function cambiarFechaDeMovimiento(client: PoolClient, o: { id: stri
     registros: filas, descripcion: m.description as string | null, monto: m.amount as number
   };
 }
+
+/** 📅 Pasa a `fecha` TODO lo que la transacción actual registró (created_at = now()), en cualquier caja (también la del
+ *  otro socio). Sin fecha o con la de hoy no hace nada. Las reglas son las de «corregir fecha» (cajas abiertas ese día,
+ *  meses sin cierre). Dueño 2026-12-10: abono por pilada, cuentas entre socios, traslado y cobro que recibió otro socio. */
+export async function fecharOperacionActual(client: PoolClient, fecha: string | null | undefined, hoy: string): Promise<void> {
+  if (!fecha || fecha === hoy) return;
+  if (fecha > hoy) throw new ApiError(400, "La fecha del movimiento no puede ser futura.");
+  const m = (await client.query(
+    `SELECT m.id, r.accionista_id FROM cash_movements m JOIN cash_registers r ON r.id = m.cash_register_id
+      WHERE m.created_at = now() AND m.reversal_of IS NULL ORDER BY m.id LIMIT 1`
+  )).rows[0] as { id: string; accionista_id: string } | undefined;
+  if (!m) return; // no movió ninguna caja (p. ej. un cruce sin plata): no hay nada que fechar
+  await cambiarFechaDeMovimiento(client, { id: m.id, accionistaId: m.accionista_id, fecha, hoy });
+}

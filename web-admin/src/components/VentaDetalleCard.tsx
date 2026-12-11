@@ -310,7 +310,15 @@ export function VentaDetalleCard({ productos, personas, onRegistrar, onAviso, en
 
   return (
     <form className="formPanel vdCard" noValidate onSubmit={(e) => { e.preventDefault(); void registrar(); }}>
-      <h2 className="vdCard__titulo">🛒 Venta Detalle</h2>
+      {/* 🏷️ Inicial de la caja que registra la venta (dueño 2026-12-10: «para saber de qué casa sale esa venta»). */}
+      <h2 className="vdCard__titulo" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>🛒 Venta Detalle
+        {!/^(esta caja|la Matriz|este accionista)$/.test(duenoPropio) && (
+          <span title={`Esta venta se registra en la caja de ${duenoPropio}`} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, padding: "2px 10px 2px 2px", borderRadius: 999, background: "#ecfdf5", border: "1px solid #86efac", color: "#14532d" }}>
+            <b style={{ display: "inline-grid", placeItems: "center", width: 26, height: 26, borderRadius: "50%", background: "#16a34a", color: "#fff", fontSize: 15 }}>{duenoPropio.trim().charAt(0).toUpperCase()}</b>
+            Caja de {duenoPropio}
+          </span>
+        )}
+      </h2>
 
       {/* 👤 El cliente va primero (pedido del dueño 2026-12-04). */}
       <label>

@@ -691,7 +691,6 @@ export function CajaHoja({
     // 🏦→💵 Retiro del banco: lo único que pide es cuánto. El banco y el detalle son opcionales.
     if (esRetiro) {
       if (!(montoRetiro > 0)) { setError("Escribe en Entradas cuánto se sacó del banco."); enfocar("entrada"); return; }
-      if (retiroComo === "traspaso" && fecha !== hoy) { setError("Sale del banco de esta caja: va con la fecha de hoy. Cambia la fecha a hoy."); return; }
       encolar({ movement: "INCOME", category: CAT_RETIRO_BANCO, amount: montoRetiro, description: unir("Retiro del banco", texto), codigo: CODIGO, medio: "EFECTIVO",
         retiroBanco: retiroComo, fecha: fecha !== hoy ? fecha : undefined });
       return;

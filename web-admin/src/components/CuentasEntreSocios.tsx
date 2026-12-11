@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiPost } from "../api";
 import { puedeCorregir } from "../correccion";
-import { money } from "../format";
+import { hoyLocal, money } from "../format";
 import { confirmar, pedirTexto } from "./Dialogo";
 
 // 🤝 CUENTAS ENTRE SOCIOS (pedido del dueño 2026-10-21). Por cada pareja (CEYRO–STALYN, CEYRO–ROVINSON…): lo que cada
@@ -17,7 +17,7 @@ type Par = { a: Acc; b: Acc; a_debe_b: Lado; b_debe_a: Lado; saldo: number; cruz
 type Hist = { id: string; tipo: "dinero" | "pago" | "gasto" | "cruce"; fecha: string; monto: number; descontado?: number; prestamo?: number; nota: string | null; anulado_at: string | null; de: string; para: string };
 type Cuenta = { id: string; farmer_name?: string | null; description?: string | null; balance: number | string; entre_socios?: boolean | null };
 export type OpEntreSocios = "pago" | "dar" | "recibir";
-type Form = { op: OpEntreSocios; con: string; modo: "deuda" | "gasto"; monto: string; medio: "EFECTIVO" | "BANCO"; nota: string; categoria: string; cuentas: Cuenta[] | null; marcadas: string[]; buscar: string };
+type Form = { op: OpEntreSocios; con: string; modo: "deuda" | "gasto"; monto: string; medio: "EFECTIVO" | "BANCO"; nota: string; categoria: string; cuentas: Cuenta[] | null; marcadas: string[]; buscar: string; fecha?: string };
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const TITULO: Record<OpEntreSocios, string> = { pago: "🧾 Pagué algo de un socio", dar: "💵 Le di dinero a un socio", recibir: "💵 Un socio me dio dinero" };
@@ -88,13 +88,15 @@ export function CuentasEntreSocios({ accionistas, activoId, cajaAbiertaId, categ
     const monto = r2(Number(form.monto));
     if (!(monto > 0)) { avisar("Escribe el monto", "error"); return; }
     const otro = nombre(form.con);
+    // 📅 Si fue otro día (dueño 2026-12-10): el servidor pasa a esa fecha lo de las dos cajas.
+    const fecha = form.fecha && form.fecha !== hoyLocal() ? form.fecha : undefined;
     setBusy(true);
     try {
       if (form.op === "pago" && form.modo === "deuda") {
         if (form.marcadas.length === 0) throw new Error(`Marca arriba la deuda de ${otro} que pagaste. Si no está en la lista, elige «Otra cosa suya que no está anotada».`);
         if (monto > sumaMarcadas + 0.005) throw new Error(`El monto pasa lo que se debe en lo marcado (${money(sumaMarcadas)})`);
         const r = await apiPost<{ pago_por_socio?: { descontado: number; deuda_nueva: number } | null }>("/cash/payables/pay-group",
-          { payable_ids: form.marcadas, amount: monto, pagado_por: yo.id, medio_pago: form.medio, comentario: form.nota.trim() || undefined }, { accionistaId: form.con });
+          { payable_ids: form.marcadas, amount: monto, pagado_por: yo.id, medio_pago: form.medio, comentario: form.nota.trim() || undefined, fecha }, { accionistaId: form.con });
         const ps = r.pago_por_socio;
         avisar(`🧾 Pagaste ${money(monto)} por ${otro}: su deuda bajó` +
           (ps?.descontado ? ` · se descontaron ${money(ps.descontado)} de lo que le debías` : "") +
@@ -103,7 +105,7 @@ export function CuentasEntreSocios({ accionistas, activoId, cajaAbiertaId, categ
         if (!cajaAbiertaId) throw new Error("Abre tu caja para registrar el gasto.");
         if (!form.categoria) throw new Error("Elige qué gasto fue (categoría)");
         const r = await apiPost<{ gasto_por_socio?: { socio: string; descontado: number; por_cobrar: number } }>(`/cash/${cajaAbiertaId}/movements`, {
-          movement: "EXPENSE", category: form.categoria, amount: monto, description: form.nota.trim() || undefined, medio: form.medio, por_cuenta_de: form.con
+          movement: "EXPENSE", category: form.categoria, amount: monto, description: form.nota.trim() || undefined, medio: form.medio, por_cuenta_de: form.con, fecha
         });
         const gs = r.gasto_por_socio;
         avisar(`🧾 Gasto de ${otro} registrado (${money(monto)}): queda en sus gastos` +
@@ -113,7 +115,7 @@ export function CuentasEntreSocios({ accionistas, activoId, cajaAbiertaId, categ
         const de = form.op === "dar" ? yo.id : form.con;
         const para = form.op === "dar" ? form.con : yo.id;
         const r = await apiPost<{ de: string; para: string; descontado: number; prestamo: number }>("/entre-socios/dinero",
-          { de_id: de, para_id: para, monto, nota: form.nota.trim() || undefined, medio_pago: form.medio });
+          { de_id: de, para_id: para, monto, nota: form.nota.trim() || undefined, medio_pago: form.medio, fecha });
         avisar(`💵 ${r.de} le dio ${money(monto)} a ${r.para}: salió de la caja de ${r.de} y entró a la de ${r.para}` +
           (r.descontado ? ` · bajó ${money(r.descontado)} de lo que ${r.de} le debía` : "") +
           (r.prestamo ? ` · ${money(r.prestamo)} quedan como préstamo (${r.para} se los debe a ${r.de})` : ""), "success");
@@ -241,6 +243,9 @@ export function CuentasEntreSocios({ accionistas, activoId, cajaAbiertaId, categ
                 <option value="EFECTIVO">💵 Efectivo</option>
                 <option value="BANCO">🏦 Banco / transferencia</option>
               </select>
+            </label>
+            <label className="es-campo"><span>📅 Fecha {(f.fecha ?? hoyLocal()) !== hoyLocal() && <b style={{ color: "#b45309" }}>· otro día</b>}</span>
+              <input type="date" value={f.fecha ?? hoyLocal()} max={hoyLocal()} onChange={(e) => setForm({ ...f, fecha: e.target.value || hoyLocal() })} />
             </label>
             <label className="es-campo es-campo--ancho"><span>{f.op === "pago" && f.modo === "deuda" ? "💬 Comentario: qué se está pagando (opcional)" : "Nota (opcional)"}</span>
               <input value={f.nota} maxLength={200} placeholder={f.op === "pago" ? (f.modo === "deuda" ? "Ej.: liquidación del lote de Gabino" : "Ej.: almuerzo de los trabajadores") : "Ej.: abono, préstamo para pagar cáscara"} onChange={(e) => setForm({ ...f, nota: e.target.value })} />

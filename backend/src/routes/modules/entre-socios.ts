@@ -2,6 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
+import { fecharOperacionActual } from "../../services/fecha-movimiento.js";
+import { hoyEc } from "../../utils/fechas.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
 import { requireAdmin, type AuthenticatedRequest, requirePermiso } from "../../auth/require-auth.js";
@@ -44,17 +46,22 @@ entreSociosRouter.post("/dinero", asyncRoute(async (req, res) => {
     para_id: z.string().uuid(),
     monto: z.number().positive().max(10_000_000),
     nota: z.string().trim().max(200).optional(),
-    medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional()
+    medio_pago: z.enum(["EFECTIVO", "BANCO"]).optional(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
   }).parse(req.body);
   if (r.accionistaId !== body.de_id && r.accionistaId !== body.para_id) {
     throw new ApiError(400, "Registra el dinero desde la caja de uno de los dos socios.");
   }
   const ok = await visibles(r);
   if (!ok.includes(body.de_id) || !ok.includes(body.para_id)) throw new ApiError(403, "No tienes acceso a la caja de uno de los dos socios.");
-  const out = await inTransaction((client) => registrarDineroEntreSocios(client, req, {
-    deId: body.de_id, paraId: body.para_id, monto: body.monto, nota: body.nota ?? null,
-    userId: r.user?.id ?? null, actorId: r.accionistaId ?? null
-  }));
+  const out = await inTransaction(async (client) => {
+    const x = await registrarDineroEntreSocios(client, req, {
+      deId: body.de_id, paraId: body.para_id, monto: body.monto, nota: body.nota ?? null,
+      userId: r.user?.id ?? null, actorId: r.accionistaId ?? null
+    });
+    await fecharOperacionActual(client, body.fecha, hoyEc()); // 📅 otro día: las dos cajas
+    return x;
+  });
   res.status(201).json(out);
 }));
 

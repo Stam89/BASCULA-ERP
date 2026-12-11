@@ -6,8 +6,8 @@ import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
-import { exigirCajaAbiertaDelAccionista, fechaValidaDeCaja, medioParaCaja } from "../../services/caja.js";
-import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
+import { exigirCajaAbiertaDelAccionista, medioParaCaja } from "../../services/caja.js";
+import { fecharOperacionActual } from "../../services/fecha-movimiento.js";
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { round2 } from "../../utils/rice-formulas.js";
 import { bajarPayableHermanaSinCaja, espejarAbonoEnContraparte } from "../../services/cuentas-vinculadas.js";
@@ -611,12 +611,13 @@ receivableRouter.post("/abono-pilada", asyncRoute(async (req, res) => {
     monto: z.number().positive().max(10_000_000),
     cash_register_id: z.string().uuid(),
     medio: z.enum(["EFECTIVO", "BANCO"]).optional(),
-    nota: z.string().trim().max(200).optional()
+    nota: z.string().trim().max(200).optional(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
   }).parse(req.body);
-  res.status(201).json(await inTransaction((client) => abonarPilada(client, auth,
+  res.status(201).json(await inTransaction(async (client) => { const out = await abonarPilada(client, auth,
     { socioId: body.socio_id, monto: body.monto, cashRegisterId: body.cash_register_id, medio: body.medio, nota: body.nota ?? null },
     (ids, monto) => cobrarCuentasEnGrupo(client, auth, { receivable_ids: ids, amount: round2(monto), cash_register_id: body.cash_register_id, concepto: `Abono por pilada${body.nota ? ` · ${body.nota}` : ""}`, medio_pago: body.medio })
-  )));
+  ); await fecharOperacionActual(client, body.fecha, hoyEc()); return out; }));
 }));
 
 receivableRouter.post("/pay-group", asyncRoute(async (req, res) => {
@@ -624,16 +625,8 @@ receivableRouter.post("/pay-group", asyncRoute(async (req, res) => {
   const { fecha, ...body } = cobroGrupoSchema.extend({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body);
   const auth = req as AuthenticatedRequest;
   res.json(await inTransaction(async (client) => {
-    const propia = !body.recibido_por || body.recibido_por === auth.accionistaId;
-    if (fecha && fecha !== hoyEc() && !(propia && body.cash_register_id)) throw new ApiError(400, "Para poner otra fecha, el cobro tiene que entrar a esta caja.");
-    const fechaMov = propia && body.cash_register_id ? await fechaValidaDeCaja(client, body.cash_register_id, fecha) : null;
     const r = await cobrarCuentasEnGrupo(client, auth, body);
-    if (fechaMov) {
-      const mid = (await client.query(
-        "SELECT id FROM cash_movements WHERE cash_register_id = $1 AND created_at = now() AND reversal_of IS NULL ORDER BY id LIMIT 1", [body.cash_register_id]
-      )).rows[0]?.id as string | undefined;
-      if (mid) await cambiarFechaDeMovimiento(client, { id: mid, accionistaId: auth.accionistaId, fecha: fechaMov, hoy: hoyEc() });
-    }
+    await fecharOperacionActual(client, fecha, hoyEc()); // también si lo recibió otro socio (su caja)
     return r;
   }));
 }));
@@ -713,7 +706,8 @@ receivableRouter.post("/cobro-y-pagos-por-socio", asyncRoute(async (req, res) =>
     })).max(30).default([]),
     // Lo que este socio le DEBE al que recibió el dinero se descuenta con esa misma plata (cruce, sin mover caja):
     // p. ej. el cliente de STALYN le depositó a ROVINSON y STALYN le debía a ROVINSON.
-    cruzar_con_receptor: z.number().positive().transform(round2).optional()
+    cruzar_con_receptor: z.number().positive().transform(round2).optional(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
   }).parse(req.body);
   if (body.recibido_por === auth.accionistaId) throw new ApiError(400, "Elige el socio que recibió el dinero (no tú).");
   const out = await inTransaction(async (client) => {
@@ -738,6 +732,7 @@ receivableRouter.post("/cobro-y-pagos-por-socio", asyncRoute(async (req, res) =>
       });
       cruzado = c.monto;
     }
+    await fecharOperacionActual(client, body.fecha, hoyEc());
     const receptor = (await client.query("SELECT name FROM accionistas WHERE id = $1", [body.recibido_por])).rows[0]?.name ?? "el socio";
     // Saldo TOTAL entre los dos después de la operación (todas sus deudas enlazadas, no solo esta).
     const saldo = await resumenCruce(client, String(auth.accionistaId), body.recibido_por);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiGet, apiPost } from "../api";
-import { money } from "../format";
+import { hoyLocal, money } from "../format";
 
 // 💈 ABONO POR PILADA (dueño 2026-12-04): el socio le entrega plata a la Matriz por el servicio de pilada. Primero paga
 // lo que debe de pilada; lo que pase queda A SU FAVOR y cada pilada nueva se descuenta sola de ahí. Sacos y báscula no.
@@ -18,6 +18,7 @@ export function AbonoPilada({ socios, cajaId, cajaTipo, avisar, onListo, onCerra
   const [socio, setSocio] = useState(socios.length === 1 ? socios[0].id : "");
   const [monto, setMonto] = useState("");
   const [nota, setNota] = useState("");
+  const [fecha, setFecha] = useState(() => hoyLocal()); // 📅 abono de otro día (dueño 2026-12-10)
   const [medio, setMedio] = useState<"EFECTIVO" | "BANCO">("EFECTIVO");
   const [estado, setEstado] = useState<{ debe: number; a_favor: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,7 +41,7 @@ export function AbonoPilada({ socios, cajaId, cajaTipo, avisar, onListo, onCerra
     setBusy(true);
     try {
       const r = await apiPost<{ aplicado: number; a_favor: number; saldo_a_favor: number }>("/receivable/abono-pilada", {
-        socio_id: socio, monto: m, cash_register_id: cajaId, nota: nota.trim() || undefined, ...(cajaTipo === "MIXTO" ? { medio } : {})
+        socio_id: socio, monto: m, cash_register_id: cajaId, nota: nota.trim() || undefined, fecha: fecha !== hoyLocal() ? fecha : undefined, ...(cajaTipo === "MIXTO" ? { medio } : {})
       });
       avisar(`💈 ${nombre}: ${r.aplicado > 0 ? `${money(r.aplicado)} pagaron su pilada` : "no debía pilada"}${r.a_favor > 0 ? ` · ${money(r.a_favor)} quedan a su favor (lleva ${money(r.saldo_a_favor)})` : ""}`, "success");
       await onListo();
@@ -84,6 +85,9 @@ export function AbonoPilada({ socios, cajaId, cajaTipo, avisar, onListo, onCerra
               <button type="button" className={medio === "BANCO" ? "primary" : ""} onClick={() => setMedio("BANCO")}>🏦 Banco</button>
             </div>
           )}
+          <label className="mantCampo">📅 ¿Qué día abonó? {fecha !== hoyLocal() && <b style={{ color: "#b45309" }}>· otro día</b>}
+            <input type="date" value={fecha} max={hoyLocal()} onChange={(e) => setFecha(e.target.value || hoyLocal())} style={{ display: "block", width: "100%", marginTop: 4, padding: "9px 12px", borderRadius: 8 }} />
+          </label>
           <label className="mantCampo">Nota (opcional)
             <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej.: abono de la semana" style={{ display: "block", width: "100%", marginTop: 4, padding: "9px 12px", borderRadius: 8 }} />
           </label>

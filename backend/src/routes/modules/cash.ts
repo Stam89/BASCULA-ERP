@@ -31,7 +31,7 @@ import { fechaEc, hoyEc } from "../../utils/fechas.js";
 import { corregirIngresoDeCaja } from "../../services/corregir-ingreso.js";
 import { moverCobroAOtraCaja } from "../../services/cobro-otra-caja.js";
 import { cambiarMedioDeMovimiento, cambiarTipoDeEgreso, corregirValorPorAsignar, TIPOS_EGRESO_CORREGIBLES } from "../../services/corregir-mas.js";
-import { cambiarFechaDeMovimiento } from "../../services/fecha-movimiento.js";
+import { cambiarFechaDeMovimiento, fecharOperacionActual } from "../../services/fecha-movimiento.js";
 import { corregirCobroDeVenta } from "../../services/corregir-venta-caja.js";
 import { editarRubrosCuenta, rubrosCuentaSchema } from "../../services/editar-rubros-cuenta.js";
 import type { PoolClient } from "pg";
@@ -558,7 +558,8 @@ cashRouter.post("/registers/:id/traspaso", asyncRoute(async (req, res) => {
   const body = z.object({
     direccion: z.enum(["DEPOSITO", "RETIRO"]),
     monto: z.number().positive().transform(round2),
-    descripcion: z.string().trim().max(200).optional()
+    descripcion: z.string().trim().max(200).optional(),
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
   }).parse(req.body);
   const result = await inTransaction(async (client) => {
     const reg = (await client.query(
@@ -585,6 +586,7 @@ cashRouter.post("/registers/:id/traspaso", asyncRoute(async (req, res) => {
        VALUES ($1, 'INCOME', 'TRASPASO_INTERNO', $2, $3, $4, 'traspaso_interno', $5, $6) RETURNING *`,
       [reg.id, body.monto, `${txt}${body.descripcion ? ` · ${body.descripcion}` : ""}`, destino, sale.id, (req as AuthenticatedRequest).user?.id ?? null]
     )).rows[0];
+    await fecharOperacionActual(client, body.fecha, hoyEc());
     return { sale, entra, saldos: await saldosDeCaja(client, reg.id) };
   });
   res.status(201).json(result);
@@ -2612,9 +2614,10 @@ cashRouter.post("/payables/pay-group", asyncRoute(async (req, res) => {
   }
   res.json(await inTransaction(async (client) => {
     const fechaMov = propia.cash_register_id ? await fechaValidaDeCaja(client, propia.cash_register_id, fecha) : null;
-    if (fecha && fecha !== hoyEc() && !propia.cash_register_id) throw new ApiError(400, "Para poner otra fecha elige la caja.");
     // Todo lo que nació en este pago (caja, abono, espejo) pasa al día elegido.
     const fechar = async () => {
+      // Lo pagó otro socio (sin caja propia): se fecha lo que salió de SU caja.
+      if (!propia.cash_register_id) { await fecharOperacionActual(client, fecha, hoyEc()); return; }
       if (!fechaMov) return;
       const mid = (await client.query(
         "SELECT id FROM cash_movements WHERE cash_register_id = $1 AND created_at = now() AND reversal_of IS NULL ORDER BY id LIMIT 1", [propia.cash_register_id]

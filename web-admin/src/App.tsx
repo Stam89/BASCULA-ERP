@@ -3268,7 +3268,7 @@ export function App() {
   // 🧮 Cuadre del día sin cerrar la caja (mejora 5, 2026-10-28): conteo por billete, motivo y los últimos cuadres.
   type CuadreCaja = { id: string; fecha: string; contado: number; sistema: number; diferencia: number; motivo: string | null; created_at: string; usuario: string | null };
   const [cuadreDia, setCuadreDia] = useState<{ conteo: Conteo; motivo: string; busy?: boolean; historial: CuadreCaja[] } | null>(null);
-  const [traspaso, setTraspaso] = useState<{ direccion: "DEPOSITO" | "RETIRO"; monto: string; descripcion: string; busy?: boolean } | null>(null);
+  const [traspaso, setTraspaso] = useState<{ direccion: "DEPOSITO" | "RETIRO"; monto: string; descripcion: string; fecha?: string; busy?: boolean } | null>(null);
   const [movMedio, setMovMedio] = useState<"EFECTIVO" | "BANCO">("EFECTIVO");
   // Efectivo o banco de los cobros/pagos fuera del formulario de movimientos (Por Cobrar, Por Pagar, anticipos,
   // fomentos, venta al detalle). Solo se pregunta si la caja abierta es MIXTA; tras cada operación vuelve a efectivo.
@@ -5609,9 +5609,8 @@ export function App() {
     if (f.retiroBanco) {
       const mixta = dashboard.current_cash_register?.tipo === "MIXTO";
       if (f.retiroBanco === "traspaso" && mixta) {
-        if (f.fecha) throw new Error("El retiro que sale del banco de esta caja va con la fecha de hoy.");
         const detalle = f.description.replace(/^Retiro del banco( · )?/, "").trim();
-        await apiPost(`/cash/registers/${registerId}/traspaso`, { direccion: "RETIRO", monto: f.amount, descripcion: detalle ? detalle.slice(0, 200) : undefined });
+        await apiPost(`/cash/registers/${registerId}/traspaso`, { direccion: "RETIRO", monto: f.amount, descripcion: detalle ? detalle.slice(0, 200) : undefined, fecha: f.fecha });
         addToast(`🏦→💵 ${money(f.amount)} del banco a la gaveta`, "success");
         return;
       }
@@ -9189,7 +9188,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       const rc = await apiPost<{ cobrado: number; pagado: number; cruzado: number; receptor: string; el_receptor_te_debe: number; tu_le_debes: number; se_puede_cruzar: number }>(
         "/receivable/cobro-y-pagos-por-socio",
         { receivable_ids: items.map((it) => it.id), amount: total, recibido_por: recibidoPor, medio_pago: medioOperacion,
-          pagos: pagos.map(({ payable_ids, amount }) => ({ payable_ids, amount })), cruzar_con_receptor: cruzar > 0 ? cruzar : undefined }
+          pagos: pagos.map(({ payable_ids, amount }) => ({ payable_ids, amount })), cruzar_con_receptor: cruzar > 0 ? cruzar : undefined,
+          fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined }
       );
       reiniciarMedio();
       setMedioCobroElegido(false);
@@ -9206,7 +9206,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       "/receivable/pay-group",
       recibidoPor
         // Le depositaron a otro socio: el dinero entra a SU caja abierta (el servidor la busca) y él te lo debe.
-        ? { receivable_ids: items.map((it) => it.id), amount: total, recibido_por: recibidoPor, medio_pago: medioOperacion }
+        ? { receivable_ids: items.map((it) => it.id), amount: total, recibido_por: recibidoPor, medio_pago: medioOperacion, fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined }
         : { receivable_ids: items.map((it) => it.id), amount: total, cash_register_id: registerId, medio_pago: medioOperacion,
             fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined }
     );
@@ -11535,7 +11535,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     if (!(Number(t.monto) > 0)) { addToast("Escribe el monto", "error"); return; }
     setTraspaso({ ...t, busy: true });
     try {
-      await apiPost(`/cash/registers/${id}/traspaso`, { direccion: t.direccion, monto: Number(t.monto), descripcion: t.descripcion.trim() || undefined });
+      await apiPost(`/cash/registers/${id}/traspaso`, { direccion: t.direccion, monto: Number(t.monto), descripcion: t.descripcion.trim() || undefined,
+        fecha: t.fecha && t.fecha !== hoyLocal() ? t.fecha : undefined });
       setTraspaso(null);
       addToast(t.direccion === "DEPOSITO" ? `🏦 Depósito de ${money(Number(t.monto))} al banco registrado` : `💵 Retiro de ${money(Number(t.monto))} del banco registrado`, "success");
       await refreshCaja(id);
@@ -12083,7 +12084,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       pago_directo?: { acreedor: string; monto: number; saldo_acreedor: number } | null }>("/cash/payables/pay-group",
       pagadoPor
         // Lo pagó otro socio: el dinero sale de SU caja abierta (el servidor la busca).
-        ? { payable_ids: payableIds, amount, pagado_por: pagadoPor, medio_pago: medioOperacion, comentario, a_acreedor_transporte }
+        ? { payable_ids: payableIds, amount, pagado_por: pagadoPor, medio_pago: medioOperacion, comentario, a_acreedor_transporte, fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined }
         : { payable_ids: payableIds, cash_register_id: registerId, amount, ...cuerpoMedio(medioOperacion), comentario, a_acreedor_transporte,
             fecha: cuentaFecha !== hoyLocal() ? cuentaFecha : undefined });
     setCuentaFecha(hoyLocal());
@@ -22547,6 +22548,9 @@ Motivo (obligatorio):`, ""));
                       <label className="anularVentaModal__motivo"><span>Monto $</span>
                         <input type="number" step="0.01" min="0" inputMode="decimal" value={traspaso.monto} disabled={traspaso.busy} onChange={(e) => setTraspaso({ ...traspaso, monto: e.target.value })} />
                       </label>
+                      <label className="anularVentaModal__motivo"><span>📅 Fecha {(traspaso.fecha ?? hoyLocal()) !== hoyLocal() && <b style={{ color: "#b45309" }}>· otro día</b>}</span>
+                        <input type="date" value={traspaso.fecha ?? hoyLocal()} max={hoyLocal()} disabled={traspaso.busy} onChange={(e) => setTraspaso({ ...traspaso, fecha: e.target.value || hoyLocal() })} />
+                      </label>
                       <label className="anularVentaModal__motivo"><span>Detalle (opcional)</span>
                         <input type="text" value={traspaso.descripcion} disabled={traspaso.busy} placeholder="Ej: depósito en Banco Pichincha, papeleta 123" onChange={(e) => setTraspaso({ ...traspaso, descripcion: e.target.value })} />
                       </label>
@@ -23983,7 +23987,7 @@ Motivo (obligatorio):`, ""));
                     duenos={esMatrizActiva ? sociosDelGasto.map((a) => ({ id: a.id, name: a.name })) : []}
                     dueno={ventaDetalleDueno}
                     onDueno={setVentaDetalleDueno}
-                    duenoPropio={matrizName || "la Matriz"}
+                    duenoPropio={accionistas.find((a) => a.id === activeAccionistaId)?.name || matrizName || "la Matriz"}
                     permitirDespues={esMatrizActiva && sociosDelGasto.length > 0}
                     abiertaEl={dashboard.current_cash_register?.opened_at ?? null}
                     onAviso={(m) => addToast(m, "error")}
@@ -26323,7 +26327,7 @@ Motivo (obligatorio):`, ""));
                 disabled={!dashboard.current_cash_register && !cobroRecibidoPor}
                 disabledMsg="Abre una caja para poder cobrar (o elige abajo quién recibió el dinero)."
                 onClose={() => { setArDetalleKey(null); setCobroRecibidoPor(""); reiniciarMedio(); setMedioCobroElegido(false); setPagosConPlata({}); setCuentaFecha(hoyLocal()); }}
-                fecha={cobroRecibidoPor ? undefined : { value: cuentaFecha, onChange: setCuentaFecha }}
+                fecha={{ value: cuentaFecha, onChange: setCuentaFecha }}
                 onPagarTotal={() => pagarTotalReceivableGrupo(detalleGrupo.items).catch((e) => addToast(e.message, "error"))}
                 onAbonar={(m) => abonarReceivableGrupo(detalleGrupo.items, m).catch((e) => addToast(e.message, "error"))}
                 onImprimir={() => printCuentaStatement(detalleGrupo.nombre, receivableRows(detalleGrupo.items), "Estado de cuenta por cobrar")}
@@ -26609,7 +26613,7 @@ Motivo (obligatorio):`, ""));
                 disabled={!dashboard.current_cash_register && !pagoHechoPor}
                 disabledMsg="Abre una caja para poder pagar (o elige abajo quién pagó)."
                 onClose={() => { setApDetalleKey(null); setPagoHechoPor(""); setPagoDirectoA(""); reiniciarMedio(); setPagoComentario(""); setCuentaFecha(hoyLocal()); }}
-                fecha={pagoHechoPor ? undefined : { value: cuentaFecha, onChange: setCuentaFecha }}
+                fecha={{ value: cuentaFecha, onChange: setCuentaFecha }}
                 comentario={{ value: pagoComentario, onChange: setPagoComentario }}
                 onPagarTotal={() => pagarTotalPayableGrupo(detalleGrupo.items).catch((e) => addToast(e.message, "error"))}
                 onAbonar={(m) => abonarPayableGrupo(detalleGrupo.items, m).catch((e) => addToast(e.message, "error"))}
