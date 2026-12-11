@@ -14,6 +14,7 @@ import { editarFilaDeLaHoja } from "../../services/editar-caja-dia.js";
 import { cajaDeLaHoja, cuentaLinea, leerDia, type CajaHoja } from "../../services/caja-dia.js";
 import { anularGastoACredito, anularMovimientoDeCaja, listarPorPagar, quitarDeFomento } from "./cash.js";
 import { listarPorCobrar } from "./receivable.js";
+import { comprobantesCaja, guardarArchivoComprobante, insertarComprobantes } from "../../services/comprobantes-caja.js";
 import { SELECT_FOMENTO, accionistasVisibles } from "./fomentos.js";
 import { procesarSemana } from "./nomina-semanal.js";
 import { ensureLaborTables } from "./labor.js";
@@ -218,6 +219,40 @@ cajaDiaRouter.post("/filas/editar", requirePermiso("ANULAR"), asyncRoute(async (
 }));
 
 // Anula el renglón completo: sus movimientos (cada uno deshace lo suyo) o, si no movió la gaveta, lo que dejó.
+// 📎 Foto de la nota de venta o factura de un renglón ya guardado (dueño 2026-12-11), opcional.
+// k = «r:<renglón>» (lo escrito en esta hoja: se pega al renglón, a sus egresos y a la Cuenta por Pagar que dejó) o
+// «m:<movimiento>» (lo hecho con F3 u otra pantalla).
+cajaDiaRouter.post("/filas/comprobante", asyncRoute(async (req, res) => {
+  const body = z.object({
+    k: z.string().regex(/^[rm]:[0-9a-f-]{36}$/i),
+    archivo: z.string().min(20).max(2_000_000),
+    nombre: z.string().trim().max(160).optional()
+  }).parse(req.body);
+  const id = body.k.slice(2);
+  const refs: string[] = [];
+  if (body.k.startsWith("r:")) {
+    const r = await inTransaction((client) => renglonDeLaCaja(client, id, acc(req)));
+    if (r.anulado_at) throw new ApiError(409, "Ese renglón está anulado.");
+    refs.push(r.id);
+    const movs = (await pool.query("SELECT id FROM cash_movements WHERE renglon_id = $1 AND reversal_of IS NULL AND reversed_at IS NULL", [r.id])).rows;
+    refs.push(...movs.map((m) => m.id as string));
+    const datos = (r.datos ?? {}) as { refs?: Array<{ t: string; id: string }> };
+    refs.push(...(datos.refs ?? []).filter((x) => x.t === "accounts_payable").map((x) => x.id));
+  } else {
+    const m = (await pool.query(
+      `SELECT m.id FROM cash_movements m JOIN cash_registers c ON c.id = m.cash_register_id
+        WHERE m.id = $1 AND c.accionista_id = $2 AND m.reversed_at IS NULL`, [id, acc(req)]
+    )).rows[0];
+    if (!m) throw new ApiError(404, "Ese movimiento no existe o es de otra caja. Refresca la hoja.");
+    refs.push(m.id);
+  }
+  const url = guardarArchivoComprobante(body.archivo);
+  const userId = (req as AuthenticatedRequest).user?.id ?? null;
+  const unicos = [...new Set(refs)];
+  await inTransaction((client) => insertarComprobantes(client, unicos, url, body.nombre ?? null, userId));
+  res.status(201).json({ url: (await comprobantesCaja(pool, [id])).get(id) ?? null });
+}));
+
 cajaDiaRouter.post("/renglones/:id/anular", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
   const body = z.object({ motivo: z.string().trim().min(3).max(200) }).parse(req.body);
   const auth = req as AuthenticatedRequest;

@@ -22898,7 +22898,14 @@ Motivo (obligatorio):`, ""));
                           GASOLINA_MONTACARGA: "montacargas combustible gasolina",
                           DIESEL: "combustible",
                           SERVICIOS_BASICOS: "luz agua internet teléfono",
-                          ALIMENTACION: "comida almuerzo desayuno"
+                          ALIMENTACION: "comida almuerzo desayuno agua botellón nevera hielo",
+                          // ✏️ (dueño 2026-12-11) la calculadora salía como gasto operativo.
+                          UTILES_OFICINA: "calculadora papelería hojas resma esfero lápiz cuaderno tinta tóner impresora grapadora carpeta sobre marcador talonario factura sello oficina útiles",
+                          COMPRAS_NAVIDENAS: "navidad navideña canasta regalo juguete agasajo caramelos adornos pavo",
+                          COCINERA: "limpieza escoba cloro detergente trapeador desinfectante",
+                          GASTOS_FIAT: "fiat kia peaje vehículo carro gerencia",
+                          FLETE: "flete alquiler de camión movilización",
+                          OBRA_CIVIL: "cemento bloques arena varilla albañil construcción"
                         };
                         const mantVisible = movType === "EXPENSE" && codigosVisibles.has("MANTENIMIENTO_EQUIPO");
                         const opciones: OpcionCombo[] = [
@@ -22947,6 +22954,8 @@ Motivo (obligatorio):`, ""));
                           { k: "flete", t: "Flete", i: "🚚", g: "Vehículos y fletes", cat: codigosVisibles.has("FLETE") ? "FLETE" : "GASTO_OPERATIVO", sub: "Flete" },
                           { k: "transporte", t: "Transporte", i: "🚜", g: "Vehículos y fletes", cat: "GASTO_OPERATIVO", transporte: true },
                           { k: "obra", t: "Obra civil", i: "🧱", g: "Obra y otros", cat: "OBRA_CIVIL" },
+                          { k: "oficina", t: "Útiles de oficina", i: "✏️", g: "Obra y otros", cat: "UTILES_OFICINA" },
+                          { k: "navidad", t: "Compras navideñas", i: "🎄", g: "Obra y otros", cat: "COMPRAS_NAVIDENAS" },
                           { k: "varios", t: "Varios / donación", i: "🎁", g: "Obra y otros", cat: "GASTOS_VARIOS" },
                           { k: "generales", t: "Otros gastos generales", i: "🧾", g: "Obra y otros", cat: "GASTO_OPERATIVO" }
                         ] as Atajo[]).filter((a) => a.ir || a.personal ? true : a.repuesto || a.mant ? mantVisible : a.transporte ? (esMatrizActiva && codigosVisibles.has("GASTO_OPERATIVO")) : codigosVisibles.has(a.cat!));

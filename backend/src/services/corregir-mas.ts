@@ -61,7 +61,7 @@ export async function cambiarMedioDeMovimiento(client: PoolClient, o: { id: stri
 // ── Tipo de egreso ─────────────────────────────────────────────────────────────
 /** Gastos que se pueden pasar de una carpeta a otra sin tocar nada más (no crean deudas ni inventario). */
 export const TIPOS_EGRESO_CORREGIBLES = [
-  "GASTO_OPERATIVO", "GASTOS_VARIOS", "GASTO_NO_DEDUCIBLE", "GASTO_OFICINA", "GASTOS_ADMINISTRATIVOS", "OBRA_CIVIL",
+  "GASTO_OPERATIVO", "GASTOS_VARIOS", "GASTO_NO_DEDUCIBLE", "UTILES_OFICINA", "COMPRAS_NAVIDENAS", "GASTO_OFICINA", "GASTOS_ADMINISTRATIVOS", "OBRA_CIVIL",
   "ALIMENTACION", "COCINERA", "GUARDIANIA", "SERVICIOS_BASICOS", "GASOLINA", "GASOLINA_MONTACARGA", "DIESEL", "GAS",
   "VEHICULO_GERENCIA", "GASTOS_FIAT", "CUADRILLA_GUAYAQUIL"
 ] as const;

@@ -112,6 +112,8 @@ export function leerResponsable(txt: string): string {
 // que la cajera le ponía. La categoría ya cae sola en su rubro del Resultado mensual. El orden importa: gana la primera.
 const TIENE_SU_FLUJO = /\b(fomentos?|abonos?|anticipos?|adelanto|sueldos?|prestamos?|pilador|estibador|estibada|estibado|secador|cuadrilla|bajada|secada|guardiania|quincena|15na|lenin)\b/;
 const PALABRAS_CATEGORIA: Array<[RegExp, string]> = [
+  // 🎄 Compras navideñas (dueño 2026-12-11): antes que la comida, para que «pavo para la canasta» no caiga en Alimentación.
+  [/\b(navidad|navidenas?|navideno?s?|canastas?|agasajo|regalos?|juguetes?|caramelos?|adornos?)\b/, "COMPRAS_NAVIDENAS"],
   [/\b(planillas?|luz|cnel|internet|telefono|agua potable|tanquero)\b/, "SERVICIOS_BASICOS"],
   // Dueño 2026-12-09: el generador tiene su categoría «Generador» (código GASOLINA); ya no cae en «Obra civil».
   [/\bgenerador\b/, "GASOLINA"],
@@ -132,7 +134,9 @@ const PALABRAS_CATEGORIA: Array<[RegExp, string]> = [
   [/\bfletes?\b/, "FLETE"],
   // La papelería va a su rubro (Gastos No Deducible: papelería / oficina); materiales sueltos y lo demás a
   // «Gastos generales (otros)». Antes todo esto caía junto como «Obra civil».
-  [/\b(resmas?|hojas|utiles|oficina|tintas?|impresora|papeleria)\b/, "GASTO_NO_DEDUCIBLE"],
+  // ✏️ Útiles de oficina tiene su categoría (dueño 2026-12-11: «la calculadora salía como gasto operativo»).
+  [/\b(calculadoras?|resmas?|hojas|utiles|oficina|tintas?|toner|impresoras?|papeleria|esferos?|lapices|lapiz|lapiceros?|cuadernos?|grapadoras?|grapas|carpetas?|sobres?|marcadores?|resaltadores?|borradores?|correctores?|talonarios?|factureros?|sellos?|perforadora|clips?)\b/, "UTILES_OFICINA"],
+  [/\b(resmas?|hojas|utiles|oficina|tintas?|impresora|papeleria|calculadoras?)\b/, "GASTO_NO_DEDUCIBLE"],
   [/\b(cintas?|amarras?|focos?|piolas?|alambre|fundas?)\b/, "GASTO_OPERATIVO"],
   [/\b(fletes?|taxis?|movilizacion|bomberos?|tortas?|seguros?)\b/, "GASTO_OPERATIVO"],
   [/\bno deducible\b/, "GASTO_NO_DEDUCIBLE"],

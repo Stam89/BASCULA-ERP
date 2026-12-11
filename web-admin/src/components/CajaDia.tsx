@@ -4,6 +4,7 @@ import { money } from "../format";
 import { confirmar, pedirTexto } from "./Dialogo";
 import { buscarRegla, categoriaPorPalabras, type ProductoHoja, type ReglaCaja } from "./cajaHojaLeer";
 import { cuenta, leer, norm, type Bloque, type CuentaLeida, type DeudorLeido, type Lectura } from "./cajaDiaLeer";
+import { leerComprobante } from "../utils/comprobante";
 import { SOLO_MATRIZ, guardarRenglon, resolver, type ApoyoDia, type Borrador, type ContextoDia, type Flujo, type Pago, type Plan } from "./cajaDiaGuardar";
 import "./cajaDia.css";
 
@@ -16,6 +17,8 @@ import "./cajaDia.css";
 type Fila = {
   k: string; origen: "hoja" | "otro"; bloque: Bloque; quien: string; detalle: string; monto: number; efecto: number; banco: number; traslado: boolean; sin_gaveta: string; flujo: string; categoria: string | null;
   datos: Record<string, unknown>; reportar: string | null; reportado_at: string | null; anulado: boolean; anulado_motivo: string | null; hora: string; por: string | null; maquina: string | null; socio: string | null;
+  /** 📎 Foto de la nota de venta o factura (URL firmada). */
+  comprobante_url?: string | null;
 };
 type Dia = {
   caja: { id: string; nombre: string; tipo: string; abierta: string; es_matriz: boolean }; fecha: string; hoy: string; anterior: number; filas: Fila[]; anulados: Fila[];
@@ -82,6 +85,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
   onCambio: () => Promise<unknown>; onNomina: () => void; onFormulario: () => void;
   avisar: (m: string, t: "success" | "error" | "warn") => void;
 }) {
+  const [subiendoNota, setSubiendoNota] = useState<string | null>(null);
   const [fecha, setFecha] = useState("");
   const [dia, setDia] = useState<Dia | null>(null);
   const [ctx, setCtx] = useState<ContextoDia | null>(null);
@@ -408,7 +412,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
         <span className="d">{f.detalle}{etiquetas(f)}</span>
         <span className={`m n ${!v ? "fuera" : v >= 0 ? "ent" : "sal"}`}>{v < 0 ? "−" : ""}{money(f.monto)}</span>
         <span className="s n">{v ? money(saldo) : ""}</span>
-        <span className="x">{botonEditar(f)}{botonAnular(f)}</span>
+        <span className="x">{botonNota(f)}{botonEditar(f)}{botonAnular(f)}</span>
       </div>
     );
   };
@@ -428,6 +432,29 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
     );
   };
   const botonEditar = (f: Fila) => puedeAnular && !f.anulado && f.flujo !== "anulacion" && /^[rm]:/.test(f.k) && <button type="button" aria-label={`Corregir ${f.quien} ${f.detalle}`} title="✏️ Corregir fecha, descripción o valor" onClick={() => setEditando({ f, d: f.detalle, m: String(f.monto), fecha: dia.fecha, busy: false })}>✏️</button>;
+  // 📎 Foto de la nota de venta o factura de un egreso ya guardado (dueño 2026-12-11), opcional.
+  const botonNota = (f: Fila) => {
+    if (f.bloque === "INGRESO" || f.anulado || f.traslado || !/^[rm]:/.test(f.k)) return null;
+    if (f.comprobante_url) return <a href={f.comprobante_url} target="_blank" rel="noreferrer" title="Ver la foto de la nota de venta o factura">📎</a>;
+    return (
+      <label title="📎 Subir foto de la nota de venta o factura (opcional)" style={{ cursor: "pointer", opacity: subiendoNota === f.k ? 0.4 : 0.55 }}>
+        {subiendoNota === f.k ? "⏳" : "📎"}
+        <input type="file" accept="image/*,application/pdf" style={{ display: "none" }} disabled={!!subiendoNota}
+          onChange={async (e) => {
+            const file = e.target.files?.[0]; e.target.value = "";
+            if (!file || !dia) return;
+            setSubiendoNota(f.k);
+            try {
+              const foto = await leerComprobante(file);
+              await apiPost("/cash/dia/filas/comprobante", { k: f.k, archivo: foto.dataUrl, nombre: foto.nombre });
+              avisar("📎 Nota de venta guardada", "success");
+              await cargar(dia.fecha);
+            } catch (err) { avisar(err instanceof Error ? err.message : "No se pudo subir la foto", "error"); }
+            finally { setSubiendoNota(null); }
+          }} />
+      </label>
+    );
+  };
   const botonAnular = (f: Fila) => f.origen === "hoja" && puedeAnular && <button type="button" aria-label={`Anular ${f.quien} ${f.detalle}`} title={`Anular${f.por ? ` · lo escribió ${f.por}` : ""}`} onClick={() => { void anular(f); }}>✕</button>;
   const avisoCola = (c: EnCola) => (
     <span className="cjd-tags">{c.estado === "error" ? <>
@@ -489,7 +516,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
                 <span className={`m n ${!v ? "fuera" : "ent"}`}>{entra ? money(f.monto) : ""}</span>
                 <span className={`m n ${!v ? "fuera" : "sal"}`}>{entra ? "" : money(f.monto)}</span>
                 <span className="s n">{v ? money(queda) : ""}</span>
-                <span className="x">{botonEditar(f)}{botonAnular(f)}</span>
+                <span className="x">{botonNota(f)}{botonEditar(f)}{botonAnular(f)}</span>
               </div>
             );
           })}

@@ -3,6 +3,7 @@ import { ApiError } from "../http/error-handler.js";
 import { hoyEc } from "../utils/fechas.js";
 import { round2 } from "../utils/rice-formulas.js";
 import { REF_PAGADO_CON_BANCO } from "./pagado-con-banco.js";
+import { comprobantesCaja } from "./comprobantes-caja.js";
 
 // 📒 CAJA DEL DÍA: la hoja de un día como el Excel del dueño. Saldo anterior + ingresos − egresos de la piladora − egresos
 // de Transporte = saldo disponible, SOLO efectivo de la gaveta. Lo que no la mueve (banco, fiado, a su fomento, a crédito, lo
@@ -322,6 +323,9 @@ export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
     [caja.id, fecha]
   )).rows as RenglonFila[];
   const { filas, anulados } = armarFilas(fecha, movs, renglones, await ventasSinPlata(db, caja, fecha));
+  // 📎 Foto de la nota de venta, si la subieron (clave = renglón o movimiento de la fila).
+  const notas = await comprobantesCaja(db as never, filas.map((f) => f.k.slice(2)).filter((x) => /^[0-9a-f-]{36}$/i.test(x)));
+  for (const f of filas) { const u = notas.get(f.k.slice(2)); if (u) (f as FilaDia & { comprobante_url?: string }).comprobante_url = u; }
   // Los traslados efectivo ↔ banco no son ingreso ni egreso: van aparte (dueño 2026-12-08).
   const op = filas.filter((f) => !f.traslado);
   const tr = filas.filter((f) => f.traslado);

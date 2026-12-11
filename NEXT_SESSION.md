@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 11/12 · ✏️ Útiles de oficina + 🎄 Compras navideñas + 📎 en la Hoja del día — PUBLICADO
+- Categorías nuevas (migración 20261178, AMBOS): `UTILES_OFICINA` «Útiles de oficina / papelería» (rubro Gastos No Deducible) y `COMPRAS_NAVIDENAS` (rubro Gastos varios / Donación), con subcategorías, palabras en `cajaHojaLeer.ts` (calculadora, esfero, resma… / navidad, canasta, regalo…), búsqueda F3 (`PALABRAS`), atajos ✏️/🎄 y en las listas de «tipo de egreso corregible».
+- Hoja del día: botón 📎 en cada egreso guardado → `POST /cash/dia/filas/comprobante {k: r:|m:}`; la foto va al renglón, sus egresos y su CxP (`datos.refs`); `leerDia` devuelve `comprobante_url`.
+
 ## ▶ 11/12 · 🧾 Compra / Gasto con 📎 foto de la nota + Por Cobrar «también debe en otra carpeta» — PUBLICADO
 - F3 Compra / Gasto: recuadro 📎 opcional (`utils/comprobante.ts` achica la foto). `submitCajaMovimiento` es una ENVOLTURA: si hay foto pide `GET /cash/comprobantes/marca` (txid), guarda por cualquier camino (`submitCajaMovimientoSinFoto`) y sube `POST /cash/registers/:id/comprobante {marca, archivo}` → `services/comprobantes-caja.ts` busca filas con `xmin >= marca` (última operación de esa caja; si no hubo movimiento, la CxP con `origen_cash_register_id`) → tabla `caja_comprobantes` (migración 20261177), `uploads/caja/`. OJO: muchos egresos tienen `created_by` NULL.
 - «📎 Ver nota» en la hoja de siempre (movimientos y créditos), `/cash/payables` y el estado de cuenta (cargo = cuenta_id, abono = mov_id).
