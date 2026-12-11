@@ -4,7 +4,7 @@ Actualizado: 2026-12-11
 
 ## ▶ 11/12 · 📦 Preparar y despachar aunque el arroz quede en negativo — PUBLICADO
 - `descontarInventarioPreparacion` (orders.ts): la salida de la PILADORA siempre lleva `permitirNegativo` (antes solo con «se está pilando»); lo de allá nunca. Caso real: 2 pedidos de OPERACION STALYN frenados por «Stock insuficiente de Producto 0.11» (ya estaba en −26 QQ). Botón «⚙️ Preparar igual (queda en negativo)».
-- Reclasificados por orden del dueño (respaldo en scratchpad `respaldo-categorias-*.json`): 3 botellones de CEYRO → ALIMENTACION›Agua; «POR ALQUILER DE CAMION» (ROVINSON) → FLETE. Lo de cajas de socio sin categoría propia (agua nevera, llantas plataforma, comida ROVINSON) se dejó.
+- Reclasificados por orden del dueño (respaldo en scratchpad `respaldo-categorias-*.json`): 3 botellones de CEYRO → ALIMENTACION›Agua; «POR ALQUILER DE CAMION» (ROVINSON) → FLETE. Después (dc355a4, migración 20261179) ALIMENTACION y GASTOS_FIAT pasan a AMBOS y se movieron los 3 de ROVINSON: agua nevera y comida → Alimentación; llantas plataforma → GASTOS_FIAT›Llantas.
 
 ## ▶ 11/12 · ✏️ Útiles de oficina + 🎄 Compras navideñas + 📎 en la Hoja del día — PUBLICADO
 - Categorías nuevas (migración 20261178, AMBOS): `UTILES_OFICINA` «Útiles de oficina / papelería» (rubro Gastos No Deducible) y `COMPRAS_NAVIDENAS` (rubro Gastos varios / Donación), con subcategorías, palabras en `cajaHojaLeer.ts` (calculadora, esfero, resma… / navidad, canasta, regalo…), búsqueda F3 (`PALABRAS`), atajos ✏️/🎄 y en las listas de «tipo de egreso corregible».
