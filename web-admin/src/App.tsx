@@ -21134,7 +21134,7 @@ Motivo (obligatorio):`, ""));
                               • {f.lineas.map((l) => `${l.marca}${l.peso ? ` ${l.peso} lb` : ""}`).join(", ")}: {llenosUsados.length > 0 ? "lo que no está en bultos llenos sale" : "sale"} de {f.producto}; hay {f.suelto.enReal()} QQ suelto{f.enAlla > 0.001 ? `, ${f.enAlla.enReal()} QQ allá` : ""}{f.reensacado > 0.001 ? ` y se reensacan ${f.reensacado.enReal()} QQ de otros sacos` : ""}{f.reensacado > 0.001 || f.enAlla > 0.001 ? ", y aun así faltan" : " y faltan"} {f.falta.enReal()} QQ: hay que pilarlos.
                             </div>
                           ))}
-                          <div style={{ fontWeight: 600 }}>O registra la producción de lo que falta y vuelve a abrir el pedido. Si ya se está pilando, toca «⚙️ Preparar igual»: el inventario queda en negativo hasta registrar la producción.</div>
+                          <div style={{ fontWeight: 600 }}>O registra la producción de lo que falta y vuelve a abrir el pedido. Si ya se está pilando o usas arroz de otra persona (y después se lo devuelves), toca «⚙️ Preparar igual»: el inventario queda en negativo.</div>
                         </div>
                       )}
 
@@ -21153,7 +21153,7 @@ Motivo (obligatorio):`, ""));
                               const lista = enNegativo.map((f) => `• ${f.producto}: hay ${f.suelto.enReal()} QQ suelto${f.reensacado > 0.001 ? ` y ${f.reensacado.enReal()} QQ para reensacar` : ""}; faltan ${f.falta.enReal()} QQ${f.enAlla > 0.001 ? ` (lo de allá, ${f.enAlla.enReal()} QQ, no se toca)` : ""}`).join("\n");
                               const ok = await confirmar({
                                 titulo: `¿Preparar ${o.order_number} aunque falten ${negativoQq.enReal()} QQ?`,
-                                mensaje: `Sale de lo que se está pilando:\n${lista}\n\nEl inventario de ${o.accionista_name ?? "este socio"} queda en negativo hasta que registres la producción. Después se despacha como siempre.`,
+                                mensaje: `Sale de la piladora aunque no alcance (se está pilando o es arroz de otra persona que después se devuelve):\n${lista}\n\nEl inventario de ${o.accionista_name ?? "este socio"} queda en negativo hasta que registres la producción o lo repongas. Después se despacha como siempre.`,
                                 confirmar: "⚙️ Sí, preparar igual",
                                 cancelar: "No",
                                 tono: "aviso"
@@ -21163,7 +21163,7 @@ Motivo (obligatorio):`, ""));
                               addToast(e instanceof Error ? e.message : String(e), "error");
                             }
                           }}>
-                          ⚙️ Preparar igual (se está pilando)
+                          ⚙️ Preparar igual (queda en negativo)
                         </button>
                       ) : !listo ? (
                         // PASO 1: confirmar preparación. Aún NO se puede despachar.

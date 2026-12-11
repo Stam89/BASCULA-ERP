@@ -630,8 +630,8 @@ async function descontarInventarioPreparacion(
         falta = round2(falta - bultos.reduce((s, b) => s + b.qq, 0));
       }
     }
-    // Lo de allá se usa si con eso (y lo reensacado) queda cubierto; si no, la piladora toma todo y consumeInventoryFIFO
-    // avisa el faltante (o queda en negativo si «se está pilando», que nunca toca lo de allá).
+    // Lo de allá se usa si con eso (y lo reensacado) queda cubierto; si no, la piladora toma todo y queda en negativo
+    // (2026-12-11: ya no se frena). «Se está pilando» nunca toca lo de allá.
     const usarAlla = falta <= 0.001 && tramos.length > 0;
     const deAlla = round2(tramos.reduce((s, t) => s + t.qq, 0));
     const salidas = usarAlla
@@ -698,7 +698,9 @@ async function descontarInventarioPreparacion(
       referenceId: opts.orderId,
       createdBy: opts.createdBy ?? null,
       notes: s.bodega ? `Retirado allá (${s.bodega.replace(/^Allá: /, "")}) por el transportista para el pedido` : null,
-      permitirNegativo: !s.bodega && opts.desdePiladora ? true : undefined
+      // Dueño 2026-12-11: «quiero que me permita preparar y despachar así quede en negativo, puedo tener arroz de otras
+      // personas y después se lo devuelvo». La piladora SIEMPRE puede quedar en negativo; lo de allá nunca (es lo que hay allá).
+      permitirNegativo: !s.bodega ? true : undefined
     });
     if (s.bodega) retiros.push({ producto: s.nombre, bodega: s.bodega, qq: s.qq });
   }
