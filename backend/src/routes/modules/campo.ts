@@ -1,5 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { randomUUID } from "crypto";
+import { signUploadUrl } from "../../auth/upload-sign.js";
 import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
 import { asyncRoute } from "../../http/async-route.js";
@@ -677,7 +682,8 @@ campoRouter.get("/movimientos", asyncRoute(async (req, res) => {
      LIMIT 500`,
     params
   );
-  res.json(result.rows);
+  const notas = await comprobantesDe(result.rows.map((r) => r.id));
+  res.json(result.rows.map((r) => ({ ...r, comprobante_url: notas.get(r.id) ?? null })));
 }));
 
 campoRouter.post("/movimientos", asyncRoute(async (req, res) => {
@@ -842,7 +848,7 @@ campoRouter.get("/mantenimientos", asyncRoute(async (req, res) => {
             mt.proxima_fecha, mt.proxima_lectura::float AS proxima_lectura,
             mt.proveedor, mt.factura, mt.costo::float AS costo,
             mt.cuenta_id, c.nombre AS cuenta_nombre, mt.movimiento_id,
-            mt.observaciones, mt.anulado_at, mt.created_at, u.name AS creado_por,
+            mt.observaciones, mt.anulado_at, mt.created_at, u.name AS creado_por, mt.nota_id,
             CASE
               WHEN mt.anulado_at IS NOT NULL THEN 'ANULADO'
               WHEN mt.proxima_fecha IS NULL THEN 'SIN_PROGRAMAR'
@@ -859,7 +865,8 @@ campoRouter.get("/mantenimientos", asyncRoute(async (req, res) => {
       LIMIT 1000`,
     params
   )).rows;
-  res.json(rows);
+  const notas = await comprobantesDe(rows.flatMap((r) => [r.id, r.nota_id]));
+  res.json(rows.map((r) => ({ ...r, comprobante_url: notas.get(r.id) ?? (r.nota_id ? notas.get(r.nota_id) : undefined) ?? null })));
 }));
 
 campoRouter.post("/mantenimientos", asyncRoute(async (req, res) => {
@@ -2748,7 +2755,9 @@ const CXP_SELECT = `
 
 campoRouter.get("/cxp", asyncRoute(async (req, res) => {
   const q = z.object({ estado: z.enum(["pendiente", "pagado"]).optional() }).parse(req.query);
-  const rows = (await pool.query(`${CXP_SELECT} ORDER BY c.fecha DESC, c.created_at DESC LIMIT 500`)).rows;
+  const rows0 = (await pool.query(`${CXP_SELECT} ORDER BY c.fecha DESC, c.created_at DESC LIMIT 500`)).rows;
+  const notasCxp = await comprobantesDe(rows0.map((r) => r.id));
+  const rows = rows0.map((r) => ({ ...r, comprobante_url: notasCxp.get(r.id) ?? null }));
   const out = q.estado ? rows.filter((r) => r.estado === q.estado) : rows;
   const totalPendiente = out.reduce((s: number, r: { saldo: number }) => s + (r.saldo > 0 ? r.saldo : 0), 0);
   res.json({ cuentas: out, total_pendiente: Math.round(totalPendiente * 100) / 100 });
@@ -3375,7 +3384,8 @@ campoRouter.get("/caja/libro", asyncRoute(async (req, res) => {
      LIMIT 1000`,
     params
   )).rows;
-  res.json(rows);
+  const notasLibro = await comprobantesDe(rows.map((r) => r.id));
+  res.json(rows.map((r) => ({ ...r, comprobante_url: notasLibro.get(r.id) ?? null })));
 }));
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3676,3 +3686,53 @@ campoRouter.delete("/documentos/:id", requirePermiso("ANULAR"), asyncRoute(async
   if (!r.rowCount) throw new ApiError(404, "Documento no encontrado");
   res.json({ ok: true });
 }));
+
+// ── 📎 Nota de venta / factura (dueño 2026-12-11) ─────────────────────────────
+// Foto (ya achicada en el navegador) o PDF, OPCIONAL. Se sube después de guardar el gasto con los ids que devolvió
+// (hoja de vida, egreso, Cuenta por Pagar, nota). Se sirve con URL firmada, como las fotos de Mantenimiento.
+const comprobantesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../uploads/campo");
+const TIPOS_COMPROBANTE: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
+
+campoRouter.post("/comprobantes", asyncRoute(async (req, res) => {
+  const body = z.object({
+    refs: z.array(z.string().uuid()).min(1).max(40),
+    archivo: z.string().min(20).max(2_000_000), // data URL base64
+    nombre: z.string().trim().max(160).optional()
+  }).parse(req.body);
+  const m = body.archivo.match(/^data:([a-z]+\/[a-z0-9.+-]+);base64,(.+)$/i);
+  const ext = m ? TIPOS_COMPROBANTE[m[1].toLowerCase()] : undefined;
+  if (!m || !ext) throw new ApiError(400, "Sube una foto (JPG/PNG) o un PDF.");
+  const buffer = Buffer.from(m[2], "base64");
+  if (buffer.length > 1_400_000) throw new ApiError(413, "El archivo es muy grande (máximo 1.4 MB). Si es PDF, sube una foto de la nota.");
+  const refs = [...new Set(body.refs)];
+  // Solo filas de Transporte que existen (hoja de vida, egreso, CxP o nota de varios renglones).
+  const ok = (await pool.query(
+    `SELECT id FROM campo_mantenimientos WHERE id = ANY($1::uuid[]) OR nota_id = ANY($1::uuid[])
+     UNION SELECT id FROM campo_movimientos WHERE id = ANY($1::uuid[])
+     UNION SELECT id FROM campo_cxp WHERE id = ANY($1::uuid[])`, [refs]
+  )).rowCount ?? 0;
+  if (!ok) throw new ApiError(404, "No se encontró el gasto para ponerle la nota.");
+  fs.mkdirSync(comprobantesDir, { recursive: true });
+  const archivo = `comprobante-${Date.now()}-${randomUUID().slice(0, 8)}.${ext}`;
+  fs.writeFileSync(path.join(comprobantesDir, archivo), buffer);
+  const url = `/uploads/campo/${archivo}`;
+  await inTransaction(async (client) => {
+    for (const ref of refs) {
+      await client.query("INSERT INTO campo_comprobantes (ref_id, archivo_url, nombre, created_by) VALUES ($1, $2, $3, $4)",
+        [ref, url, body.nombre ?? null, userId(req)]);
+    }
+  });
+  res.status(201).json({ url: signUploadUrl(url.replace(/^\/uploads\//, "")) });
+}));
+
+/** URL firmada del último comprobante de alguno de esos ids (o null). */
+async function comprobantesDe(ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const limpios = ids.filter(Boolean);
+  if (!limpios.length) return out;
+  const rows = (await pool.query(
+    "SELECT ref_id, archivo_url FROM campo_comprobantes WHERE ref_id = ANY($1::uuid[]) ORDER BY created_at", [limpios]
+  )).rows as Array<{ ref_id: string; archivo_url: string }>;
+  for (const r of rows) out.set(r.ref_id, signUploadUrl(r.archivo_url.replace(/^\/uploads\//, "")));
+  return out;
+}

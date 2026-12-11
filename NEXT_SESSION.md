@@ -1,6 +1,10 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-12-10
+Actualizado: 2026-12-11
+
+## ▶ 11/12 · 🚜 Transporte: «Un solo trabajo» a crédito + 📎 foto de la nota de venta — PUBLICADO
+- Reparación «Un solo trabajo» ya permite 💳 A crédito y 👤 Lo pagó una persona: se guarda como nota de UN renglón (`/campo/mantenimientos/nota`, CxP sin tocar cuentas).
+- 📎 Foto/PDF OPCIONAL de la nota o factura en el egreso de Transporte: el navegador achica la foto (1600 px JPG), se sube DESPUÉS de guardar a `POST /campo/comprobantes {refs[], archivo}` → `uploads/campo/` + tabla `campo_comprobantes (ref_id, archivo_url)` (migración 20261176). Listas `/campo/mantenimientos`, `/campo/caja/libro` y `/campo/cxp` traen `comprobante_url` firmada → «📎 Ver nota».
 
 ## ▶ 10/12 · 🧾 Caja pareja: lo que se puede en un lado se puede en todos — PUBLICADO
 - Revisión de las formas de anotar ingresos/egresos. Arreglado: 📅 fecha de otro día en cobros de cuentas (Por Cobrar y hoja; `POST /receivable/pay-group` acepta `fecha`, solo si entra a esta caja) y en pagos de Por Pagar (`pay-group` ya la aceptaba; el modal `CuentaDetalleModal` tiene prop `fecha`); la hoja de siempre ya no bloquea cobro/pago con otra fecha; «👤 Lo pagó una persona de su plata» también en la Hoja del día (CajaDia, pago `PERSONA` → CREDITO con proveedor = Quién, sin_gaveta «credito»).

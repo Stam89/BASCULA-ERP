@@ -249,7 +249,7 @@ type Mantenimiento = {
   detalle: string; lectura: number | null; unidad_lectura: "KM" | "HORAS" | null;
   proxima_fecha: string | null; proxima_lectura: number | null; proveedor: string | null;
   factura: string | null; costo: number; cuenta_nombre: string | null;
-  observaciones: string | null; creado_por: string | null;
+  observaciones: string | null; creado_por: string | null; comprobante_url?: string | null;
   anulado_at: string | null;
   estado_proximo: "SIN_PROGRAMAR" | "VENCIDO" | "PROXIMO" | "PROGRAMADO" | "ANULADO";
 };
@@ -909,7 +909,7 @@ function MantenimientoFlota({ activos, cuentas, onSaved, onError }: {
       <div className="tablePanel" style={{ gridColumn: "1 / -1" }}>
         <h2>Historial tecnico</h2>
         <div style={{ overflowX: "auto" }}><table className="cajaTable"><thead><tr><th>Fecha</th><th>Equipo</th><th>Tipo / Trabajo</th><th>Lectura</th><th>Proximo</th><th>Taller / Factura</th><th className="num">Costo</th><th>Cuenta</th></tr></thead><tbody>
-          {rows.length === 0 ? <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 14 }}>Todavia no hay mantenimientos registrados.</td></tr> : rows.map((r) => <tr key={r.id}><td style={{ whiteSpace: "nowrap" }}>{String(r.fecha).slice(0, 10)}</td><td><strong>{r.activo_nombre}</strong>{r.placa_codigo && <small className="muted" style={{ display: "block" }}>{r.placa_codigo}</small>}</td><td><span className="chip info">{mantTipoLabel(r.tipo)}</span><div style={{ marginTop: 4 }}>{r.detalle}</div>{r.componente && <small className="muted">{r.componente}</small>}</td><td>{r.lectura != null ? `${r.lectura} ${r.unidad_lectura}` : "—"}</td><td>{r.proxima_fecha ? String(r.proxima_fecha).slice(0, 10) : r.proxima_lectura != null ? `${r.proxima_lectura} ${r.unidad_lectura}` : "—"}<div style={{ marginTop: 4 }}>{estadoChip(r)}</div></td><td>{r.proveedor ?? "—"}{r.factura && <small className="muted" style={{ display: "block" }}>Doc. {r.factura}</small>}</td><td className="num">{money(r.costo)}</td><td>{r.cuenta_nombre ?? "—"}</td></tr>)}
+          {rows.length === 0 ? <tr><td colSpan={8} className="muted" style={{ textAlign: "center", padding: 14 }}>Todavia no hay mantenimientos registrados.</td></tr> : rows.map((r) => <tr key={r.id}><td style={{ whiteSpace: "nowrap" }}>{String(r.fecha).slice(0, 10)}</td><td><strong>{r.activo_nombre}</strong>{r.placa_codigo && <small className="muted" style={{ display: "block" }}>{r.placa_codigo}</small>}</td><td><span className="chip info">{mantTipoLabel(r.tipo)}</span><div style={{ marginTop: 4 }}>{r.detalle}</div>{r.componente && <small className="muted">{r.componente}</small>}</td><td>{r.lectura != null ? `${r.lectura} ${r.unidad_lectura}` : "—"}</td><td>{r.proxima_fecha ? String(r.proxima_fecha).slice(0, 10) : r.proxima_lectura != null ? `${r.proxima_lectura} ${r.unidad_lectura}` : "—"}<div style={{ marginTop: 4 }}>{estadoChip(r)}</div></td><td>{r.proveedor ?? "—"}{r.factura && <small className="muted" style={{ display: "block" }}>Doc. {r.factura}</small>}{r.comprobante_url && <a href={r.comprobante_url} target="_blank" rel="noreferrer" style={{ display: "block", fontSize: 12 }}>📎 Ver nota</a>}</td><td className="num">{money(r.costo)}</td><td>{r.cuenta_nombre ?? "—"}</td></tr>)}
         </tbody></table></div>
       </div>
     </>
@@ -1774,7 +1774,18 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
   const notaActiva = esReparacion && modoNota;
   // 👤 «Lo pagó una persona de su plata» (dueño 2026-12-10) = a crédito con esa persona: se le devuelve desde Por Pagar.
   const dePersona = f.modalidad === "PERSONA";
-  const aCredito = (f.modalidad === "CREDITO" || dePersona) && !f.es_anticipo && (!esReparacion || notaActiva);
+  // 2026-12-11: «Un solo trabajo» también va a crédito (se guarda como una nota de un renglón).
+  const aCredito = (f.modalidad === "CREDITO" || dePersona) && !f.es_anticipo;
+  const [comprobante, setComprobante] = useState<{ dataUrl: string; nombre: string } | null>(null);
+  const [leyendo, setLeyendo] = useState(false);
+  // Sube la nota después de guardar el gasto; si falla, el gasto ya quedó: solo se avisa.
+  async function subirComprobante(refs: Array<string | null | undefined>) {
+    const ids = refs.filter((x): x is string => !!x);
+    if (!comprobante || !ids.length) return;
+    try { await apiPost("/campo/comprobantes", { refs: ids, archivo: comprobante.dataUrl, nombre: comprobante.nombre }); }
+    catch (e) { onError(`El gasto se guardó, pero la nota no se pudo subir: ${(e as Error).message}`); }
+    setComprobante(null);
+  }
   const notaPersona = "lo pagó de su plata · se le devuelve";
 
   // Última lectura conocida de la máquina (referencia y aviso si la nueva es menor).
@@ -1808,7 +1819,7 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           if (!(Number(l.valor) > 0)) throw new Error(`Renglón ${i + 1}: escribe el valor`);
         });
         const lecturaNota = mostrarLectura && lecturaN != null ? lecturaN : null;
-        await apiPost("/campo/mantenimientos/nota", {
+        const rn = await apiPost<{ nota_id: string; movimiento_id: string | null; cxp_id: string | null; renglones: Array<{ id: string }> }>("/campo/mantenimientos/nota", {
           fecha: f.fecha, activo_id: activoSel.id, tipo: f.tipo_mant,
           proveedor: f.proveedor.trim() || undefined, factura: f.factura.trim() || undefined,
           lectura: lecturaNota ?? undefined, unidad_lectura: lecturaNota != null ? unidad : undefined,
@@ -1819,6 +1830,7 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
         });
         setF({ ...f, categoria_id: "", lectura: "", unidad: "", tipo_mant: "CORRECTIVO", descripcion: "", proveedor: "", modalidad: "CONTADO", vence: "", factura: "" });
         setLineas([lineaVacia()]); setModoNota(false);
+        await subirComprobante([rn.nota_id, rn.movimiento_id, rn.cxp_id, ...(rn.renglones ?? []).map((x) => x.id)]);
         await onSaved();
         return;
       }
@@ -1834,7 +1846,18 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
         if (repuesto.length < 2) throw new Error("Elige o escribe el repuesto / trabajo realizado");
         // Un preventivo de aceite o filtros queda como «Cambio de aceite / filtros».
         const tipo: MantenimientoTipo = f.tipo_mant === "PREVENTIVO" && /aceite|filtro/i.test(repuesto) ? "CAMBIO_ACEITE" : f.tipo_mant;
-        await apiPost("/campo/mantenimientos", {
+        if (aCredito) {
+          // 💳 A crédito / 👤 lo pagó una persona: una nota de UN renglón (hoja de vida + Cuenta por Pagar, sin tocar cuentas).
+          const rn = await apiPost<{ nota_id: string; cxp_id: string | null; renglones: Array<{ id: string }> }>("/campo/mantenimientos/nota", {
+            fecha: f.fecha, activo_id: activoSel.id, tipo, proveedor: f.proveedor.trim(), factura: f.factura.trim() || undefined,
+            lectura: lectura ?? undefined, unidad_lectura: lectura != null ? unidad : undefined,
+            modalidad_pago: "CREDITO", vence: f.vence || undefined,
+            observaciones: (dePersona ? [f.descripcion.trim(), notaPersona].filter(Boolean).join(" · ") : f.descripcion.trim()) || undefined,
+            lineas: [{ cantidad: 1, descripcion: [repuesto, f.descripcion.trim()].filter(Boolean).join(" - ").slice(0, 300), clase: /mano de obra|soldad|torno|servicio/i.test(repuesto) ? "MANO_OBRA" : "REPUESTO", valor: monto }]
+          });
+          await subirComprobante([rn.nota_id, rn.cxp_id, ...(rn.renglones ?? []).map((x) => x.id)]);
+        } else {
+        const rm = await apiPost<{ id: string; movimiento_id?: string | null }>("/campo/mantenimientos", {
           fecha: f.fecha, activo_id: activoSel.id, tipo,
           componente: repuesto, detalle: [repuesto, f.descripcion.trim()].filter(Boolean).join(" - ").slice(0, 1000),
           lectura: lectura ?? undefined, unidad_lectura: lectura != null ? unidad : undefined,
@@ -1842,8 +1865,10 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           costo: monto, cuenta_id: f.cuenta_id,
           observaciones: f.descripcion.trim() || undefined
         });
+        await subirComprobante([rm?.id, rm?.movimiento_id]);
+        }
       } else {
-        await apiPost("/campo/movimientos", {
+        const rv = await apiPost<{ id?: string; credito?: boolean; cxp?: { id: string } }>("/campo/movimientos", {
           fecha: f.fecha, cuenta_id: aCredito ? undefined : f.cuenta_id, signo: "salida", monto,
           concepto: (f.es_anticipo && f.operador ? [`Anticipo a ${f.operador}`, f.concepto.trim()].filter(Boolean).join(" · ")
             : aCredito && dePersona ? [f.concepto.trim(), notaPersona].filter(Boolean).join(" · ") : f.concepto.trim()) || undefined,
@@ -1855,6 +1880,7 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           vence: aCredito && f.vence ? f.vence : undefined,
           lectura: lectura ?? undefined, unidad_lectura: lectura != null ? unidad : undefined
         });
+        await subirComprobante([rv?.cxp?.id, rv?.id]);
       }
       setF({ ...f, concepto: "", monto: "", categoria_id: "", es_anticipo: false, operador: "", lectura: "", unidad: "",
         tipo_mant: "CORRECTIVO", repuesto: "", descripcion: "", proveedor: "", modalidad: "CONTADO", vence: "" });
@@ -1978,7 +2004,7 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           ? <div className="notaTaller__monto"><span>Monto $</span><strong>${totalNota.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong><small className="muted">suma de la nota</small></div>
           : <label><span>Monto $ {req}</span><input type="number" step="0.01" min="0" value={f.monto} onChange={(e) => setF({ ...f, monto: e.target.value })} placeholder="0.00" /></label>}
         {(() => {
-          const creditoPosible = !f.es_anticipo && (!esReparacion || notaActiva);
+          const creditoPosible = !f.es_anticipo;
           const opt = (valor: "CONTADO" | "CREDITO" | "PERSONA", titulo: string, sub: string) => (
             <label style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8, padding: "8px 10px", borderRadius: 8, margin: 0,
               cursor: valor !== "CONTADO" && !creditoPosible ? "not-allowed" : "pointer", opacity: valor !== "CONTADO" && !creditoPosible ? 0.5 : 1,
@@ -1998,8 +2024,8 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
               </label>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
                 {opt("CONTADO", "💵 Contado", "Sale de la cuenta ahora")}
-                {opt("CREDITO", "💳 A crédito", creditoPosible ? "Queda en Cuentas por Pagar" : f.es_anticipo ? "No aplica a un anticipo" : "Usa «Nota con varios renglones»")}
-                {opt("PERSONA", "👤 Lo pagó una persona de su plata", creditoPosible ? "Se le devuelve desde Cuentas por Pagar" : f.es_anticipo ? "No aplica a un anticipo" : "Usa «Nota con varios renglones»")}
+                {opt("CREDITO", "💳 A crédito", creditoPosible ? "Queda en Cuentas por Pagar" : "No aplica a un anticipo")}
+                {opt("PERSONA", "👤 Lo pagó una persona de su plata", creditoPosible ? "Se le devuelve desde Cuentas por Pagar" : "No aplica a un anticipo")}
               </div>
               {aCredito && dePersona && (
                 <small style={{ color: "#6d28d9" }}>👤 No sale de ninguna cuenta: el gasto queda registrado y se crea una Cuenta por Pagar a esa persona para devolverle su plata.</small>
@@ -2038,10 +2064,48 @@ function EgresoForm({ cuentas, categorias, activos, onSaved, onError }: {
           </label>
         )}
         {f.es_anticipo && <p className="muted" style={{ margin: 0, fontSize: 12 }}>Se guardará como <strong>vale pendiente</strong>{f.operador ? <> de <strong>{f.operador}</strong>: la nómina lo propone como descuento</> : <>. Podrás liquidarlo en 📋 Vales / Anticipos</>}.</p>}
+        {/* 📎 Nota de venta o factura: OPCIONAL (dueño 2026-12-11). En el celular abre la cámara o la galería. */}
+        <div style={{ border: "1px dashed #94a3b8", borderRadius: 10, padding: "10px 12px", display: "grid", gap: 6 }}>
+          <span style={{ fontWeight: 600 }}>📎 Foto de la nota de venta o factura <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></span>
+          {comprobante ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {comprobante.dataUrl.startsWith("data:image/") ? <img src={comprobante.dataUrl} alt="Nota de venta" style={{ height: 64, borderRadius: 6, border: "1px solid #e5e7eb" }} /> : <span>📄 {comprobante.nombre}</span>}
+              <button type="button" onClick={() => setComprobante(null)}>✕ Quitar</button>
+            </div>
+          ) : (
+            <input type="file" accept="image/*,application/pdf" disabled={leyendo || busy} style={{ width: "100%" }}
+              onChange={async (e) => {
+                const file = e.target.files?.[0]; e.target.value = "";
+                if (!file) return;
+                setLeyendo(true);
+                try { setComprobante(await leerComprobante(file)); } catch (err) { onError((err as Error).message); } finally { setLeyendo(false); }
+              }} />
+          )}
+          {leyendo && <small className="muted">Preparando la foto…</small>}
+        </div>
       </section>
-      <button className="primary" disabled={busy}>{busy ? "Guardando…" : notaActiva ? `Registrar nota $${totalNota.toFixed(2)}${aCredito ? " a crédito" : ""}` : f.es_anticipo ? "Registrar anticipo" : aCredito ? "Registrar egreso a crédito" : "Registrar egreso"}</button>
+      <button className="primary" disabled={busy || leyendo}>{busy ? "Guardando…" : notaActiva ? `Registrar nota $${totalNota.toFixed(2)}${aCredito ? " a crédito" : ""}` : f.es_anticipo ? "Registrar anticipo" : aCredito ? "Registrar egreso a crédito" : "Registrar egreso"}</button>
     </form>
   );
+}
+
+// 📎 Nota de venta / factura (dueño 2026-12-11): la foto se achica aquí (máx. 1600 px, JPG) para que suba rápido con
+// datos móviles; un PDF va tal cual si pesa menos de 1.4 MB.
+export async function leerComprobante(file: File): Promise<{ dataUrl: string; nombre: string }> {
+  const comoDataUrl = (b: Blob) => new Promise<string>((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => mal(new Error("No se pudo leer el archivo")); r.readAsDataURL(b); });
+  if (file.type === "application/pdf") {
+    if (file.size > 1_400_000) throw new Error("El PDF pesa mucho (máximo 1.4 MB): mejor sube una foto de la nota.");
+    return { dataUrl: await comoDataUrl(file), nombre: file.name };
+  }
+  if (!file.type.startsWith("image/")) throw new Error("Sube una foto o un PDF.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error("No se pudo abrir la foto")); i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    return { dataUrl: c.toDataURL("image/jpeg", 0.72), nombre: file.name };
+  } finally { URL.revokeObjectURL(url); }
 }
 
 // ── 📋 Vales / Anticipos: fondos por rendir ──────────────────────────────────
@@ -2251,7 +2315,7 @@ function TransferenciaForm({ cuentas, onSaved, onError, preset }: {
 type LibroRow = {
   id: string; fecha: string; concepto: string | null; cuenta_nombre: string;
   proveedor?: string | null;
-  categoria_nombre: string | null; activo_nombre: string | null; naturaleza: string;
+  categoria_nombre: string | null; activo_nombre: string | null; naturaleza: string; comprobante_url?: string | null;
   estado: string | null; entrada: number; salida: number; saldo_corrido: number;
   movimiento_origen_id: string | null; motivo_reversion: string | null;
   reversado_at: string | null; reversible: boolean;
@@ -2331,6 +2395,7 @@ function LibroView({ cuentas, version, onReversed, onError }: {
                   {r.concepto || "—"}
                   {r.activo_nombre ? <span className="chip" style={{ marginLeft: 6, background: "#065f46", color: "#fff" }}>🚜 {r.activo_nombre}</span> : null}
                   {r.proveedor ? <div style={{ fontSize: 11, color: "#475569", marginTop: 2 }}>🏪 {r.proveedor} · 💵 Contado</div> : null}
+                  {r.comprobante_url ? <a href={r.comprobante_url} target="_blank" rel="noreferrer" style={{ marginLeft: 6, fontSize: 12 }}>📎 Ver nota</a> : null}
                   {r.naturaleza === "transferencia" ? <span className="chip info" style={{ marginLeft: 6 }}>transfer.</span> : null}
                   {r.naturaleza === "ajuste_vale" ? <span className="chip info" style={{ marginLeft: 6 }}>ajuste vale</span> : null}
                   {r.naturaleza.startsWith("reversion_") ? <span className="chip warn" style={{ marginLeft: 6 }}>reversion</span> : null}
@@ -2575,7 +2640,7 @@ function CxCView({ nombreOperacion, matrizName, onNotify, onError }: {
 }
 
 // ── 📤 Cuentas por Pagar (Transporte): deudas operativas propias (CRUD) ───────
-type CxP = { id: string; fecha: string; acreedor: string; cliente_id: string | null; cliente_nombre: string | null; concepto: string | null; monto: number; pagado: number; saldo: number; estado: "pendiente" | "pagado" };
+type CxP = { id: string; fecha: string; acreedor: string; cliente_id: string | null; cliente_nombre: string | null; concepto: string | null; monto: number; pagado: number; saldo: number; estado: "pendiente" | "pagado"; comprobante_url?: string | null };
 type CxPGrupo = { clave: string; acreedor: string; cliente_id: string | null; cuentas: CxP[]; monto: number; pagado: number; saldo: number; };
 type PagoCxPGrupo = { fecha: string; acreedor: string; cuenta: string; monto: number; saldo_antes: number; saldo_despues: number; aplicaciones: Array<{ id: string; fecha: string; concepto: string | null; saldo_antes: number; aplicado: number }> };
 function CxPView({ nombreOperacion, onNotify, onError }: { nombreOperacion: string; onNotify: (m: string, k?: "ok" | "err") => void; onError: (m: string) => void; }) {
@@ -2657,7 +2722,7 @@ function CxPView({ nombreOperacion, onNotify, onError }: { nombreOperacion: stri
                   </tr>
                   {expandido === g.clave && <tr><td colSpan={8} style={{ padding: 8, background: "var(--c-surface-2)" }}>
                     <table className="cajaTable" style={{ margin: 0 }}><thead><tr><th>Fecha</th><th>Concepto</th><th className="num">Original</th><th className="num">Pagado</th><th className="num">Pendiente</th><th></th></tr></thead><tbody>
-                      {g.cuentas.map((c) => <tr key={c.id}><td>{c.fecha?.slice(0, 10)}</td><td>{c.concepto || "—"}</td><td className="num">{money(c.monto)}</td><td className="num">{money(c.pagado)}</td><td className="num"><b>{money(c.saldo)}</b></td><td>{c.pagado <= 0.005 && adminPuedeCorregir() && <button type="button" className="btnSecondary" style={{ color: "#b91c1c" }} onClick={() => eliminar(c)}>🗑️</button>}</td></tr>)}
+                      {g.cuentas.map((c) => <tr key={c.id}><td>{c.fecha?.slice(0, 10)}</td><td>{c.concepto || "—"}{c.comprobante_url && <a href={c.comprobante_url} target="_blank" rel="noreferrer" style={{ marginLeft: 6, fontSize: 12 }}>📎 Ver nota</a>}</td><td className="num">{money(c.monto)}</td><td className="num">{money(c.pagado)}</td><td className="num"><b>{money(c.saldo)}</b></td><td>{c.pagado <= 0.005 && adminPuedeCorregir() && <button type="button" className="btnSecondary" style={{ color: "#b91c1c" }} onClick={() => eliminar(c)}>🗑️</button>}</td></tr>)}
                     </tbody></table>
                   </td></tr>}
                 </Fragment>
