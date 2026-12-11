@@ -26257,6 +26257,22 @@ Motivo (obligatorio):`, ""));
                             <small className="muted" style={{ display: "block", fontWeight: 400 }}>{etiqueta}</small>
                             <AntiguedadDeuda fechas={g.items.map((r) => r.created_at)} />
                             {rinde && <small style={{ display: "block", color: "#6b21a8", fontWeight: 600 }}>{rinde}</small>}
+                            {(() => {
+                              // 🧾 La misma persona también debe en otra carpeta (dueño 2026-12-11: DANIELA salía $8 en Anticipos
+                              //    y su préstamo de $93 estaba en «Préstamos y deudas»; el estado de cuenta decía $101).
+                              if (arFilter === "todos") return null;
+                              const otras = accountsReceivable.filter((r) => Number(r.balance) > 0.005 && !g.items.includes(r)
+                                && (r.customer_name || r.description || "Sin nombre").trim().toUpperCase() === g.key);
+                              if (!otras.length) return null;
+                              const extra = otras.reduce((t, r) => t + Number(r.balance), 0);
+                              const nombres: Record<string, string> = { prestamos: "Préstamos y deudas", personal: "Anticipos al personal", socios: "Socios", agricultores: "Agricultores", clientes: "CxC por Ventas", matriz: "Matriz" };
+                              const donde = [...new Set(otras.map((r) => nombres[clasif(r)] ?? clasif(r)))].join(", ");
+                              return (
+                                <small style={{ display: "block", color: "#b45309", fontWeight: 600 }}>
+                                  ➕ También debe {money(extra)} en «{donde}» · en total {money(saldo + extra)}
+                                </small>
+                              );
+                            })()}
                           </td>
                           <td className="num" data-label="Movimientos">{g.items.length}</td>
                           <td className="num" data-label="Debe">{money(total)}</td>
