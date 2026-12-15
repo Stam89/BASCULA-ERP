@@ -6,7 +6,7 @@ Actualizado: 2026-12-11
 - Migración 20261180: `fomento_entregas.corre_interes` (false = FIJO, como siempre) y `fecha_interes` = desde qué día corre (NULL = fecha de la fila; solo vale en saldo anterior). `fomento_interes_entregas` mete esas filas al cálculo por días (los abonos también las bajan). La fila SIGUE con `es_saldo_anterior` (informes, reabrir cosecha).
 - `PATCH /fomentos/:id/entregas/:entregaId/corre-interes {corre, desde}` (permiso FOMENTO_GASTO_ADM / EDITAR_PRECIOS; 409 con la cuenta hecha). `interes-fijo` acepta 0 = FIJO sin interés en un saldo arrastrado. Pantalla: botón 🔒 FIJO / 📈 CORRE en la fila (`components/SaldoInteres.tsx`) y opción en ⚙️ Gasto adm. por entrega.
 - `gasto_adm` sale con 2 decimales; filas del mismo día en orden fijo.
-- Datos: sábado 12/12 cargado a la caja de CEYRO desde la hoja del dueño; FALTAN los $50 de PAVO (espera cuánto es el día de piladora; el resto a Transporte).
+- Datos: sábado 12/12 y lunes 14/12 cargados a la caja de CEYRO desde las hojas del dueño (PAVO: $15 piladora + $35 Transporte). Gaveta $1,306.35 = su hoja ($1,305.35) + $1 anterior al viernes.
 
 ## ▶ 15/12 · 💵 Bajada de carro: solo se redondea el TOTAL — PUBLICADO
 - `services/redondeo-bajada.ts` (y su espejo `web-admin/src/utils/redondeoBajada.ts`; una prueba los compara): total a 10 centavos; la diferencia va a quien más ganó. Reemplaza el redondeo por persona del 11/12. PagarSemana recalcula si se deja a alguien fuera (`exacto`). Recibos e historial muestran lo que de verdad salió de caja.
