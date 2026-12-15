@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 15/12 · 🏦 Nómina: efectivo o TRANSFERENCIA — PUBLICADO
+- Pagos por persona, cuadrilla, bajada, sueldos y anticipos preguntan el medio (sin marcar por defecto) y mandan `medio_pago`; el disparador de cash_movements hace el resto. «Pagar la semana»: uno para todos y botón por persona; `POST /nomina-semanal/pagar` recibe `por_banco` (claves; «bajada» = toda la bajada, un solo egreso). El anticipo descontado vuelve por el medio del pago (primero efectivo). `elegirOpcion` nuevo en Dialogo.tsx. La nómina de Transporte ya elegía cuenta.
+- Datos: caja CEYRO igualada a la hoja manual (`FALTANTE_CAJA` de 1 dólar con fecha 10/12): 1,305.35 al 15/12. ANGIE unida a ANGIE RUIZ (23 a CEYRO y 150 a STALYN, sin cruzar).
+
 ## ▶ 15/12 · 📈 Fomentos: saldo arrastrado FIJO / CORRE INTERÉS — PUBLICADO
 - Migración 20261180: `fomento_entregas.corre_interes` (false = FIJO, como siempre) y `fecha_interes` = desde qué día corre (NULL = fecha de la fila; solo vale en saldo anterior). `fomento_interes_entregas` mete esas filas al cálculo por días (los abonos también las bajan). La fila SIGUE con `es_saldo_anterior` (informes, reabrir cosecha).
 - `PATCH /fomentos/:id/entregas/:entregaId/corre-interes {corre, desde}` (permiso FOMENTO_GASTO_ADM / EDITAR_PRECIOS; 409 con la cuenta hecha). `interes-fijo` acepta 0 = FIJO sin interés en un saldo arrastrado. Pantalla: botón 🔒 FIJO / 📈 CORRE en la fila (`components/SaldoInteres.tsx`) y opción en ⚙️ Gasto adm. por entrega.

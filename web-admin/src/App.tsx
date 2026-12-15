@@ -84,7 +84,7 @@ import { revisarFinalizacion } from "./secadoras/revisarFinalizacion";
 import { ConfirmarFinalizacion } from "./secadoras/ConfirmarFinalizacion";
 import { importarConRecarga } from "./recargaVersion";
 import type { ReadOnlyReport } from "./reports/ReportReadOnlyViews";
-import { confirmar, pedirTexto } from "./components/Dialogo";
+import { confirmar, elegirOpcion, pedirTexto } from "./components/Dialogo";
 import { PanelIntegral, type PanelData } from "./components/PanelIntegral";
 import { EstadoSistema } from "./components/EstadoSistema";
 import { FotosTicket } from "./components/FotosTicket";
@@ -3292,6 +3292,17 @@ export function App() {
   function exigirMedio(visible: boolean) {
     if (visible && !medioElegido) throw new Error("Elige cómo se movió el dinero: 💵 Efectivo o 🏦 Banco / transferencia.");
   }
+  // 👷 Nómina (pagos, sueldos y anticipos): efectivo o transferencia, siempre elegido a mano (dueño 2026-12-15: «en
+  // nómina solo tengo para pagar en efectivo»). Vale también con la caja solo de efectivo: pasa sola a mixta.
+  const [medioNomina, setMedioNomina] = useState<"EFECTIVO" | "BANCO" | null>(null);
+  const cajaSoloBanco = dashboard.current_cash_register?.tipo === "BANCO";
+  const faltaMedioNomina = !cajaSoloBanco && medioNomina === null;
+  const medioNominaCuerpo = (m: "EFECTIVO" | "BANCO" | null = medioNomina) => (cajaSoloBanco || !m ? {} : { medio_pago: m });
+  const porDonde = (m: "EFECTIVO" | "BANCO" | null = medioNomina) => (cajaSoloBanco || m === "BANCO" ? " por transferencia" : " en efectivo");
+  async function pedirMedioNomina(titulo: string): Promise<"EFECTIVO" | "BANCO" | null> {
+    if (cajaSoloBanco) return "BANCO";
+    return (await elegirOpcion(titulo, [{ valor: "EFECTIVO", texto: "💵 Efectivo" }, { valor: "BANCO", texto: "🏦 Transferencia" }])) as "EFECTIVO" | "BANCO" | null;
+  }
   // Por Cobrar: el medio del cobro empieza SIN elegir y es obligatorio (efectivo o transferencia), aunque la caja sea
   // solo de efectivo (si llega al banco, la caja pasa sola a mixta).
   const [medioCobroElegido, setMedioCobroElegido] = useState(false);
@@ -3793,7 +3804,7 @@ export function App() {
   };
   function abrirPagoConfirm(v: NonNullable<typeof pagoConfirm>) {
     if (!cajaAbierta) { addToast("Abre una caja para pagar", "error"); return; }
-    setPagoHasta(""); setPagoCorte(null); setPagoConfirm(v);
+    setPagoHasta(""); setPagoCorte(null); setMedioNomina(null); setPagoConfirm(v);
   }
   function abrirPagoNomina(row: WorkerSummary) { abrirPagoConfirm({ kind: "nomina", nRow: row, cRow: null }); }
   function abrirPagoCuadrilla(row: CuadrillaSummaryRow) { abrirPagoConfirm({ kind: "cuadrilla", nRow: null, cRow: row }); }
@@ -5939,7 +5950,8 @@ export function App() {
       confirmar_neto: eleccion.neto,
       excluir: eleccion.excluir,
       dias: eleccion.dias,
-      sin_descuento: eleccion.sin_descuento
+      sin_descuento: eleccion.sin_descuento,
+      por_banco: eleccion.por_banco
     });
     addToast(`Semana pagada: ${money(r.totales.neto)} a ${r.totales.personas} persona(s)`, "success");
     imprimirReciboSemana(r, { nombre: appSettings.business_name, subtitulo: [appSettings.business_subtitle, appSettings.ruc && `RUC: ${appSettings.ruc}`].filter(Boolean).join(" · ") }, addToast);
@@ -6535,8 +6547,8 @@ export function App() {
     const registerId = dashboard.current_cash_register?.id;
     if (!registerId) { addToast("Abre una caja para pagar", "error"); return; }
     try {
-      const r = await apiPost<BajadaResumen>("/cuadrilla/bajadas/pagar", { cash_register_id: registerId, ...(hasta ? { hasta } : {}) });
-      addToast(`Bajada de carro pagada: ${money(r.total)} (${r.tickets} ticket(s))`, "success");
+      const r = await apiPost<BajadaResumen>("/cuadrilla/bajadas/pagar", { cash_register_id: registerId, ...(hasta ? { hasta } : {}), ...medioNominaCuerpo() });
+      addToast(`Bajada de carro pagada${porDonde()}: ${money(r.total)} (${r.tickets} ticket(s))`, "success");
       imprimirReciboBajada(r, true);
       await refreshNomina();
       await refreshCaja(registerId);
@@ -7341,6 +7353,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       addToast("Abre una caja para entregar el anticipo (el dinero sale de la caja)", "error");
       return;
     }
+    let medioAnticipo: "EFECTIVO" | "BANCO" | null = null;
+    if (anticipo > 0) {
+      medioAnticipo = await pedirMedioNomina(`¿Cómo le das el anticipo de ${money(anticipo)}?`);
+      if (!medioAnticipo) return;
+    }
     const creado = await apiPost<{ ingreso_bodega?: { tipo: string; cantidad: number } | null; marca_saco_nuevo?: string | null; sacos_nuevos_bajados?: number }>("/cuadrilla/entries", {
       work_date: cuadEntryForm.work_date,
       activity_id: cuadEntryForm.activity_id,
@@ -7353,7 +7370,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         worker_name: cuadEntryForm.worker_name.trim(),
         amount: anticipo,
         concept: "Adelanto en carga/descarga",
-        cash_register_id: dashboard.current_cash_register?.id
+        cash_register_id: dashboard.current_cash_register?.id,
+        ...medioNominaCuerpo(medioAnticipo)
       });
     }
     setCuadEntryForm({ ...cuadEntryForm, worker_name: "", quantity: "", anticipo: "" });
@@ -7418,14 +7436,17 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       addToast("Abre una caja para entregar el anticipo (el dinero sale de la caja)", "error");
       return;
     }
+    const medio = await pedirMedioNomina(`¿Cómo le das el anticipo de ${money(amount)} a ${cuadAdvanceForm.worker_name.trim()}?`);
+    if (!medio) return;
     await apiPost("/cuadrilla/advances", {
       worker_name: cuadAdvanceForm.worker_name.trim(),
       amount,
       concept: cuadAdvanceForm.concept.trim() || undefined,
-      cash_register_id: registerId
+      cash_register_id: registerId,
+      ...medioNominaCuerpo(medio)
     });
     setCuadAdvanceForm({ worker_name: "", amount: "", concept: "" });
-    addToast("Anticipo registrado y descontado de la caja", "success");
+    addToast(medio === "BANCO" ? "Anticipo registrado por transferencia (salió del banco)" : "Anticipo registrado y descontado de la caja", "success");
     await refreshCuadrilla();
   }
 
@@ -7831,15 +7852,18 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const amount = Number(amtStr);
     if (!amount || amount <= 0) { addToast("Monto inválido", "error"); return; }
     const desc = (await pedirTexto("Descripción (opcional):", "Anticipo")) ?? undefined;
+    const medio = await pedirMedioNomina(`¿Cómo le das el anticipo de ${money(amount)} a ${row.worker_name}?`);
+    if (!medio) return;
     try {
       await apiPost("/labor/advances", {
         worker_role: row.worker_role,
         worker_name: row.worker_name,
         amount,
         description: desc,
-        cash_register_id: registerId
+        cash_register_id: registerId,
+        ...medioNominaCuerpo(medio)
       });
-      addToast(`Anticipo de ${money(amount)} registrado a ${row.worker_name}`, "success");
+      addToast(`Anticipo de ${money(amount)} registrado a ${row.worker_name}${porDonde(medio)}`, "success");
       await refreshNomina();
       await refreshCaja(registerId);
     } catch (e) {
@@ -7856,9 +7880,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const concept = (await pedirTexto("Concepto (opcional):", "Anticipo")) ?? undefined;
     const registerId = dashboard.current_cash_register?.id;
     if (!registerId) { addToast("Abre una caja para entregar el anticipo (el dinero sale de la caja)", "error"); return; }
+    const medio = await pedirMedioNomina(`¿Cómo le das el anticipo de ${money(amount)} a ${workerName}?`);
+    if (!medio) return;
     try {
-      await apiPost("/cuadrilla/advances", { worker_name: workerName, amount, concept, cash_register_id: registerId });
-      addToast(`Anticipo de ${money(amount)} registrado a ${workerName} (salió de la caja)`, "success");
+      await apiPost("/cuadrilla/advances", { worker_name: workerName, amount, concept, cash_register_id: registerId, ...medioNominaCuerpo(medio) });
+      addToast(`Anticipo de ${money(amount)} registrado a ${workerName}${porDonde(medio)}`, "success");
       await refreshNomina();
     } catch (e) { addToast(`No se pudo registrar: ${e instanceof Error ? e.message : "error"}`, "error"); }
   }
@@ -7876,9 +7902,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         worker_name: row.worker_name,
         from,
         to,
-        cash_register_id: registerId
+        cash_register_id: registerId,
+        ...medioNominaCuerpo()
       });
-      addToast(`Pagado a ${row.worker_name}`, "success");
+      addToast(`Pagado a ${row.worker_name}${porDonde()}`, "success");
       await refreshNomina();
       await refreshCaja(registerId);
     } catch (e) {
@@ -7900,9 +7927,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         worker_name: row.worker_name,
         from,
         to,
-        cash_register_id: registerId
+        cash_register_id: registerId,
+        ...medioNominaCuerpo()
       });
-      addToast(`Pagado a la cuadrilla ${row.worker_name}`, "success");
+      addToast(`Pagado a la cuadrilla ${row.worker_name}${porDonde()}`, "success");
       await refreshNomina();
       await refreshCaja(registerId);
     } catch (e) {
@@ -7990,7 +8018,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   }
   function abrirAdminPay(st: AdminStaff) {
     if (!cajaAbierta) { addToast("Abre una caja para pagar", "error"); return; }
-    setAdminPay({ staff: st, incentivo: "", descuentos: "" });
+    setMedioNomina(null); setAdminPay({ staff: st, incentivo: "", descuentos: "" });
   }
   async function confirmarAdminPay() {
     const ap = adminPay; if (!ap) return;
@@ -8000,8 +8028,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       // Se envía el `periodo` del corte pendiente (Quincena / Fin de mes) para que
       // el pago quede atribuido a ESE período: así un pago TARDÍO (después del día
       // de corte) limpia el pendiente correcto en vez de quedar colgado.
-      await apiPost("/admin-payroll/pay", { staff_id: ap.staff.id, incentivo: Number(ap.incentivo || 0), descuentos: Number(ap.descuentos || 0), periodo: ap.staff.periodo ?? undefined, cash_register_id: registerId });
-      addToast(`Sueldo pagado a ${ap.staff.worker_name}`, "success");
+      await apiPost("/admin-payroll/pay", { staff_id: ap.staff.id, incentivo: Number(ap.incentivo || 0), descuentos: Number(ap.descuentos || 0), periodo: ap.staff.periodo ?? undefined, cash_register_id: registerId, ...medioNominaCuerpo() });
+      addToast(`Sueldo pagado a ${ap.staff.worker_name}${porDonde()}`, "success");
       setAdminPay(null);
       // Quita SOLO el corte pagado (mismo id + período) al instante; si el empleado
       // tiene otro corte pendiente (ej. Quincena y Fin de mes), ese permanece.
@@ -22762,7 +22790,7 @@ Motivo (obligatorio):`, ""));
                 )}
                 {cajaSubTab === "nomina" && esMatrizActiva && (
                   <PagarSemana vista={semanaVista} cargando={semanaBusy} hasta={semanaHasta} onHasta={setSemanaHasta}
-                    cajaAbierta={!!dashboard.current_cash_register} onAbrirCaja={async () => setCajaSubTab("resumen")} onPagar={pagarSemana} />
+                    cajaAbierta={!!dashboard.current_cash_register} onAbrirCaja={async () => setCajaSubTab("resumen")} onPagar={pagarSemana} soloUnMedio={cajaSoloBanco} />
                 )}
                 {/* ── Anticipo ── */}
                 {cajaSubTab === "anticipo" && (
@@ -28251,6 +28279,7 @@ Motivo (obligatorio):`, ""));
                     cajaAbierta={cajaAbierta}
                     onAbrirCaja={async () => (await irATab("Caja"))}
                     onPagar={pagarSemana}
+                    soloUnMedio={cajaSoloBanco}
                   />
                 )}
 
@@ -28430,7 +28459,7 @@ Motivo (obligatorio):`, ""));
                   const anticipos = conCorte ? pagoCorte!.anticipos : isBaj ? 0 : isNom ? (pagoConfirm.nRow?.advances ?? 0) : (pagoConfirm.cRow?.anticipos ?? 0);
                   const neto = conCorte ? pagoCorte!.neto : isBaj ? bajadaPendTotal : isNom ? (pagoConfirm.nRow?.to_pay ?? 0) : (pagoConfirm.cRow?.neto ?? 0);
                   const sinNada = !!pagoHasta && !pagoCorteBusy && conCorte && !(gano > 0.004);
-                  const puedePagar = !pagoCorteBusy && !(pagoHasta && !pagoCorte) && !sinNada;
+                  const puedePagar = !faltaMedioNomina && !pagoCorteBusy && !(pagoHasta && !pagoCorte) && !sinNada;
                   return (
                     <div className="modalOverlay" onClick={() => setPagoConfirm(null)}>
                       <div className="modalCard" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 380 }}>
@@ -28463,10 +28492,11 @@ Motivo (obligatorio):`, ""));
                           <span style={{ borderTop: "1px solid #e5e7eb", paddingTop: 7, fontWeight: 800 }}>Neto a pagar</span>
                           <strong className="num" style={{ borderTop: "1px solid #e5e7eb", paddingTop: 7, fontWeight: 800, color: "#047857", fontSize: 17 }}>{money(neto)}</strong>
                         </div>
+                        {!cajaSoloBanco && <div style={{ marginTop: 12 }}><MedioPagoSelector value={medioNomina} onChange={setMedioNomina} pregunta="¿En efectivo o por transferencia?" /></div>}
                         <p className="muted" style={{ fontSize: 12, margin: "12px 0 16px" }}>{isBaj ? "Sale de la caja abierta en un solo egreso y se abre el recibo desglosado para que firme cada uno." : "Sale de la caja abierta y queda guardado en el Historial."}</p>
                         <div className="buttonRow" style={{ justifyContent: "flex-end", gap: 8 }}>
                           <button type="button" onClick={() => setPagoConfirm(null)}>Cancelar</button>
-                          <button type="button" disabled={!puedePagar} onClick={() => confirmarPago()} style={{ background: puedePagar ? "#047857" : "#9ca3af", color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontWeight: 800, cursor: puedePagar ? "pointer" : "not-allowed" }}>💵 Confirmar pago</button>
+                          <button type="button" disabled={!puedePagar} onClick={() => confirmarPago()} style={{ background: puedePagar ? "#047857" : "#9ca3af", color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontWeight: 800, cursor: puedePagar ? "pointer" : "not-allowed" }}>Confirmar pago</button>
                         </div>
                       </div>
                     </div>
@@ -28489,10 +28519,11 @@ Motivo (obligatorio):`, ""));
                           <span style={{ borderTop: "1px solid #e5e7eb", paddingTop: 8, fontWeight: 800 }}>Neto a pagar</span>
                           <strong className="num" style={{ borderTop: "1px solid #e5e7eb", paddingTop: 8, fontWeight: 800, color: "#047857", fontSize: 17 }}>{money(neto)}</strong>
                         </div>
+                        {!cajaSoloBanco && <div style={{ marginTop: 12 }}><MedioPagoSelector value={medioNomina} onChange={setMedioNomina} pregunta="¿En efectivo o por transferencia?" /></div>}
                         <p className="muted" style={{ fontSize: 12, margin: "12px 0 16px" }}>Sale de la caja abierta del accionista activo y queda guardado en el historial.</p>
                         <div className="buttonRow" style={{ justifyContent: "flex-end", gap: 8 }}>
                           <button type="button" onClick={() => setAdminPay(null)}>Cancelar</button>
-                          <button type="button" disabled={!(neto > 0)} onClick={() => confirmarAdminPay()} style={{ background: neto > 0 ? "#047857" : "#9ca3af", color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontWeight: 800, cursor: neto > 0 ? "pointer" : "not-allowed" }}>💵 Confirmar pago</button>
+                          <button type="button" disabled={!(neto > 0) || faltaMedioNomina} onClick={() => confirmarAdminPay()} style={{ background: neto > 0 && !faltaMedioNomina ? "#047857" : "#9ca3af", color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontWeight: 800, cursor: neto > 0 && !faltaMedioNomina ? "pointer" : "not-allowed" }}>Confirmar pago</button>
                         </div>
                       </div>
                     </div>

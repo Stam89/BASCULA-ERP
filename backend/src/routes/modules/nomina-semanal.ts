@@ -10,6 +10,7 @@ import type { AuthenticatedRequest } from "../../auth/require-auth.js";
 import { getMatrizId } from "../../services/matriz.js";
 import { ensureLaborTables, pagarTrabajadorPlanta } from "./labor.js";
 import { contarBajadasSinNombre, contarNombresPorRevisar, pagarBajadasPendientes, pagarTrabajadorCuadrilla } from "./cuadrilla.js";
+import type { MedioPago } from "../../http/medio-pago.js";
 import { lunesDeSemana, pagarSueldo } from "./admin-payroll.js";
 
 // 🗓️ Cierre semanal de Nómina en UN clic: paga a toda la planta/secador, la cuadrilla y
@@ -43,6 +44,8 @@ export type PersonaSemana = {
   staff_id?: string;
   pago_dia?: number;
   dias?: number;
+  /** Cómo se le paga: en efectivo o por transferencia. */
+  medio?: MedioPago;
 };
 
 /** Clave de una persona en la lista del viernes. Desde 2026-11-19 la bajada de carro también va por persona
@@ -81,6 +84,8 @@ export async function procesarSemana(
     matrizId?: string | null;
     /** Nombres a los que esta semana NO se les descuenta su anticipo al personal. */
     sinDescuento?: string[];
+    /** Claves que se pagan por TRANSFERENCIA (el resto, en efectivo). La bajada de carro va toda junta: clave «bajada». */
+    porBanco?: string[];
   },
   ejecutar: boolean
 ): Promise<ResumenSemana> {
@@ -88,6 +93,12 @@ export async function procesarSemana(
   const fuera = new Set(p.excluir ?? []);
   // Al pagar, los que se dejaron fuera no se tocan: quedan pendientes para después.
   const pagarA = (clave: string) => ejecutar && !fuera.has(clave);
+  // 💵/🏦 Efectivo o transferencia de CADA persona: el disparador de cash_movements toma app.medio_pago de la transacción.
+  const porBanco = new Set(p.porBanco ?? []);
+  const medioDe = (clave: string): MedioPago => (porBanco.has(clave) ? "BANCO" : "EFECTIVO");
+  const usarMedio = async (medio: MedioPago) => {
+    if (ejecutar) await client.query("SELECT set_config('app.medio_pago', $1, true)", [medio]);
+  };
 
   const planta = (await client.query(
     `SELECT DISTINCT worker_role, worker_name FROM worker_payments
@@ -97,12 +108,13 @@ export async function procesarSemana(
   for (const w of planta) {
     const clave = claveSemana("planta", w.worker_role, w.worker_name);
     if (ejecutar && fuera.has(clave)) continue;
+    await usarMedio(medioDe(clave));
     const r = await pagarTrabajadorPlanta(
       client,
       { role: w.worker_role, name: w.worker_name, from: DESDE_SIEMPRE, to: p.hasta, cashRegisterId: p.cashRegisterId, userId: p.userId },
       pagarA(clave)
     );
-    if (r) personas.push({ grupo: "planta", rol: w.worker_role, nombre: w.worker_name, ganado: r.gross, anticipos: r.advances, neto: r.paid, registros: r.count, clave });
+    if (r) personas.push({ grupo: "planta", rol: w.worker_role, nombre: w.worker_name, ganado: r.gross, anticipos: r.advances, neto: r.paid, registros: r.count, clave, medio: medioDe(clave) });
   }
 
   const cuadrilla = (await client.query(
@@ -113,24 +125,26 @@ export async function procesarSemana(
   for (const w of cuadrilla) {
     const clave = claveSemana("cuadrilla", "CUADRILLA", w.worker_name);
     if (ejecutar && fuera.has(clave)) continue;
+    await usarMedio(medioDe(clave));
     const r = await pagarTrabajadorCuadrilla(
       client,
       { name: w.worker_name, from: DESDE_SIEMPRE, to: p.hasta, cashRegisterId: p.cashRegisterId, userId: p.userId },
       pagarA(clave)
     );
-    if (r) personas.push({ grupo: "cuadrilla", rol: "CUADRILLA", nombre: w.worker_name, ganado: r.gross, anticipos: r.anticipos, neto: r.paid, registros: r.count, clave });
+    if (r) personas.push({ grupo: "cuadrilla", rol: "CUADRILLA", nombre: w.worker_name, ganado: r.gross, anticipos: r.anticipos, neto: r.paid, registros: r.count, clave, medio: medioDe(clave) });
   }
 
   // Bajada de carro por persona: al pagar, los desmarcados no se tocan (siguen pendientes y salen la próxima semana).
   const prefijoBajada = `bajada|${ROL_BAJADA}|`;
   const bajadaFuera = [...fuera].filter((k) => k.startsWith(prefijoBajada)).map((k) => k.slice(prefijoBajada.length));
   const conBajada = !(ejecutar && fuera.has("bajada"));
+  await usarMedio(medioDe("bajada"));
   const bajada = conBajada
     ? await pagarBajadasPendientes(client, { cashRegisterId: p.cashRegisterId, hasta: p.hasta, userId: p.userId, excluirTrabajadores: ejecutar ? bajadaFuera : [] }, ejecutar)
     : null;
   for (const b of bajada?.por_trabajador ?? []) {
     const clave = claveSemana("bajada", ROL_BAJADA, b.trabajador);
-    personas.push({ grupo: "bajada", rol: ROL_BAJADA, nombre: b.trabajador, ganado: b.monto, anticipos: 0, neto: b.monto, exacto: b.monto_exacto, registros: b.tickets, clave });
+    personas.push({ grupo: "bajada", rol: ROL_BAJADA, nombre: b.trabajador, ganado: b.monto, anticipos: 0, neto: b.monto, exacto: b.monto_exacto, registros: b.tickets, clave, medio: medioDe("bajada") });
   }
 
   // 🗓️ Sueldos SEMANALES de la Matriz (la cocinera…): pago por día × días, la semana del corte, si aún no cobró.
@@ -151,12 +165,13 @@ export async function procesarSemana(
       if (ejecutar && fuera.has(clave)) continue;
       const neto = r2(s.pago_dia * dias);
       if (pagarA(clave)) {
+        await usarMedio(medioDe(clave));
         await pagarSueldo(client, {
           staff_id: s.id, incentivo: 0, descuentos: 0, periodo, cash_register_id: p.cashRegisterId, dias,
           accionista: p.matrizId, userId: p.userId
         });
       }
-      personas.push({ grupo: "sueldo", rol: s.cargo || "SUELDO", nombre: s.worker_name, ganado: neto, anticipos: 0, neto, registros: dias, clave, staff_id: s.id, pago_dia: s.pago_dia, dias });
+      personas.push({ grupo: "sueldo", rol: s.cargo || "SUELDO", nombre: s.worker_name, ganado: neto, anticipos: 0, neto, registros: dias, clave, staff_id: s.id, pago_dia: s.pago_dia, dias, medio: medioDe(clave) });
     }
   }
 
@@ -166,12 +181,13 @@ export async function procesarSemana(
   const anticiposPersonal: DescuentoAnticipo[] = [];
   const sinDesc = new Set((p.sinDescuento ?? []).map(normNombre));
   if (p.matrizId) {
-    const netoPorNombre = new Map<string, { nombre: string; neto: number }>();
+    const netoPorNombre = new Map<string, { nombre: string; neto: number; efectivo: number }>();
     for (const x of personas) {
       if (fuera.has(x.clave)) continue;
       const k = normNombre(x.nombre);
-      const cur = netoPorNombre.get(k) ?? { nombre: x.nombre, neto: 0 };
+      const cur = netoPorNombre.get(k) ?? { nombre: x.nombre, neto: 0, efectivo: 0 };
       cur.neto = r2(cur.neto + x.neto);
+      if (x.medio !== "BANCO") cur.efectivo = r2(cur.efectivo + x.neto);
       netoPorNombre.set(k, cur);
     }
     if (netoPorNombre.size) {
@@ -192,6 +208,8 @@ export async function procesarSemana(
         anticiposPersonal.push({ nombre: w.nombre, saldo, descuento });
         if (!ejecutar || descuento <= 0.004) continue;
         let resto = descuento;
+        // El descuento vuelve por donde salió su pago: primero lo que cobra en efectivo y lo demás por el banco.
+        let restoEfectivo = r2(Math.min(descuento, w.efectivo));
         for (const d of suyas) {
           if (resto <= 0.004) break;
           const toma = r2(Math.min(resto, d.balance));
@@ -200,11 +218,17 @@ export async function procesarSemana(
             "UPDATE accounts_receivable SET balance = $2, status = (CASE WHEN $2::numeric < 0.01 THEN 'PAID' ELSE 'PARTIAL' END)::document_status WHERE id = $1",
             [d.id, nuevo]
           );
-          await client.query(
-            `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by)
-             VALUES ($1, 'INCOME', 'COBRO_CREDITO', 'accounts_receivable', $2, $3, $4, $5)`,
-            [p.cashRegisterId, d.id, toma, `Descuento de nómina · anticipo al personal de ${w.nombre}`, p.userId]
-          );
+          const enEfectivo = r2(Math.min(toma, restoEfectivo));
+          restoEfectivo = r2(restoEfectivo - enEfectivo);
+          for (const [medio, monto] of [["EFECTIVO", enEfectivo], ["BANCO", r2(toma - enEfectivo)]] as Array<[MedioPago, number]>) {
+            if (monto <= 0.004) continue;
+            await usarMedio(medio);
+            await client.query(
+              `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by)
+               VALUES ($1, 'INCOME', 'COBRO_CREDITO', 'accounts_receivable', $2, $3, $4, $5)`,
+              [p.cashRegisterId, d.id, monto, `Descuento de nómina · anticipo al personal de ${w.nombre}`, p.userId]
+            );
+          }
           resto = r2(resto - toma);
         }
       }
@@ -273,7 +297,9 @@ nominaSemanalRouter.post("/pagar", asyncRoute(async (req, res) => {
     // Casillas: a quién NO se le paga hoy (queda pendiente) y días de cada sueldo semanal.
     excluir: z.array(z.string().max(300)).max(200).optional().default([]),
     dias: z.record(z.string().uuid(), z.number().min(0).max(7)).optional().default({}),
-    sin_descuento: z.array(z.string().max(200)).max(200).optional().default([])
+    sin_descuento: z.array(z.string().max(200)).max(200).optional().default([]),
+    // A quién se le paga por transferencia (claves de la vista; «bajada» = toda la bajada de carro).
+    por_banco: z.array(z.string().max(300)).max(200).optional().default([])
   }).parse(req.body);
   const r = req as AuthenticatedRequest;
   const accionistaId = await exigirMatriz(r);
@@ -289,7 +315,7 @@ nominaSemanalRouter.post("/pagar", asyncRoute(async (req, res) => {
 
     const resumen = await procesarSemana(client, {
       hasta: body.hasta, cashRegisterId: body.cash_register_id, userId, excluir: body.excluir, dias: body.dias, matrizId: accionistaId,
-      sinDescuento: body.sin_descuento
+      sinDescuento: body.sin_descuento, porBanco: body.por_banco
     }, true);
     if (resumen.personas.length === 0) throw new ApiError(400, "No hay nada que pagar: marca al menos a una persona.");
     if (Math.abs(resumen.totales.neto - body.confirmar_neto) > 0.009) {

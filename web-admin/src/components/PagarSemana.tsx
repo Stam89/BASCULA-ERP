@@ -9,6 +9,7 @@ import { repartirRedondeo } from "../utils/redondeoBajada";
 // Mejora 4 de la caja (2026-10-28): casillas para dejar a alguien sin pagar hoy (queda pendiente), sueldos SEMANALES
 // (la cocinera, por día) con los días editables, y botón también en la Caja.
 
+export type MedioNomina = "EFECTIVO" | "BANCO";
 export type PersonaSemana = {
   grupo: "planta" | "cuadrilla" | "bajada" | "sueldo";
   rol: string;
@@ -24,9 +25,11 @@ export type PersonaSemana = {
   staff_id?: string;
   pago_dia?: number;
   dias?: number;
+  /** Cómo se le pagó (viene al pagar). */
+  medio?: MedioNomina;
 };
 /** Lo elegido en la lista: a quién no se le paga hoy y los días de cada sueldo semanal. */
-export type EleccionSemana = { excluir: string[]; dias: Record<string, number>; neto: number; sin_descuento: string[] };
+export type EleccionSemana = { excluir: string[]; dias: Record<string, number>; neto: number; sin_descuento: string[]; por_banco: string[] };
 /** 👷 Anticipo al personal (Por Cobrar) que se descuenta del pago de la semana. */
 export type DescuentoAnticipo = { nombre: string; saldo: number; descuento: number };
 const normNombre = (s: string) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
@@ -79,13 +82,14 @@ export function imprimirReciboSemana(
     porDescontar.set(k, Math.round(((porDescontar.get(k) ?? 0) - d) * 100) / 100);
     return { ...p, anticipos: Math.round((p.anticipos + d) * 100) / 100, neto: Math.round((p.neto - d) * 100) / 100 };
   });
+  const porTransferencia = Math.round(personasRecibo.reduce((a, p) => a + (p.medio === "BANCO" ? p.neto : 0), 0) * 100) / 100;
   const secciones = GRUPOS.map((g) => {
     const filas = personasRecibo.filter((p) => p.grupo === g.id);
     if (filas.length === 0) return "";
     const sub = filas.reduce((a, p) => a + p.neto, 0);
     return `<h3>${g.icono} ${g.titulo} · ${money(sub)}</h3>
       <table><thead><tr><th>Nombre</th><th class="n">Registros</th><th class="n">Ganó</th><th class="n">Anticipos</th><th class="n">Recibe</th><th>Firma (recibí conforme)</th></tr></thead><tbody>
-      ${filas.map((p) => `<tr><td><b>${esc(p.nombre)}</b>${nombreRol(p) ? ` <span class="rol">${esc(nombreRol(p))}</span>` : ""}</td><td class="n">${p.registros}</td><td class="n">${money(p.ganado)}</td><td class="n">${p.anticipos > 0 ? `−${money(p.anticipos)}` : "—"}</td><td class="n"><b>${money(p.neto)}</b></td><td class="firma"></td></tr>`).join("")}
+      ${filas.map((p) => `<tr><td><b>${esc(p.nombre)}</b>${nombreRol(p) ? ` <span class="rol">${esc(nombreRol(p))}</span>` : ""}${p.medio === "BANCO" ? ` <span class="rol">· transferencia</span>` : ""}</td><td class="n">${p.registros}</td><td class="n">${money(p.ganado)}</td><td class="n">${p.anticipos > 0 ? `−${money(p.anticipos)}` : "—"}</td><td class="n"><b>${money(p.neto)}</b></td><td class="firma"></td></tr>`).join("")}
       </tbody></table>`;
   }).join("");
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Pago de la semana</title><style>
@@ -110,7 +114,7 @@ export function imprimirReciboSemana(
     <div class="p">Trabajo hasta el ${esc(fechaLarga(r.hasta))} · <span class="est">PAGADO ${esc(new Date(r.paid_at).toLocaleString("es-EC"))}</span></div>
     ${secciones}
     <div class="total"><span>TOTAL · ${r.totales.personas} persona(s)</span><span>${money(r.totales.neto)}</span></div>
-    <div class="nota">Ganado ${money(r.totales.ganado)}${r.totales.anticipos > 0 ? ` − anticipos ${money(r.totales.anticipos)}` : ""}${(r.totales.descuento_anticipos ?? 0) > 0 ? ` − anticipos al personal ${money(r.totales.descuento_anticipos ?? 0)}` : ""} = ${money(r.totales.neto)} pagados de caja.</div>
+    <div class="nota">Ganado ${money(r.totales.ganado)}${r.totales.anticipos > 0 ? ` − anticipos ${money(r.totales.anticipos)}` : ""}${(r.totales.descuento_anticipos ?? 0) > 0 ? ` − anticipos al personal ${money(r.totales.descuento_anticipos ?? 0)}` : ""} = ${money(r.totales.neto)} pagados${porTransferencia > 0 ? `: ${money(Math.max(0, r.totales.neto - porTransferencia))} en efectivo y ${money(porTransferencia)} por transferencia` : " de caja"}.</div>
     ${(r.anticipos_personal ?? []).filter((d) => d.descuento > 0).map((d) => `<div class="nota">👷 ${esc(d.nombre)}: debía ${money(d.saldo)} de anticipo · se le descontó ${money(d.descuento)} · queda ${money(Math.max(0, d.saldo - d.descuento))}</div>`).join("")}
   </body></html>`;
   const w = ventanaDeImpresion("pago_semana");
@@ -119,7 +123,7 @@ export function imprimirReciboSemana(
   setTimeout(() => w.print(), 300);
 }
 
-export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAbrirCaja, onPagar }: {
+export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAbrirCaja, onPagar, soloUnMedio = false }: {
   vista: SemanaVista | null;
   cargando: boolean;
   /** Fecha de corte elegida (AAAA-MM-DD). */
@@ -127,6 +131,8 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
   onHasta: (iso: string) => void;
   cajaAbierta: boolean;
   onAbrirCaja: () => void;
+  /** La caja abierta es solo de banco: no se pregunta cómo se paga. */
+  soloUnMedio?: boolean;
   /** Paga lo elegido; si falla, lanza el error (se muestra dentro de la ventana). */
   onPagar: (eleccion: EleccionSemana) => Promise<void>;
 }) {
@@ -138,7 +144,14 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
   const [dias, setDias] = useState<Record<string, string>>({});
   // 👷 A quién NO se le descuenta su anticipo esta semana (por nombre, en mayúsculas).
   const [sinDesc, setSinDesc] = useState<Set<string>>(new Set());
-  useEffect(() => { setFuera(new Set()); setDias({}); setSinDesc(new Set()); }, [vista]);
+  // 💵/🏦 Cómo se paga: uno para todos (sin marcar al abrir) y, si hace falta, distinto por persona.
+  const [medioTodos, setMedioTodos] = useState<MedioNomina | null>(null);
+  const [medioPersona, setMedioPersona] = useState<Record<string, MedioNomina>>({});
+  useEffect(() => { setFuera(new Set()); setDias({}); setSinDesc(new Set()); setMedioTodos(null); setMedioPersona({}); }, [vista]);
+  // La bajada de carro sale en un solo egreso: toda en efectivo o toda por transferencia.
+  const claveMedio = (p: PersonaSemana) => (p.grupo === "bajada" ? "bajada" : claveDe(p));
+  const medioDe = (clave: string): MedioNomina | null => medioPersona[clave] ?? medioTodos;
+  const cambiarMedio = (clave: string) => setMedioPersona((cur) => ({ ...cur, [clave]: medioDe(clave) === "BANCO" ? "EFECTIVO" : "BANCO" }));
   const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
   const diasDe = (p: PersonaSemana) => {
     const d = Number(dias[p.staff_id ?? ""] ?? p.dias ?? p.registros);
@@ -160,11 +173,27 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
   }).filter((d) => d.cobra > 0);
   const descuentoTotal = r2(descuentos.reduce((a, d) => a + d.descuento, 0));
   const totalElegido = r2(elegidas.reduce((a, p) => a + netoDe(p), 0) - descuentoTotal);
+  // Reparto de lo que sale: el anticipo se descuenta primero de lo que cobra en efectivo (igual que el servidor).
+  const bancoBruto = r2(elegidas.reduce((a, p) => a + (medioDe(claveMedio(p)) === "BANCO" ? netoDe(p) : 0), 0));
+  const descuentoBanco = r2(descuentos.reduce((a, d) => {
+    const efectivo = elegidas.filter((p) => normNombre(p.nombre) === d.k && medioDe(claveMedio(p)) !== "BANCO").reduce((s, p) => s + netoDe(p), 0);
+    return a + Math.max(0, d.descuento - efectivo);
+  }, 0));
+  const totalBanco = r2(bancoBruto - descuentoBanco);
+  const faltaMedio = !soloUnMedio && medioTodos === null;
+  const botonMedio = (clave: string, quien: string) => {
+    const m = medioDe(clave);
+    return m === null || soloUnMedio ? null : (
+      <button type="button" className={`semana-medio${m === "BANCO" ? " is-banco" : ""}`} onClick={() => cambiarMedio(clave)}
+        title="Toca para cambiar" aria-label={`${quien}: ${m === "BANCO" ? "transferencia" : "efectivo"}. Cambiar`}>{m === "BANCO" ? "🏦 Transf." : "💵 Efectivo"}</button>
+    );
+  };
   const alternar = (clave: string) => setFuera((cur) => { const n = new Set(cur); if (n.has(clave)) n.delete(clave); else n.add(clave); return n; });
   const eleccion = (): EleccionSemana => {
     const d: Record<string, number> = {};
     for (const p of vista?.personas ?? []) if (p.grupo === "sueldo" && p.staff_id) d[p.staff_id] = diasDe(p);
-    return { excluir: [...fuera], dias: d, neto: totalElegido, sin_descuento: [...sinDesc] };
+    return { excluir: [...fuera], dias: d, neto: totalElegido, sin_descuento: [...sinDesc],
+      por_banco: soloUnMedio ? [] : [...new Set(elegidas.map(claveMedio))].filter((k) => medioDe(k) === "BANCO") };
   };
 
   if (!vista && !cargando) return null;
@@ -221,6 +250,14 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
           <div className="modalCard semana-modal" role="dialog" aria-modal="true" aria-label="Confirmar el pago de la semana" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: "0 0 4px" }}>Confirmar el pago de la semana</h3>
             <p className="muted" style={{ margin: "0 0 10px" }}>Trabajo hasta el <strong>{fechaLarga(vista.hasta)}</strong>. Desmarca a quien no se le paga hoy (queda pendiente).</p>
+            {!soloUnMedio && (
+              <div className="cjMedio" role="radiogroup" aria-label="Efectivo o transferencia">
+                <span>¿Cómo les pagas?</span>
+                <label className={medioTodos === "EFECTIVO" ? "is-on" : ""}><input type="radio" name="semanaMedio" checked={medioTodos === "EFECTIVO"} onChange={() => { setMedioTodos("EFECTIVO"); setMedioPersona({}); }} /> 💵 Efectivo</label>
+                <label className={medioTodos === "BANCO" ? "is-on" : ""}><input type="radio" name="semanaMedio" checked={medioTodos === "BANCO"} onChange={() => { setMedioTodos("BANCO"); setMedioPersona({}); }} /> 🏦 Transferencia</label>
+                {medioTodos !== null && <small className="muted">Si a alguien le pagas distinto, toca su botón en la lista.</small>}
+              </div>
+            )}
             <div className="semana-detalle">
               {GRUPOS.map((g) => {
                 const filas = vista.personas.filter((p) => p.grupo === g.id);
@@ -228,7 +265,7 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
                 return (
                   <div key={g.id} className="semana-grupo">
                     <div className="semana-grupo-head">
-                      <span>{g.icono} {g.titulo}</span>
+                      <span>{g.icono} {g.titulo} {g.id === "bajada" && filas.some(marcada) && botonMedio("bajada", "Bajada de carro")}</span>
                       <b>{money(filas.filter(marcada).reduce((a, p) => a + netoDe(p), 0))}</b>
                     </div>
                     {filas.map((p) => {
@@ -245,7 +282,7 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
                               {!on && <small className="muted"> · queda pendiente{p.grupo === "bajada" ? " (sale la próxima semana)" : ""}</small>}
                             </span>
                           </span>
-                          <b>{money(netoDe(p))}</b>
+                          <span className="semana-montos">{on && p.grupo !== "bajada" && botonMedio(claveDe(p), p.nombre)}<b>{money(netoDe(p))}</b></span>
                         </div>
                       );
                     })}
@@ -273,11 +310,12 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
               </div>
             )}
             <div className="semana-total"><span>Total a pagar · {new Set(elegidas.map((p) => p.nombre)).size} persona(s)</span><b>{money(totalElegido)}</b></div>
+            {!faltaMedio && totalBanco > 0 && <div className="semana-reparto">💵 Efectivo {money(r2(totalElegido - totalBanco))} · 🏦 Transferencia {money(totalBanco)}</div>}
             <p className="muted" style={{ fontSize: 12, margin: "8px 0 12px" }}>Sale de la caja abierta y se imprime un recibo con espacio para la firma de cada persona. Si algo cambia mientras confirmas, no se paga nada y se te avisa.</p>
             {error && <div className="alertBox" role="alert" style={{ marginBottom: 10 }}>{error} <button type="button" className="hoy-link" onClick={() => { setAbierto(false); onHasta(hasta); }}>Volver a revisar</button></div>}
             <div className="buttonRow" style={{ justifyContent: "flex-end", gap: 8 }}>
               <button type="button" disabled={pagando} onClick={() => setAbierto(false)}>Cancelar</button>
-              <button type="button" className="semana-pagar" disabled={pagando || elegidas.length === 0} onClick={() => { confirmar().catch(() => undefined); }}>{pagando ? "Pagando…" : `💵 Confirmar y pagar (${money(totalElegido)})`}</button>
+              <button type="button" className="semana-pagar" disabled={pagando || elegidas.length === 0 || faltaMedio} onClick={() => { confirmar().catch(() => undefined); }}>{pagando ? "Pagando…" : faltaMedio ? "Elige efectivo o transferencia" : `Confirmar y pagar (${money(totalElegido)})`}</button>
             </div>
           </div>
         </div>

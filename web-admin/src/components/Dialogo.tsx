@@ -16,9 +16,11 @@ export type OpcionesDialogo = {
   minimo?: number;
   valorInicial?: string;
   placeholder?: string;
+  /** Para elegirOpcion: un botón por opción. */
+  opciones?: Array<{ valor: string; texto: string }>;
 };
 
-type Tipo = "confirmar" | "texto" | "aviso";
+type Tipo = "confirmar" | "texto" | "aviso" | "opcion";
 type Pedido = { tipo: Tipo; op: OpcionesDialogo; resolver: (v: boolean | string | null) => void };
 
 let mostrar: ((p: Pedido) => void) | null = null;
@@ -68,6 +70,11 @@ function abrir(tipo: Tipo, entrada: string | OpcionesDialogo, valorInicial?: str
     const texto = [base.titulo, base.mensaje].filter(Boolean).join("\n\n");
     if (tipo === "confirmar") return Promise.resolve(window.confirm(texto));
     if (tipo === "texto") return Promise.resolve(window.prompt(texto, base.valorInicial ?? ""));
+    if (tipo === "opcion") {
+      const ops = base.opciones ?? [];
+      const n = Number(window.prompt(`${texto}\n\n${ops.map((o, i) => `${i + 1} = ${o.texto}`).join("\n")}`, ""));
+      return Promise.resolve(ops[n - 1]?.valor ?? null);
+    }
     window.alert(texto);
     return Promise.resolve(true);
   }
@@ -83,6 +90,11 @@ export function confirmar(entrada: string | OpcionesDialogo): Promise<boolean> {
 /** Pide un texto (p. ej. el motivo). Devuelve el texto o null si cancela. */
 export function pedirTexto(entrada: string | OpcionesDialogo, valorInicial?: string): Promise<string | null> {
   return abrir("texto", entrada, valorInicial) as Promise<string | null>;
+}
+
+/** Pide elegir una opción. Devuelve su valor o null si cancela. */
+export async function elegirOpcion(titulo: string, opciones: Array<{ valor: string; texto: string }>, mensaje = ""): Promise<string | null> {
+  return (await abrir("opcion", { titulo, mensaje, opciones, tono: "normal" })) as string | null;
 }
 
 /** Muestra un aviso con un solo botón. */
@@ -130,7 +142,7 @@ export function DialogoHost() {
     }
     cerrar(true);
   };
-  const cancelar = () => cerrar(tipo === "texto" ? null : tipo === "aviso" ? true : false);
+  const cancelar = () => cerrar(tipo === "texto" || tipo === "opcion" ? null : tipo === "aviso" ? true : false);
 
   return (
     <div className="dlg-fondo" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && tipo !== "aviso") cancelar(); }}
@@ -152,9 +164,11 @@ export function DialogoHost() {
         )}
         <div className="dlg-botones">
           {tipo !== "aviso" && <button type="button" className="dlg-btn" onClick={cancelar}>{op.cancelar ?? "Cancelar"}</button>}
-          <button type="button" ref={botonRef} className={`dlg-btn ${peligro ? "is-peligro" : "is-principal"}`} onClick={aceptar}>
+          {tipo === "opcion" ? (op.opciones ?? []).map((o) => (
+            <button key={o.valor} type="button" className="dlg-btn is-principal" onClick={() => cerrar(o.valor)}>{o.texto}</button>
+          )) : <button type="button" ref={botonRef} className={`dlg-btn ${peligro ? "is-peligro" : "is-principal"}`} onClick={aceptar}>
             {op.confirmar ?? "Aceptar"}
-          </button>
+          </button>}
         </div>
       </div>
     </div>
