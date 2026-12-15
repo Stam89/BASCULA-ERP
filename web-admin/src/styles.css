@@ -7696,3 +7696,18 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .fleteFomento__lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 12px; }
 .fleteFomento__lista label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fleteFomento__lista input { width: 100px; }
+
+/* 📈 Fomentos: saldo arrastrado FIJO / CORRE INTERÉS */
+.saldoChip { display: inline-block; margin: 0 0 0 6px; padding: 1px 7px; min-width: 0; min-height: 0; border-radius: 999px; border: 1px solid; font-size: 10px; font-weight: 800; line-height: 1.6; white-space: nowrap; box-shadow: none; }
+button.saldoChip { cursor: pointer; }
+.saldoChip.saldoChip--fijo { color: #92400e; background: #fef3c7; border-color: #f59e0b; }
+.saldoChip.saldoChip--corre { color: #166534; background: #dcfce7; border-color: #22c55e; }
+.saldoModal { max-width: 420px; width: 100%; display: grid; gap: 10px; }
+.saldoModal__op { display: flex; align-items: center; gap: 10px; margin: 0; padding: 9px 12px; border: 1px solid var(--c-border); border-radius: 12px; cursor: pointer; }
+.saldoModal__op--on { border-color: var(--c-brand); box-shadow: inset 0 0 0 1px var(--c-brand); }
+.saldoModal__op input { width: auto; min-width: 0; margin: 0; flex: none; }
+.saldoModal__op span { flex: 1; min-width: 0; display: grid; }
+.saldoModal__op small { font-size: 11.5px; color: var(--c-text-muted); font-weight: 400; }
+.saldoModal__fecha { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 12.5px; font-weight: 600; }
+.saldoModal__fecha input { width: auto; max-width: 160px; padding: 5px 8px; }
+.tablaCuentaFomento thead th { color: #fff !important; }

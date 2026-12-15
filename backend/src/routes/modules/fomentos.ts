@@ -128,7 +128,7 @@ export const SELECT_FOMENTO = `
     -- Gasto administrativo: UNA fórmula en la base (migración 20261157): por días (los abonos restan a la entrega más
     -- vieja desde su fecha) + saldo arrastrado con meses fijos, o el puesto a mano (fomentos.gasto_adm_manual).
     -- REGLA DE ORO: el reloj se detiene el día de la cuenta (fomento_corte).
-    COALESCE(g.gasto_adm, 0) AS gasto_adm,
+    ROUND(COALESCE(g.gasto_adm, 0), 2) AS gasto_adm,
     ROUND(f.cuadras * 800 - COALESCE(e.total_pedido, 0), 2) AS falta_por_pedir,
     ROUND(COALESCE(e.total_pedido, 0) + COALESCE(g.gasto_adm, 0) - COALESCE(p.total_pagado, 0), 2) AS deuda_total,
     CASE WHEN f.cuadras * 800 - COALESCE(e.total_pedido, 0) > 0
@@ -833,7 +833,7 @@ fomentosRouter.get("/:id", asyncRoute(async (req, res) => {
        FROM fomento_entregas e
        LEFT JOIN x ON x.entrega_id = e.id
        WHERE e.fomento_id = $1
-       ORDER BY e.fecha`,
+       ORDER BY e.fecha, e.created_at, e.id`,
       [req.params.id]
     ),
     pool.query(
@@ -947,6 +947,10 @@ fomentosRouter.patch("/:id", (req, res, next) => (req.body?.renta !== undefined 
 // no globalmente. El antiguo PATCH /:id/interes fue retirado; las columnas
 // fomentos.modo_interes/interes_fijo_monto quedan sin uso (se dejan en BD).
 
+// ¿La fila es un saldo ARRASTRADO de la cosecha anterior (y no una entrega normal a la que se le pusieron meses fijos)?
+// Al correr por días conserva su marca de saldo anterior: los informes y las anulaciones la necesitan.
+const ES_ARRASTRE = "(es_saldo_anterior AND (corre_interes OR meses_interes_fijo IS NULL OR COALESCE(concepto, '') ~* '^saldo (en contra|anterior)'))";
+
 // Ajuste de INTERÉS FIJO del SALDO ARRASTRADO desde la cabecera del fomento:
 // marca (o desmarca) TODAS las entregas del fomento como saldo anterior con N meses
 // fijos. `activo:false` vuelve al interés dinámico por días. Modificador directo
@@ -965,12 +969,12 @@ fomentosRouter.patch("/:id/interes-fijo", requirePermiso("FOMENTO_GASTO_ADM", "E
     if (body.activo) {
       const meses = body.meses ?? 1;
       await client.query(
-        "UPDATE fomento_entregas SET es_saldo_anterior = true, meses_interes_fijo = $2 WHERE fomento_id = $1",
+        "UPDATE fomento_entregas SET es_saldo_anterior = true, corre_interes = false, meses_interes_fijo = $2 WHERE fomento_id = $1",
         [fomentoId, meses]
       );
     } else {
       await client.query(
-        "UPDATE fomento_entregas SET es_saldo_anterior = false, meses_interes_fijo = NULL WHERE fomento_id = $1",
+        `UPDATE fomento_entregas SET es_saldo_anterior = ${ES_ARRASTRE}, corre_interes = ${ES_ARRASTRE}, meses_interes_fijo = NULL WHERE fomento_id = $1`,
         [fomentoId]
       );
     }
@@ -981,21 +985,56 @@ fomentosRouter.patch("/:id/interes-fijo", requirePermiso("FOMENTO_GASTO_ADM", "E
   res.json(full.rows[0]);
 }));
 
-// Interés de UNA entrega: por días (meses = null) o N meses fijos (1–24). Así cada entrega lleva lo suyo:
+// Interés de UNA entrega: por días (meses = null), N meses fijos (1–24) o, en un saldo arrastrado, 0 = fijo sin interés. Así cada entrega lleva lo suyo:
 // a una 1 mes, a otra 2 meses, y las demás por días. No se permite en un fomento ya cerrado por su cuenta.
 fomentosRouter.patch("/:id/entregas/:entregaId/interes-fijo", requirePermiso("FOMENTO_GASTO_ADM", "EDITAR_PRECIOS"), asyncRoute(async (req, res) => {
   const accionistaId = getAccionistaId(req);
-  const body = z.object({ meses: z.number().int().min(1).max(24).nullable() }).parse(req.body);
+  const body = z.object({ meses: z.number().int().min(0).max(24).nullable() }).parse(req.body);
   const fomentoId = String(req.params.id);
   await inTransaction(async (client) => {
     const fom = await client.query("SELECT status, liquidado_at FROM fomentos WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [fomentoId, accionistaId]);
     if (!fom.rowCount) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
     if (fom.rows[0].liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: su interés quedó cerrado.");
-    const r = await client.query(
-      `UPDATE fomento_entregas SET es_saldo_anterior = $3, meses_interes_fijo = $4 WHERE id = $2 AND fomento_id = $1`,
-      [fomentoId, req.params.entregaId, body.meses != null, body.meses]
+    const e = (await client.query(`SELECT ${ES_ARRASTRE} AS arrastre FROM fomento_entregas WHERE id = $2 AND fomento_id = $1 FOR UPDATE`, [fomentoId, req.params.entregaId])).rows[0];
+    if (!e) throw new ApiError(404, "Entrega no encontrada en este fomento");
+    if (body.meses === 0 && !e.arrastre) throw new ApiError(400, "Sin interés fijo es solo para el saldo de la cosecha anterior.");
+    await client.query(
+      `UPDATE fomento_entregas SET es_saldo_anterior = $3, meses_interes_fijo = $4, corre_interes = $5 WHERE id = $2 AND fomento_id = $1`,
+      [fomentoId, req.params.entregaId, body.meses != null || e.arrastre, body.meses || null, body.meses == null && e.arrastre]
     );
-    if (!r.rowCount) throw new ApiError(404, "Entrega no encontrada en este fomento");
+  });
+  const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);
+  res.json(full.rows[0]);
+}));
+
+// 📈 Saldo ARRASTRADO: FIJO (como siempre) o CORRE INTERÉS por días con la tasa del fomento, desde la fecha de la fila o
+// desde la que se ponga (pedido del dueño 2026-12-15). No cambia el capital; al volver a FIJO recupera sus meses, si tenía.
+fomentosRouter.patch("/:id/entregas/:entregaId/corre-interes", requirePermiso("FOMENTO_GASTO_ADM", "EDITAR_PRECIOS"), asyncRoute(async (req, res) => {
+  const accionistaId = getAccionistaId(req);
+  const body = z.object({
+    corre: z.boolean(),
+    desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+  }).parse(req.body);
+  const fomentoId = String(req.params.id);
+  await inTransaction(async (client) => {
+    const fom = await client.query("SELECT liquidado_at FROM fomentos WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [fomentoId, accionistaId]);
+    if (!fom.rowCount) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
+    if (fom.rows[0].liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: su gasto administrativo quedó cerrado.");
+    const e = (await client.query(
+      `SELECT es_saldo_anterior, fecha::text AS fecha, interes_hasta::text AS hasta, CURRENT_DATE::text AS hoy
+         FROM fomento_entregas WHERE id = $2 AND fomento_id = $1 FOR UPDATE`, [fomentoId, req.params.entregaId]
+    )).rows[0];
+    if (!e) throw new ApiError(404, "Entrega no encontrada en este fomento");
+    if (!e.es_saldo_anterior) throw new ApiError(409, "Esto es solo para el saldo de la cosecha anterior: las demás entregas ya corren por días.");
+    if (!body.corre) {
+      await client.query("UPDATE fomento_entregas SET corre_interes = false WHERE id = $1", [req.params.entregaId]);
+      return;
+    }
+    if (body.desde && (body.desde < "2000-01-01" || body.desde > e.hoy)) throw new ApiError(400, "La fecha desde la que corre el interés no puede ser futura.");
+    if (e.hasta && (body.desde ?? e.fecha) > e.hasta) throw new ApiError(400, "Este saldo se cobra hasta una fecha anterior a esa: cambia primero «Cobrar hasta» en ⚙️ Gasto adm. por entrega.");
+    // La misma fecha de la fila se guarda como NULL: si luego se corrige la fila, el interés la sigue.
+    await client.query("UPDATE fomento_entregas SET corre_interes = true, fecha_interes = NULLIF($2::date, fecha) WHERE id = $1",
+      [req.params.entregaId, body.desde ?? null]);
   });
   const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);
   res.json(full.rows[0]);
@@ -1012,13 +1051,14 @@ fomentosRouter.patch("/:id/entregas/:entregaId/interes-hasta", requirePermiso("F
     if (!fom.rowCount) throw new ApiError(404, "Fomento no encontrado o no pertenece al accionista activo");
     if (fom.rows[0].liquidado_at) throw new ApiError(409, "A este fomento ya se le hizo la cuenta: su gasto administrativo quedó cerrado.");
     const e = (await client.query(
-      "SELECT fecha::text AS fecha, es_saldo_anterior FROM fomento_entregas WHERE id = $2 AND fomento_id = $1 FOR UPDATE",
+      `SELECT (CASE WHEN corre_interes THEN COALESCE(fecha_interes, fecha) ELSE fecha END)::text AS fecha, (es_saldo_anterior AND NOT corre_interes) AS fijo
+         FROM fomento_entregas WHERE id = $2 AND fomento_id = $1 FOR UPDATE`,
       [fomentoId, req.params.entregaId]
     )).rows[0];
     if (!e) throw new ApiError(404, "Entrega no encontrada en este fomento");
-    if (e.es_saldo_anterior) throw new ApiError(409, "Esta entrega cobra meses fijos: la fecha solo aplica «por días».");
+    if (e.fijo) throw new ApiError(409, "Esta entrega cobra meses fijos: la fecha solo aplica «por días».");
     if (body.fecha && body.fecha < String(e.fecha).slice(0, 10)) throw new ApiError(400, "La fecha hasta la que se cobra no puede ser antes de la entrega.");
-    await client.query("UPDATE fomento_entregas SET interes_hasta = $3::date, fecha_interes = NULL WHERE id = $2 AND fomento_id = $1",
+    await client.query("UPDATE fomento_entregas SET interes_hasta = $3::date WHERE id = $2 AND fomento_id = $1",
       [fomentoId, req.params.entregaId, body.fecha]);
   });
   const full = await pool.query(`${SELECT_FOMENTO} WHERE f.id = $1 AND f.accionista_id = $2`, [fomentoId, accionistaId]);

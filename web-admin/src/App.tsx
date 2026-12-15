@@ -94,6 +94,7 @@ import { notaVentaSinCaja, type VentaSinCaja } from "./components/ventaSinCaja";
 import { CajaResumenGlobal } from "./components/CajaResumenGlobal";
 import { leerComprobante } from "./utils/comprobante";
 import { totalBajada } from "./utils/redondeoBajada";
+import { SaldoInteresChip, SaldoInteresModal } from "./components/SaldoInteres";
 
 // Módulos bajo demanda: si la pestaña quedó con una versión anterior y el
 // archivo ya no existe, se recarga sola en vez de quedar en blanco.
@@ -1780,6 +1781,10 @@ type FomentoEntrega = {
   created_at: string;
   es_saldo_anterior?: boolean;
   meses_interes_fijo?: number | null;
+  /** 📈 Saldo arrastrado: true = corre interés por días; false = FIJO. */
+  corre_interes?: boolean;
+  /** Desde qué día corre (null = la fecha de la fila). */
+  fecha_interes?: string | null;
   /** 📅 Hasta qué fecha se cobra el gasto adm. «por días» (null = hasta hoy / hasta la cuenta). */
   interes_hasta?: string | null;
   dias_corte?: number | null;
@@ -1845,7 +1850,7 @@ function obtenerDiasEntregaFomento(fomento: Pick<Fomento, "status" | "liquidado_
 }
 
 function obtenerMesesEntregaFomento(entrega: FomentoEntrega, dias: number): number {
-  if (entrega.es_saldo_anterior && entrega.meses_interes_fijo != null) return Math.max(0, Number(entrega.meses_interes_fijo));
+  if (entrega.es_saldo_anterior && !entrega.corre_interes && entrega.meses_interes_fijo != null) return Math.max(0, Number(entrega.meses_interes_fijo));
   return redondearDinero(dias / 30);
 }
 
@@ -4105,6 +4110,7 @@ export function App() {
   // Confirmación de eliminación de una entrega (con su valor/fecha para el mensaje).
   const [confirmarEntrega, setConfirmarEntrega] = useState<{ fomentoId: string; entregaId: string; valor: number; fecha: string } | null>(null);
   // ✏️ Corregir una entrega de fomento (fecha, valor, detalle) — pedido del dueño 2026-12-01.
+  const [saldoInteres, setSaldoInteres] = useState<FomentoEntrega | null>(null);
   const [editarEntrega, setEditarEntrega] = useState<{ fomentoId: string; entregaId: string; fecha: string; valor: string; concepto: string; valorAntes: number; fechaAntes: string } | null>(null);
   const [guardandoEntrega, setGuardandoEntrega] = useState(false);
   // ✏️ Corregir un abono, y ✋ gasto adm. a mano (pedido del dueño 2026-12-01).
@@ -10559,7 +10565,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     setFomentoInteresFijoBusy(true);
     try {
       await apiPatch(`/fomentos/${fomentoDetalle.id}/entregas/${entrega.id}/interes-fijo`, { meses });
-      addToast(meses != null ? `🔒 Gasto adm. · entrega de ${money(Number(entrega.valor))}: ${meses} ${meses === 1 ? "mes fijo" : "meses fijos"}` : `Gasto adm. · entrega de ${money(Number(entrega.valor))}: por días`, "success");
+      addToast(meses === 0 ? `🔒 Saldo de ${money(Number(entrega.valor))}: FIJO, sin interés` : meses != null ? `🔒 Gasto adm. · entrega de ${money(Number(entrega.valor))}: ${meses} ${meses === 1 ? "mes fijo" : "meses fijos"}` : `Gasto adm. · entrega de ${money(Number(entrega.valor))}: por días`, "success");
       await loadFomentoDetalle(fomentoDetalle.id);
       await refreshFomentos();
     } catch (err) {
@@ -15874,7 +15880,7 @@ Motivo (obligatorio):`, ""));
         <td>${e.fecha?.slice(0,10) ?? "—"}<small>${esc(e.concepto) || "Crédito / insumo"}</small></td>
         <td>${fechaFinal}</td>
         <td style="text-align:right">${dias}</td>
-        <td style="text-align:right">${meses.enReal()}${e.es_saldo_anterior ? " fijo" : ""}</td>
+        <td style="text-align:right">${meses.enReal()}${e.es_saldo_anterior && !e.corre_interes ? " fijo" : ""}</td>
         <td style="text-align:right">${money(Number(e.valor))}</td>
         <td style="text-align:right;font-weight:600">${money(Number(e.suman ?? (Number(e.valor)+Number(e.interes ?? 0))))}</td>
       </tr>`;
@@ -25515,7 +25521,7 @@ Motivo (obligatorio):`, ""));
                     {/* Tabla de entregas */}
                     <h4 style={{ marginBottom: 6 }}>Estado de Cuenta</h4>
                     <div style={{ overflowX: "auto", marginBottom: 12 }}>
-                      <table style={{ width: "100%", minWidth: 820, borderCollapse: "collapse", fontSize: 12 }}>
+                      <table className="tablaCuentaFomento" style={{ width: "100%", minWidth: 820, borderCollapse: "collapse", fontSize: 12 }}>
                         <thead>
                           <tr style={{ background: "var(--c-brand)", color: "#fff" }}>
                             <th style={{ padding: "4px 8px", textAlign: "center" }}>N.º</th>
@@ -25539,11 +25545,15 @@ Motivo (obligatorio):`, ""));
                                 <td style={{ padding: "4px 8px", whiteSpace: "nowrap" }}>
                                   {e.fecha?.slice(0,10) ?? "—"}
                                   <small style={{ display: "block", color: "var(--c-muted)", maxWidth: 170, whiteSpace: "normal" }}>{e.concepto || "Crédito / insumo"}</small>
+                                  {e.corre_interes && e.fecha_interes && <small style={{ display: "block", color: "#b45309" }}>interés desde {e.fecha_interes.slice(0, 10)}</small>}
                                 </td>
                                 <td style={{ padding: "4px 8px", whiteSpace: "nowrap" }}>{obtenerFechaFinalFomento(fomentoDetalle)}</td>
                                 <td style={{ padding: "4px 8px", textAlign: "right" }}>{dias}</td>
                                 <td style={{ padding: "4px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
-                                  {meses.enReal()}{e.es_saldo_anterior && <span style={{ marginLeft: 4, fontSize: 10, fontWeight: 800, color: "#92400e" }}>FIJO</span>}
+                                  {meses.enReal()}
+                                  {e.es_saldo_anterior && (
+                                    <SaldoInteresChip corre={!!e.corre_interes} editable={canGastoAdmFomento && !fomentoDetalle.liquidado_at} onClick={() => setSaldoInteres(e)} />
+                                  )}
                                 </td>
                                 <td style={{ padding: "4px 8px", textAlign: "right" }}>{money(Number(e.valor))}</td>
                                 <td style={{ padding: "4px 8px", textAlign: "right", color: "#b45309" }}>{money(Number(e.interes))}</td>
@@ -25689,6 +25699,19 @@ Motivo (obligatorio):`, ""));
                     })()}
 
                     {/* ✏️ Corregir una entrega */}
+                    {saldoInteres && (
+                      <SaldoInteresModal entrega={saldoInteres} renta={Number(fomentoDetalle.renta) || 0} hoy={hoyLocal()}
+                        manual={fomentoDetalle.gasto_adm_manual != null && fomentoDetalle.gasto_adm_manual !== ""}
+                        conAbonos={(fomentoDetalle.pagos ?? []).length > 0} dias={diasCalendarioEntre}
+                        onCerrar={() => setSaldoInteres(null)}
+                        onGuardar={async (corre, desde) => {
+                          await apiPatch(`/fomentos/${fomentoDetalle.id}/entregas/${saldoInteres.id}/corre-interes`, { corre, desde });
+                          setSaldoInteres(null);
+                          addToast(corre ? "📈 El saldo arrastrado ahora corre interés" : "🔒 El saldo arrastrado quedó FIJO", "success");
+                          await loadFomentoDetalle(fomentoDetalle.id);
+                          await refreshFomentos();
+                        }} />
+                    )}
                     {editarEntrega && (() => {
                       const ed = editarEntrega;
                       const valorNum = Number(ed.valor);
@@ -26028,7 +26051,9 @@ Motivo (obligatorio):`, ""));
                     <div className="interesFijoModal__lista">
                       {entregas.length === 0 && <p className="muted">Este fomento no tiene entregas.</p>}
                       {entregas.map((e) => {
-                        const meses = e.es_saldo_anterior && e.meses_interes_fijo != null ? Number(e.meses_interes_fijo) : null;
+                        // Saldo arrastrado en FIJO sin meses = 0 (sin interés).
+                        const meses = e.es_saldo_anterior && !e.corre_interes ? Number(e.meses_interes_fijo ?? 0) : null;
+                        const arrastre = !!e.es_saldo_anterior && (!!e.corre_interes || e.meses_interes_fijo == null || /^saldo (en contra|anterior)/i.test(e.concepto ?? ""));
                         const dias = obtenerDiasEntregaFomento(fomentoDetalle, e);
                         return (
                           <div key={e.id} className={`interesFijoModal__fila${meses != null ? " interesFijoModal__fila--fijo" : ""}`}>
@@ -26041,7 +26066,7 @@ Motivo (obligatorio):`, ""));
                                   <span>Cobrar hasta</span>
                                   <input type="date" disabled={fomentoInteresFijoBusy || cerrado}
                                     key={`${e.id}-${e.interes_hasta ?? ""}`}
-                                    min={(e.fecha ?? "").slice(0, 10) || undefined}
+                                    min={((e.corre_interes ? e.fecha_interes : null) ?? e.fecha ?? "").slice(0, 10) || undefined}
                                     defaultValue={(e.interes_hasta ?? "").slice(0, 10)}
                                     onBlur={(ev) => {
                                       const v = ev.currentTarget.value;
@@ -26056,6 +26081,7 @@ Motivo (obligatorio):`, ""));
                               )}
                             <select value={meses ?? ""} disabled={fomentoInteresFijoBusy || cerrado}
                               onChange={(ev) => ajustarInteresFijoEntrega(e, ev.target.value === "" ? null : Number(ev.target.value))}>
+                              {arrastre && <option value={0}>FIJO, sin interés ({money(0)})</option>}
                               <option value="">Por días ({money(interesDe(e, null))})</option>
                               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
                                 <option key={m} value={m}>{m} {m === 1 ? "mes fijo" : "meses fijos"} ({money(interesDe(e, m))})</option>
