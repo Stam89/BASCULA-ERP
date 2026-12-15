@@ -93,6 +93,7 @@ import { anuladosDeLaSesion, CajaHoja, claveMaq, neutrosDeLaSesion, traspasosDeL
 import { notaVentaSinCaja, type VentaSinCaja } from "./components/ventaSinCaja";
 import { CajaResumenGlobal } from "./components/CajaResumenGlobal";
 import { leerComprobante } from "./utils/comprobante";
+import { totalBajada } from "./utils/redondeoBajada";
 
 // Módulos bajo demanda: si la pestaña quedó con una versión anterior y el
 // archivo ya no existe, se recarga sola en vez de quedar en blanco.
@@ -27966,16 +27967,14 @@ Motivo (obligatorio):`, ""));
               const filas = d?.filas ?? [];
               const conMonto = filas.filter((f) => f.entry_id);
               const totalSemana = round2(conMonto.reduce((a, f) => a + Number(f.monto ?? 0), 0));
-              // 💵 Redondeado a 10 centavos por persona, como se paga (dueño 2026-12-11).
-              const porPersona = new Map<string, number>();
-              for (const f of conMonto.filter((x) => !x.paid_at)) porPersona.set(f.trabajador ?? "", round2((porPersona.get(f.trabajador ?? "") ?? 0) + Number(f.monto ?? 0)));
-              const pendienteSemana = round2([...porPersona.values()].reduce((a, v) => a + Math.round(v * 10) / 10, 0));
+              // 💵 Solo el total va redondeado a 10 centavos, como se paga (dueño 2026-12-15).
+              const pendienteSemana = totalBajada(conMonto.filter((f) => !f.paid_at).reduce((a, f) => a + Number(f.monto ?? 0), 0));
               // Pedido del dueño 2026-11-19: lo de semanas anteriores aún sin pagar sale arriba, en la misma tabla.
               const anteriores = bajadaTodo ? [] : (d?.anteriores ?? []);
               const idsAnteriores = new Set(anteriores.map((f) => f.ticket_id));
               const filasTabla = [...anteriores, ...filas];
               const sinNombre = filasTabla.filter((f) => !f.entry_id && f.bajada_manual !== "__NO__" && !(f.antes_del_corte ?? (d?.desde && f.fecha < d.desde)));
-              const arrastreTotal = round2((d?.arrastre ?? []).reduce((a, r) => a + Number(r.monto), 0));
+              const arrastreTotal = totalBajada((d?.arrastre ?? []).reduce((a, r) => a + Number(r.monto), 0));
               const porTrabajador = new Map<string, { tickets: number; qq: number; monto: number; pendiente: number }>();
               for (const f of conMonto) {
                 const k = f.trabajador ?? "—";

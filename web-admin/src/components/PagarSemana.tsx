@@ -1,6 +1,7 @@
 import { ventanaDeImpresion } from "../impresion";
 import { useEffect, useState } from "react";
 import { money } from "../format";
+import { repartirRedondeo } from "../utils/redondeoBajada";
 
 // 🗓️ Pagar la semana: cierre de Nómina en UN clic (planta/secador + cuadrilla + bajada de
 // carro hasta una fecha de corte). El servidor calcula todo (GET /nomina-semanal/vista) y
@@ -18,6 +19,8 @@ export type PersonaSemana = {
   registros: number;
   /** `grupo|rol|nombre` (también la bajada de carro, por persona). */
   clave?: string;
+  /** Bajada de carro: lo ganado sin redondear (solo se redondea el total de la bajada que se paga). */
+  exacto?: number;
   staff_id?: string;
   pago_dia?: number;
   dias?: number;
@@ -141,7 +144,12 @@ export function PagarSemana({ vista, cargando, hasta, onHasta, cajaAbierta, onAb
     const d = Number(dias[p.staff_id ?? ""] ?? p.dias ?? p.registros);
     return Number.isFinite(d) ? Math.min(7, Math.max(0, d)) : 0;
   };
-  const netoDe = (p: PersonaSemana) => (p.grupo === "sueldo" && p.pago_dia != null ? r2(p.pago_dia * diasDe(p)) : p.neto);
+  // 🚚 Bajada: se redondea solo el total de los que SÍ se pagan (igual que el servidor al pagar).
+  const bajadas = (vista?.personas ?? []).filter((p) => p.grupo === "bajada" && p.exacto != null && !fuera.has(claveDe(p)));
+  const repartoBajada = repartirRedondeo(bajadas.map((p) => ({ nombre: p.nombre, exacto: p.exacto ?? p.neto })));
+  const netoBajada = new Map(bajadas.map((p, i) => [claveDe(p), repartoBajada.montos[i]]));
+  const netoDe = (p: PersonaSemana) => (p.grupo === "sueldo" && p.pago_dia != null ? r2(p.pago_dia * diasDe(p))
+    : p.grupo === "bajada" ? netoBajada.get(claveDe(p)) ?? p.exacto ?? p.neto : p.neto);
   const marcada = (p: PersonaSemana) => !fuera.has(claveDe(p)) && netoDe(p) > 0;
   const elegidas = vista ? vista.personas.filter(marcada) : [];
   // Mismo cálculo que el servidor: por persona, lo que debe hasta lo que cobra esta semana (si no se desmarcó).

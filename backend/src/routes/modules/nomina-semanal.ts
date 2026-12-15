@@ -37,6 +37,8 @@ export type PersonaSemana = {
   registros: number;
   /** Para elegir a quién NO pagar hoy (casillas): `grupo|rol|nombre`; la bajada va toda junta (`bajada`). */
   clave: string;
+  /** Bajada de carro: lo ganado sin redondear (la pantalla recalcula el total si se deja a alguien fuera). */
+  exacto?: number;
   /** Sueldo semanal: empleado, pago por día y días que se pagan. */
   staff_id?: string;
   pago_dia?: number;
@@ -128,7 +130,7 @@ export async function procesarSemana(
     : null;
   for (const b of bajada?.por_trabajador ?? []) {
     const clave = claveSemana("bajada", ROL_BAJADA, b.trabajador);
-    personas.push({ grupo: "bajada", rol: ROL_BAJADA, nombre: b.trabajador, ganado: b.monto, anticipos: 0, neto: b.monto, registros: b.tickets, clave });
+    personas.push({ grupo: "bajada", rol: ROL_BAJADA, nombre: b.trabajador, ganado: b.monto, anticipos: 0, neto: b.monto, exacto: b.monto_exacto, registros: b.tickets, clave });
   }
 
   // 🗓️ Sueldos SEMANALES de la Matriz (la cocinera…): pago por día × días, la semana del corte, si aún no cobró.

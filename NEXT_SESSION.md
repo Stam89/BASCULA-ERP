@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 15/12 · 💵 Bajada de carro: solo se redondea el TOTAL — PUBLICADO
+- `services/redondeo-bajada.ts` (y su espejo `web-admin/src/utils/redondeoBajada.ts`; una prueba los compara): total a 10 centavos; la diferencia va a quien más ganó. Reemplaza el redondeo por persona del 11/12. PagarSemana recalcula si se deja a alguien fuera (`exacto`). Recibos e historial muestran lo que de verdad salió de caja.
+- Datos: el 15/12, por orden del dueño, caja y nómina del viernes 11/12 se igualaron a su Excel (notas «Excel PARA CLAUDE 11/12»).
+
 ## ▶ 11/12 · 💵 Bajada de carro redondeada — PUBLICADO (fb4bd66)
 - `resumirBajadas` (cuadrilla.ts): el monto de cada persona = `redondeoBajada` (10 centavos); `total` = suma de los redondeados (lo que sale de caja), `total_exacto` aparte; los tickets guardan su subtotal exacto. Pantalla «Por pagar de la semana» y arrastre igual.
 

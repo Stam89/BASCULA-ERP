@@ -1,3 +1,4 @@
+import { repartirRedondeo } from "../../services/redondeo-bajada.js";
 import { Router } from "express";
 import { z } from "zod";
 import type { PoolClient } from "pg";
@@ -1781,7 +1782,7 @@ cuadrillaRouter.get("/bajadas", asyncRoute(async (req, res) => {
        FROM cuadrilla_entries WHERE origen = 'BASCULA' AND paid_at IS NULL AND work_date < $1::date
       GROUP BY worker_name ORDER BY worker_name`,
     [ini]
-  )).rows.map((r) => ({ ...r, monto: redondeoBajada(Number(r.monto)) }));
+  )).rows;
   // Nombre dudoso: solo si lo escribió la báscula (uno corregido a mano ya está confirmado) y no está pagado.
   const roster = await cargarRosterBajada(pool);
   const conAviso = (f: Record<string, any>) => ({
@@ -1863,25 +1864,26 @@ cuadrillaRouter.put("/bajadas/desde", requireAdmin, asyncRoute(async (req, res) 
 // ── Bajada de carro: se paga como UN SOLO pago (todas las personas juntas) ──
 // El recibo sale desglosado: cuánto le toca a cada quien y sus tickets.
 type DetalleBajada = { entry_id: string; fecha: string; trabajador: string; qq: number; tarifa: number; monto: number; numero: string | null; cliente: string | null; placa: string | null };
-/** 💵 Lo que se le paga a cada persona va redondeado a 10 centavos (dueño 2026-12-11: «$28.71 → 28.7»). */
-export const redondeoBajada = (n: number) => Math.round(round2(n) * 10) / 10;
-function resumirBajadas(det: DetalleBajada[]) {
+/** 💵 Solo el TOTAL va redondeado a 10 centavos (services/redondeo-bajada.ts). `pagado` = lo que salió de caja en un pago ya hecho. */
+function resumirBajadas(det: DetalleBajada[], pagado?: number | null) {
   const porTrab = new Map<string, { trabajador: string; tickets: number; qq: number; monto: number; monto_exacto: number }>();
   for (const d of det) {
     const t = porTrab.get(d.trabajador) ?? { trabajador: d.trabajador, tickets: 0, qq: 0, monto: 0, monto_exacto: 0 };
     t.tickets += 1; t.qq = round2(t.qq + d.qq); t.monto_exacto = round2(t.monto_exacto + d.monto);
-    t.monto = redondeoBajada(t.monto_exacto);
     porTrab.set(d.trabajador, t);
   }
+  const personas = [...porTrab.values()];
+  const { total, montos } = repartirRedondeo(personas.map((t) => ({ nombre: t.trabajador, exacto: t.monto_exacto })), pagado);
+  personas.forEach((t, i) => { t.monto = montos[i]; });
   const fechas = det.map((d) => d.fecha).sort();
   return {
-    // El total es la suma de lo que se le paga a cada uno (ya redondeado); el exacto queda aparte.
-    total: round2([...porTrab.values()].reduce((a, t) => a + t.monto, 0)),
+    // Lo que sale de la caja (redondeado) = suma de lo que se le paga a cada uno; el exacto queda aparte.
+    total,
     total_exacto: round2(det.reduce((a, d) => a + d.monto, 0)),
     tickets: det.length,
     desde: fechas[0] ?? null,
     hasta: fechas[fechas.length - 1] ?? null,
-    por_trabajador: [...porTrab.values()].sort((a, b) => b.monto - a.monto),
+    por_trabajador: personas.sort((a, b) => b.monto - a.monto),
     detalle: det
   };
 }
@@ -1908,17 +1910,24 @@ cuadrillaRouter.get("/bajadas/pendiente", asyncRoute(async (req, res) => {
   res.json(resumirBajadas(await detalleBajadas(pool, "e.paid_at IS NULL AND ($1::date IS NULL OR e.work_date <= $1::date)", [hasta ?? null])));
 }));
 
+// Lo que de verdad salió de la caja en un pago de bajada (su egreso nace en el mismo instante que el pago).
+const PAGADO_BAJADA = (momento: string) => `SELECT sum(m.amount) FROM cash_movements m
+  WHERE m.reference_type = 'cuadrilla_entries' AND m.movement = 'EXPENSE' AND m.reversed_at IS NULL
+    AND m.description LIKE 'Pago bajada de carro%' AND date_trunc('milliseconds', m.created_at) = ${momento}`;
+
 // Pagos de bajada ya hechos en un rango (para reimprimir su recibo desde «Historial de pagos»; pedido del dueño 2026-12-05).
 cuadrillaRouter.get("/bajadas/pagos", asyncRoute(async (req, res) => {
   const q = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.query);
   const r = await pool.query(
-    `SELECT date_trunc('milliseconds', e.paid_at) AS paid_at, count(*)::int AS tickets, sum(e.subtotal)::float AS total,
-            min(e.work_date)::text AS desde, max(e.work_date)::text AS hasta,
-            string_agg(DISTINCT e.worker_name, ', ' ORDER BY e.worker_name) AS trabajadores
-       FROM cuadrilla_entries e
-      WHERE e.origen = 'BASCULA' AND e.paid_at IS NOT NULL
-        AND (e.paid_at AT TIME ZONE 'America/Guayaquil')::date BETWEEN $1::date AND $2::date
-      GROUP BY 1 ORDER BY 1 DESC`,
+    `SELECT p.paid_at, p.tickets, COALESCE((${PAGADO_BAJADA("p.paid_at")}), p.exacto)::float AS total, p.desde, p.hasta, p.trabajadores
+       FROM (SELECT date_trunc('milliseconds', e.paid_at) AS paid_at, count(*)::int AS tickets, sum(e.subtotal) AS exacto,
+                    min(e.work_date)::text AS desde, max(e.work_date)::text AS hasta,
+                    string_agg(DISTINCT e.worker_name, ', ' ORDER BY e.worker_name) AS trabajadores
+               FROM cuadrilla_entries e
+              WHERE e.origen = 'BASCULA' AND e.paid_at IS NOT NULL
+                AND (e.paid_at AT TIME ZONE 'America/Guayaquil')::date BETWEEN $1::date AND $2::date
+              GROUP BY 1) p
+      ORDER BY 1 DESC`,
     [q.from, q.to]
   );
   res.json(r.rows);
@@ -1927,7 +1936,8 @@ cuadrillaRouter.get("/bajadas/pagos", asyncRoute(async (req, res) => {
 // Recibo de un pago ya hecho (por la fecha/hora exacta del pago).
 cuadrillaRouter.get("/bajadas/recibo", asyncRoute(async (req, res) => {
   const q = z.object({ paid_at: z.string().min(10) }).parse(req.query);
-  res.json({ paid_at: q.paid_at, ...resumirBajadas(await detalleBajadas(pool, "date_trunc('milliseconds', e.paid_at) = date_trunc('milliseconds', $1::timestamptz)", [q.paid_at])) });
+  const pagado = (await pool.query(`SELECT (${PAGADO_BAJADA("date_trunc('milliseconds', $1::timestamptz)")})::float AS total`, [q.paid_at])).rows[0].total as number | null;
+  res.json({ paid_at: q.paid_at, ...resumirBajadas(await detalleBajadas(pool, "date_trunc('milliseconds', e.paid_at) = date_trunc('milliseconds', $1::timestamptz)", [q.paid_at]), pagado) });
 }));
 
 // Paga la bajada pendiente en un solo egreso de Caja (mano de obra): toda, o solo
