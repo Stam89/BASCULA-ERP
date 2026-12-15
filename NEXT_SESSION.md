@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 15/12 · 🔎 Historial de ventas: buscar por producto y saco — PUBLICADO
+- `HistorialVentas.tsx`: el buscador acepta cliente, producto, saco, N°, pedido, guía, QQ o valor; botones con lo vendido por producto (y por saco) en las fechas; «Todo el 0.11» = Flor/Oso/Extra/Liras + suelto y «Todo el Corriente» = Conejo + suelto (es lo que baja del stock). Con un producto elegido, QQ y total son solo de ese producto. El límite de la ruta pasó de 500 a 5000 ventas. El dueño lo usa para cuadrar el stock con su Excel.
+
 ## ▶ 15/12 · 🏦 Nómina: efectivo o TRANSFERENCIA — PUBLICADO
 - Pagos por persona, cuadrilla, bajada, sueldos y anticipos preguntan el medio (sin marcar por defecto) y mandan `medio_pago`; el disparador de cash_movements hace el resto. «Pagar la semana»: uno para todos y botón por persona; `POST /nomina-semanal/pagar` recibe `por_banco` (claves; «bajada» = toda la bajada, un solo egreso). El anticipo descontado vuelve por el medio del pago (primero efectivo). `elegirOpcion` nuevo en Dialogo.tsx. La nómina de Transporte ya elegía cuenta.
 - Datos: caja CEYRO igualada a la hoja manual (`FALTANTE_CAJA` de 1 dólar con fecha 10/12): 1,305.35 al 15/12. ANGIE unida a ANGIE RUIZ (23 a CEYRO y 150 a STALYN, sin cruzar).

@@ -7332,7 +7332,7 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .histVentaFiltro label { display: flex; flex-direction: column; gap: 3px; flex: 1 1 260px; max-width: 420px; font-weight: 600; font-size: 13px; }
 .histVentaFiltro input { padding: 7px 9px; border: 1px solid var(--c-border-strong); border-radius: 8px; width: 100%; }
 .histVentaFiltro button { padding: 6px 10px; border-radius: 8px; cursor: pointer; }
-.histVentas__cliente input { min-width: 200px; }
+.histVentas__cliente input { min-width: 290px; }
 @media (max-width: 640px) { .histVentas__cliente, .histVentas__cliente input { width: 100%; min-width: 0; } }
 
 /* Bajada de carro: lo de semanas anteriores aún sin pagar, arriba en la misma tabla (pedido del dueño 2026-11-19). */
@@ -7716,3 +7716,12 @@ button.saldoChip { cursor: pointer; }
 .semana-medio { min-height: 0; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text); font-size: 12px; font-weight: 600; cursor: pointer; }
 .semana-medio.is-banco { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
 .semana-reparto { text-align: right; font-size: 13px; font-weight: 600; margin-top: 2px; }
+/* Historial de ventas: vendido por producto y por saco (para cuadrar el stock con el Excel). */
+.histVentas__productos, .histVentas__sacos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.histVentas__productos > small, .histVentas__sacos > small { flex-basis: 100%; font-weight: 700; font-size: 11.5px; opacity: 0.8; }
+.histVentas__sacos { flex-basis: 100%; margin: 2px 0 0; }
+.histVentas__productos button { min-height: 0; padding: 5px 11px; border-radius: 10px; border: 1px solid var(--c-border, #cbd5e1); background: var(--c-surface); color: var(--c-text); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.histVentas__productos button.on { background: var(--c-fill); border-color: var(--c-brand); color: var(--c-on-fill); }
+.histVentas__productos button span { opacity: 0.75; font-size: 11.5px; }
+.histVentas__lineas { display: block; font-size: 11.5px; }
+.histVentas__productos button.es-tipo { border-width: 2px; border-color: var(--c-brand); }

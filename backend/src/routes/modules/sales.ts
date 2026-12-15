@@ -1035,7 +1035,7 @@ salesRouter.get("/historial", asyncRoute(async (req, res) => {
         AND ($3::date IS NULL OR (s.created_at AT TIME ZONE 'America/Guayaquil')::date >= $3::date)
         AND ($4::date IS NULL OR (s.created_at AT TIME ZONE 'America/Guayaquil')::date <= $4::date)
       ORDER BY s.created_at DESC
-      LIMIT 500`,
+      LIMIT 5000`,
     [esAdmin, user?.id ?? null, desde, hasta]
   );
   res.json(result.rows);
