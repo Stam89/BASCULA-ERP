@@ -2,6 +2,9 @@
 
 Actualizado: 2026-12-11
 
+## ▶ 15/12 · ⚠️ Secadoras: aviso de ingresos del otro tipo de arroz — PUBLICADO
+- Dueño: «ingresé un arroz en cáscara para secarlo pero no me aparece» (JOSE PIZA #609, Corriente; la lista abre en 0.11). `components/AvisoOtroTipo.tsx` sale bajo «Tipo de arroz» en cada secadora y en el Tendal (hasta 3 tickets y «y N más»); «Ver Corriente / Ver 0.11» cambia el tipo y abre la lista. No sale con algo ya marcado o en el lote, ni en Recalentado. Solo pantalla. Un ingreso de COMPRA de otro socio sigue sin verse ni avisarse.
+
 ## ▶ 15/12 · 🔎 Historial de ventas: buscar por producto y saco — PUBLICADO
 - `HistorialVentas.tsx`: el buscador acepta cliente, producto, saco, N°, pedido, guía, QQ o valor; botones con lo vendido por producto (y por saco) en las fechas; «Todo el 0.11» = Flor/Oso/Extra/Liras + suelto y «Todo el Corriente» = Conejo + suelto (es lo que baja del stock). Con un producto elegido, QQ y total son solo de ese producto. El límite de la ruta pasó de 500 a 5000 ventas. El dueño lo usa para cuadrar el stock con su Excel.
 

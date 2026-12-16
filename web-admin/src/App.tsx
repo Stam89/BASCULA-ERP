@@ -95,6 +95,7 @@ import { CajaResumenGlobal } from "./components/CajaResumenGlobal";
 import { leerComprobante } from "./utils/comprobante";
 import { totalBajada } from "./utils/redondeoBajada";
 import { SaldoInteresChip, SaldoInteresModal } from "./components/SaldoInteres";
+import { AvisoOtroTipo } from "./components/AvisoOtroTipo";
 
 // Módulos bajo demanda: si la pestaña quedó con una versión anterior y el
 // archivo ya no existe, se recarga sola en vez de quedar en blanco.
@@ -4918,6 +4919,17 @@ export function App() {
   const tipoDeSecadora = (secadora: string): "0.11" | "CORRIENTE" =>
     dryingRiceType[secadora] ?? (editingDryingReport && tunelDeSecadora(editingDryingReport.dryer_name ?? "1") === tunelDeSecadora(secadora) && editingDryingReport.rice_type === "CORRIENTE" ? "CORRIENTE" : "0.11");
   const tipoDeEntrada = (e: { rice_type?: string | null }) => (e.rice_type === "CORRIENTE" ? "CORRIENTE" : "0.11");
+  // Aviso del otro tipo de arroz. Con algo ya marcado o en el lote no sale: ahí el tipo ya está decidido.
+  const avisoOtroTipo = (clave: string, actual: "0.11" | "CORRIENTE", cambiarA: (t: "0.11" | "CORRIENTE") => void) => {
+    if ((dryingEntryMultiPick[clave] ?? []).length > 0 || (dryingSelections[clave] ?? []).length > 0) return null;
+    const otro = actual === "CORRIENTE" ? "0.11" : "CORRIENTE";
+    return (
+      <AvisoOtroTipo tipo={otro}
+        ingresos={entradasLibres.filter((e) => !esRec(e.id) && tipoDeEntrada(e) === otro)
+          .map((e) => ({ id: e.id, etiqueta: entryLabel(e), agricultor: e.farmer_name, quintales: Number(e.quintals ?? 0) }))}
+        onVer={() => { cambiarA(otro); setDryingPickerOpen((cur) => ({ ...cur, [clave]: true })); }} />
+    );
+  };
   // Se compara por número ("Secador 1" viejo y "Secadora 1" son la misma).
   const editandoEnSecadora = (secadora: string) =>
     editingDryingReport && tunelDeSecadora(editingDryingReport.dryer_name ?? "1") === tunelDeSecadora(secadora)
@@ -17391,6 +17403,7 @@ Motivo (obligatorio):`, ""));
                       </div>
                     );
                   })()}
+                  {!editingTendal && !tendalRecalentar && avisoOtroTipo("TENDAL", tendalForm.rice_type, (t) => setTendalForm((f) => ({ ...f, rice_type: t })))}
                 </div>
                 {!editingTendal && (
                   <button type="button" className="btnSecondary" onClick={() => addDryingEntries("TENDAL")} style={{ padding: "8px 14px", borderRadius: 8, fontWeight: 700, marginTop: 4 }}>➕ Agregar al lote ({(dryingEntryMultiPick["TENDAL"] ?? []).length})</button>
@@ -17791,6 +17804,7 @@ Motivo (obligatorio):`, ""));
                             </div>
                             )}
                           </div>
+                          {!dryingRecalentar[secadora] && avisoOtroTipo(secadora, tipoDeSecadora(secadora), (t) => setDryingRiceType((cur) => ({ ...cur, [secadora]: t })))}
                         </div>
                         <button type="button" className="btnSecondary" onClick={() => addDryingEntries(secadora)}
                           style={{ padding: "8px 14px", borderRadius: 8, fontWeight: 700, marginTop: 4 }}>
