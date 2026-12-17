@@ -3,6 +3,7 @@ import type { ContextoRenglon } from "../http/caja-contexto.js";
 import { ApiError } from "../http/error-handler.js";
 import { hoyEc } from "../utils/fechas.js";
 import { fechaValidaDeCaja } from "./caja.js";
+import { pasarLoDeAhoraA } from "./fecha-movimiento.js";
 
 // 📒 Lo que la transacción de un renglón de la hoja deja al final (ver http/caja-contexto.ts).
 
@@ -25,13 +26,6 @@ export async function validarRenglon(client: PoolClient, ctx: ContextoRenglon): 
   if (!u?.is_active || (u.rol !== "ADMINISTRADOR" && !u.acceso)) throw new ApiError(403, "No tienes acceso a esa caja.");
   await fechaValidaDeCaja(client, renglon.caja, renglon.fecha);
 }
-
-// Lo que una transacción puede haber creado y debe quedar en el día de la hoja (created_at = now() es la hora de la
-// transacción). Misma idea que services/fecha-despacho.ts.
-const CON_CREATED_AT = [
-  "cash_movements", "cash_movement_cuentas", "sales", "inventory_movements", "ventas_detalle_por_asignar", "accounts_receivable", "accounts_payable",
-  "equipment_maintenance", "campo_movimientos", "campo_servicios"
-] as const;
 
 // La hora de ahora en el día de la hoja. Se calcula en SQL: un Date de JavaScript pierde los microsegundos y ya no sería
 // igual a lo que su flujo fechó con la misma expresión (fecharMovimientosDeCaja).
@@ -61,12 +55,9 @@ export async function cerrarRenglon(client: PoolClient, ctx: ContextoRenglon): P
      UNION ALL SELECT 1 FROM ventas_detalle_por_asignar WHERE created_at = now() AND cash_movement_id IS NULL AND COALESCE(pagado, total) > 0.005
      LIMIT 1`
   )).rowCount;
-  if (renglon.fecha !== hoyEc()) {
-    for (const tabla of CON_CREATED_AT) await client.query(`UPDATE ${tabla} SET created_at = ${EN_ESE_DIA} WHERE created_at = now()`, [renglon.fecha]);
-    await client.query(`UPDATE farmer_advances SET issued_at = ${EN_ESE_DIA} WHERE issued_at = now()`, [renglon.fecha]);
-    await client.query(`UPDATE worker_payments SET paid_at = ${EN_ESE_DIA} WHERE paid_at = now()`, [renglon.fecha]);
-    await client.query(`UPDATE cuadrilla_entries SET paid_at = ${EN_ESE_DIA} WHERE paid_at = now()`, [renglon.fecha]);
-  }
+  // Todo lo que nació en esta transacción queda en el día de la hoja (la misma lista que «corregir fecha»: 2026-12-17, antes
+  // era otra más corta y el sueldo, el anticipo descontado o la entrega de fomento se quedaban con la fecha de hoy).
+  if (renglon.fecha !== hoyEc()) await pasarLoDeAhoraA(client, renglon.fecha);
   // Un renglón que mueve la gaveta solo existe si de verdad movió algo.
   const movio = (await client.query("SELECT 1 FROM cash_movements WHERE renglon_id = $1 LIMIT 1", [renglon.id])).rowCount;
   if (!movio && renglon.sin_gaveta === "" && !porConfirmar) return;

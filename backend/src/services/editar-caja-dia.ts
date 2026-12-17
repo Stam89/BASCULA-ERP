@@ -1,9 +1,11 @@
-// ✏️ Corregir un renglón de la 📒 Hoja del día con la clave (dueño 2026-12-08): la descripción siempre; el valor y la
-// fecha solo en lo suelto (o un 🔄 traslado, sus dos patas) y con la caja abierta. Los saldos se calculan al leer, así
-// que basta con cambiar el movimiento. Lo de antes → después queda en la bitácora (auditResumen).
+// ✏️ Corregir un renglón de la 📒 Hoja del día con la clave (dueño 2026-12-08): la descripción y la fecha siempre (2026-12-17:
+// la fecha pasa toda la operación a ese día, ver fecha-movimiento.ts); el valor solo en lo suelto (o un 🔄 traslado, sus dos
+// patas) y con la caja abierta. Los saldos se calculan al leer, así que basta con cambiar el movimiento. Lo de antes →
+// después queda en la bitácora (auditResumen).
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { round2 } from "../utils/rice-formulas.js";
+import { cambiarFechaDeMovimiento, cambiarFechaDeRenglon } from "./fecha-movimiento.js";
 
 export type MovEditable = {
   id: string; reference_type: string | null; es_fondo: boolean | null; por_cuenta_de: string | null; ligado: boolean;
@@ -11,23 +13,16 @@ export type MovEditable = {
 
 const TRASPASO = "traspaso_interno";
 
-/** Por qué no se cambia el valor ni la fecha (null = sí se puede). Lógica pura. */
+/** Por qué no se cambia el valor (null = sí se puede). Lógica pura. */
 export function porQueNoCambiaValor(movs: MovEditable[], cajaAbierta: boolean): string | null {
-  if (!cajaAbierta) return "Esa caja ya se cerró: el valor y la fecha ya no se cambian. Anúlalo y regístralo bien en la caja de hoy.";
-  if (!movs.length) return "Este renglón no movió la caja (fiado, a su fomento, a crédito…): para cambiar el valor o la fecha anúlalo y escríbelo de nuevo.";
+  if (!cajaAbierta) return "Esa caja ya se cerró: el valor ya no se cambia. Anúlalo y regístralo bien en la caja de hoy.";
+  if (!movs.length) return "Este renglón no movió la caja (fiado, a su fomento, a crédito…): para cambiar el valor anúlalo y escríbelo de nuevo.";
   const traslado = movs.every((m) => m.reference_type === TRASPASO);
-  if (traslado ? movs.length !== 2 : movs.length !== 1) return "Este renglón movió varias cosas: para cambiar el valor o la fecha anúlalo y escríbelo de nuevo.";
+  if (traslado ? movs.length !== 2 : movs.length !== 1) return "Este renglón movió varias cosas: para cambiar el valor anúlalo y escríbelo de nuevo.";
   for (const m of movs) {
-    if (m.reference_type && m.reference_type !== TRASPASO) return "Esto viene de otro registro (una venta, un cobro, un pago, un fomento…): para cambiar el valor o la fecha anúlalo y hazlo de nuevo.";
-    if (m.es_fondo || m.por_cuenta_de || m.ligado) return "Esto está ligado a una cuenta o a un socio: para cambiar el valor o la fecha anúlalo y hazlo de nuevo.";
+    if (m.reference_type && m.reference_type !== TRASPASO) return "Esto viene de otro registro (una venta, un cobro, un pago, un fomento…): para cambiar el valor anúlalo y hazlo de nuevo.";
+    if (m.es_fondo || m.por_cuenta_de || m.ligado) return "Esto está ligado a una cuenta o a un socio: para cambiar el valor anúlalo y hazlo de nuevo.";
   }
-  return null;
-}
-
-/** La fecha nueva tiene que caer dentro de la caja: desde que se abrió hasta hoy. */
-export function porQueNoCambiaFecha(fecha: string, abierta: string, hoy: string): string | null {
-  if (fecha > hoy) return "No se puede poner una fecha futura.";
-  if (fecha < abierta) return `Esta caja se abrió el ${abierta.split("-").reverse().join("/")}: no se puede poner una fecha anterior.`;
   return null;
 }
 
@@ -108,10 +103,9 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
   const cambiaDescr = descripcion !== undefined && descripcion !== antes.descripcion;
   if (!cambiaMonto && !cambiaFecha && !cambiaDescr) throw new ApiError(400, "No cambiaste nada.");
 
-  if (cambiaMonto || cambiaFecha) {
+  if (cambiaMonto) {
     const motivo = porQueNoCambiaValor(principal, caja.status === "OPEN");
     if (motivo) throw new ApiError(409, motivo);
-    if (cambiaFecha) { const f = porQueNoCambiaFecha(fecha, caja.abierta, o.hoy); if (f) throw new ApiError(400, f); }
   }
 
   if (cambiaDescr) {
@@ -130,18 +124,13 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
     await client.query("UPDATE cash_movements SET amount = $2 WHERE id = ANY($1::uuid[])", [principal.map((m) => m.id), monto]);
     if (renglon) await client.query("UPDATE caja_renglones SET monto = $2 WHERE id = $1", [renglon.id, monto]);
   }
-  if (cambiaFecha) {
-    // Misma hora del día, en la fecha nueva (hora de Ecuador).
-    await client.query(
-      `UPDATE cash_movements SET created_at = (($2::date + (created_at AT TIME ZONE 'America/Guayaquil')::time) AT TIME ZONE 'America/Guayaquil')
-        WHERE id = ANY($1::uuid[])`,
-      [movs.map((m) => m.id), fecha]
-    );
-    if (renglon) await client.query("UPDATE caja_renglones SET fecha = $2::date WHERE id = $1", [renglon.id, fecha]);
-  }
+  // 📅 Toda la operación pasa a ese día: la caja, y lo que dejó en Nómina, Fomentos, Cuentas, Transporte o la otra caja.
+  const dia = !cambiaFecha ? null : renglon
+    ? await cambiarFechaDeRenglon(client, { id: renglon.id, accionistaId: o.accionistaId, fecha, hoy: o.hoy })
+    : await cambiarFechaDeMovimiento(client, { id: movIds[0], accionistaId: o.accionistaId, fecha, hoy: o.hoy });
 
   const partes: string[] = [];
-  if (cambiaFecha) partes.push(`fecha ${fechaTxt(antes.fecha)} → ${fechaTxt(fecha)}`);
+  if (dia) partes.push(`fecha ${fechaTxt(antes.fecha)} → ${fechaTxt(fecha)}${dia.otras_cajas.length ? ` (también en la caja de ${dia.otras_cajas.join(", ")})` : ""}`);
   if (cambiaDescr) partes.push(`«${antes.descripcion}» → «${descripcion}»`);
   if (cambiaMonto) partes.push(`valor ${dinero(antes.monto)} → ${dinero(monto)}`);
   return { antes, ahora: { descripcion: descripcion ?? antes.descripcion, monto, fecha }, resumen: partes.join(" · ") };
