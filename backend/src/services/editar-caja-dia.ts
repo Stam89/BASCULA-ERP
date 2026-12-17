@@ -1,10 +1,11 @@
 // ✏️ Corregir un renglón de la 📒 Hoja del día con la clave (dueño 2026-12-08): la descripción y la fecha siempre (2026-12-17:
 // la fecha pasa toda la operación a ese día, ver fecha-movimiento.ts); el valor solo en lo suelto (o un 🔄 traslado, sus dos
-// patas) y con la caja abierta. Los saldos se calculan al leer, así que basta con cambiar el movimiento. Lo de antes →
+// patas) y con la caja abierta. Cambiar el valor, la persona, la cuenta o «qué es» en lo demás rehace la fila (caja-dia-anular.ts). Los saldos se calculan al leer, así que basta con cambiar el movimiento. Lo de antes →
 // después queda en la bitácora (auditResumen).
 import type { PoolClient } from "pg";
 import { ApiError } from "../http/error-handler.js";
 import { round2 } from "../utils/rice-formulas.js";
+import { quienYQue } from "./caja-dia.js";
 import { cambiarFechaDeMovimiento, cambiarFechaDeRenglon } from "./fecha-movimiento.js";
 
 export type MovEditable = {
@@ -26,7 +27,48 @@ export function porQueNoCambiaValor(movs: MovEditable[], cajaAbierta: boolean): 
   return null;
 }
 
-type Pedido = { clave: string; accionistaId: string | null; descripcion?: string; monto?: number; fecha?: string; hoy: string };
+type Texto = { quien: string; detalle: string };
+const junto = (x: Texto) => [x.quien, x.detalle].filter(Boolean).join(" · ");
+const ultima = (t: string, viejo: string, nuevo: string) => { const i = t.lastIndexOf(viejo); return i < 0 ? t : t.slice(0, i) + nuevo + t.slice(i + viejo.length); };
+
+/**
+ * El texto nuevo de un movimiento cuando se corrige quién o qué se hizo. Lógica pura.
+ *  · suelto (no viene de otro registro): es «QUIÉN · QUÉ SE HIZO», se escribe entero;
+ *  · de otro registro (un cobro, un pago, la nómina…): su texto dice de quién es y otros lo leen, así que solo cambia la
+ *    parte del detalle; si el detalle no estaba escrito ahí, queda como comentario « · 💬 …».
+ */
+export function textoCorregido(descripcion: string | null, antes: Texto, ahora: Texto, suelto: boolean): string {
+  const d = descripcion ?? "";
+  if (junto(antes) === junto(ahora)) return d;
+  if (suelto) return junto(ahora);
+  // Lo que se escribió en la hoja va completo dentro del texto.
+  if (antes.quien && antes.detalle && d.includes(junto(antes))) return ultima(d, junto(antes), junto(ahora));
+  if (antes.detalle === ahora.detalle) return d;
+  if (antes.detalle && d.includes(antes.detalle)) return ultima(d, ahora.detalle ? antes.detalle : d.includes(` · ${antes.detalle}`) ? ` · ${antes.detalle}` : antes.detalle, ahora.detalle).trim();
+  const base = d.replace(/ · 💬 .*$/, "");
+  return ahora.detalle ? `${base} · 💬 ${ahora.detalle}` : base;
+}
+
+// Lo que nació con el movimiento y repite su texto (la cuenta, la entrega del fomento, la hoja de vida, Transporte).
+const CON_TEXTO: Array<[string, string]> = [["accounts_payable", "description"], ["accounts_receivable", "description"], ["fomento_entregas", "concepto"], ["equipment_maintenance", "description"],
+  ["campo_cxp", "concepto"], ["campo_mantenimientos", "detalle"], ["campo_movimientos", "concepto"], ["farmer_advances", "concept"]];
+
+/** 📅 «Se hizo el»: el día del trabajo en la hoja de vida de la máquina (planta o Transporte). */
+export async function cambiarFechaDeTrabajo(client: PoolClient, movimientos: string[], fecha: string): Promise<void> {
+  await client.query(
+    `UPDATE equipment_maintenance em SET fecha_trabajo = $2 FROM cash_movements m
+      WHERE m.id = ANY($1::uuid[]) AND (em.cash_movement_id = m.id OR (m.reference_type = 'equipment_maintenance' AND em.id = m.reference_id))`, [movimientos, fecha]
+  );
+  await client.query(
+    "UPDATE campo_mantenimientos mt SET fecha = $2 FROM cash_movements m WHERE m.id = ANY($1::uuid[]) AND m.reference_type = 'campo_cxp' AND mt.cxp_id = m.reference_id", [movimientos, fecha]
+  );
+}
+
+type Pedido = {
+  clave: string; accionistaId: string | null; quien?: string; detalle?: string; monto?: number; fecha?: string; fecha_trabajo?: string; hoy: string;
+  /** Pantallas de antes del 2026-12-17: mandaban solo el detalle. */
+  descripcion?: string;
+};
 type Caja = { id: string; status: string; abierta: string };
 
 async function cajaDe(client: PoolClient, cajaId: string, accionistaId: string | null): Promise<Caja> {
@@ -45,6 +87,7 @@ async function movimientosDe(client: PoolClient, ids: string[]) {
   const rows = (await client.query(
     `WITH base AS (SELECT id, reference_id FROM cash_movements WHERE id = ANY($1::uuid[]))
      SELECT m.id, m.reference_type, m.es_fondo, m.por_cuenta_de, m.description, m.amount::float AS amount,
+            (SELECT k.nombre FROM cash_categories k WHERE k.codigo = COALESCE(m.categoria_por_cuenta, m.category)) AS categoria,
             ((m.created_at AT TIME ZONE 'America/Guayaquil')::date)::text AS dia,
             EXISTS (SELECT 1 FROM cash_movement_cuentas c WHERE c.cash_movement_id = m.id) AS ligado
        FROM cash_movements m
@@ -54,23 +97,25 @@ async function movimientosDe(client: PoolClient, ids: string[]) {
       ORDER BY m.created_at, m.id
       FOR UPDATE OF m`,
     [ids]
-  )).rows as Array<MovEditable & { description: string | null; amount: number; dia: string }>;
+  )).rows as Array<MovEditable & { description: string | null; categoria: string | null; amount: number; dia: string }>;
   return rows;
 }
 
+const leido = (d: string | null, categoria: string | null): Texto => { const [quien, detalle] = quienYQue(d, categoria); return { quien, detalle }; };
 const fechaTxt = (f: string) => f.split("-").reverse().join("/");
 const dinero = (n: number) => `$${n.toFixed(2)}`;
 
 export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
   const [tipo, id] = [o.clave.slice(0, 1), o.clave.slice(2)];
   if (!/^[0-9a-f-]{36}$/i.test(id) || (tipo !== "r" && tipo !== "m")) throw new ApiError(400, "Ese renglón no se puede corregir.");
-  const descripcion = o.descripcion?.trim().replace(/\s+/g, " ");
-  if (descripcion !== undefined && descripcion.length < 2) throw new ApiError(400, "Escribe la descripción.");
+  const pulir = (x: string | undefined) => x?.trim().replace(/\s+/g, " ");
+  const quien = pulir(o.quien), detalle = pulir(o.detalle ?? o.descripcion);
+  if (o.fecha_trabajo && o.fecha_trabajo > o.hoy) throw new ApiError(400, "El trabajo no puede tener fecha futura.");
 
-  let cajaId: string; let renglon: { id: string; detalle: string; monto: number; fecha: string } | null = null; let movIds: string[];
+  let cajaId: string; let renglon: { id: string; quien: string; detalle: string; monto: number; fecha: string } | null = null; let movIds: string[];
   if (tipo === "r") {
     const r = (await client.query(
-      `SELECT id, cash_register_id, detalle, monto::float AS monto, fecha::text AS fecha, anulado_at FROM caja_renglones
+      `SELECT id, cash_register_id, quien, detalle, monto::float AS monto, fecha::text AS fecha, anulado_at FROM caja_renglones
         WHERE id = $1 AND accionista_id = $2 FOR UPDATE`,
       [id, o.accionistaId]
     )).rows[0];
@@ -91,8 +136,11 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
   // Los «salió del banco» / «lo pagó el socio» que acompañan al renglón van con él; para el valor cuentan como otro registro.
   const principal = renglon ? movs : movs.filter((m) => movIds.includes(m.id) || m.reference_type === TRASPASO);
 
+  const texto: Texto = renglon ? { quien: renglon.quien, detalle: renglon.detalle } : leido(principal[0]?.description ?? null, principal[0]?.categoria ?? null);
+  const textoNuevo: Texto = { quien: quien ?? texto.quien, detalle: detalle ?? texto.detalle };
+  if (junto(textoNuevo).length < 2) throw new ApiError(400, "Escribe quién o qué se hizo.");
   const antes = {
-    descripcion: renglon ? renglon.detalle : (principal[0]?.description ?? ""),
+    ...texto,
     monto: renglon ? renglon.monto : (principal[0]?.amount ?? 0),
     fecha: renglon ? renglon.fecha : (principal[0]?.dia ?? o.hoy)
   };
@@ -100,29 +148,42 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
   const fecha = o.fecha ?? antes.fecha;
   const cambiaMonto = Math.abs(monto - antes.monto) >= 0.005;
   const cambiaFecha = fecha !== antes.fecha;
-  const cambiaDescr = descripcion !== undefined && descripcion !== antes.descripcion;
-  if (!cambiaMonto && !cambiaFecha && !cambiaDescr) throw new ApiError(400, "No cambiaste nada.");
+  const cambiaTexto = textoNuevo.quien !== texto.quien || textoNuevo.detalle !== texto.detalle;
+  if (!cambiaMonto && !cambiaFecha && !cambiaTexto && !o.fecha_trabajo) throw new ApiError(400, "No cambiaste nada.");
 
   if (cambiaMonto) {
     const motivo = porQueNoCambiaValor(principal, caja.status === "OPEN");
     if (motivo) throw new ApiError(409, motivo);
   }
 
-  if (cambiaDescr) {
-    if (renglon) {
-      await client.query("UPDATE caja_renglones SET detalle = $2 WHERE id = $1", [renglon.id, descripcion]);
-      // En el movimiento el detalle va dentro de un texto más largo: se cambia solo esa parte.
-      if (antes.descripcion) {
-        await client.query("UPDATE cash_movements SET description = replace(description, $2, $3) WHERE id = ANY($1::uuid[])",
-          [movs.map((m) => m.id), antes.descripcion, descripcion]);
+  if (cambiaTexto) {
+    if (renglon) await client.query("UPDATE caja_renglones SET quien = $2, detalle = $3 WHERE id = $1", [renglon.id, textoNuevo.quien, textoNuevo.detalle]);
+    let cambio = !!renglon;
+    for (const m of renglon ? movs : principal) {
+      const nuevo = textoCorregido(m.description, texto, textoNuevo, !m.reference_type || m.reference_type === TRASPASO);
+      if (nuevo === (m.description ?? "")) continue;
+      cambio = true;
+      await client.query("UPDATE cash_movements SET description = $2 WHERE id = $1", [m.id, nuevo.slice(0, 500)]);
+    }
+    if (!cambio) throw new ApiError(409, "Ese nombre viene de la cuenta o de la persona: cámbialo en «¿De quién?» para que pase a la correcta.");
+    const viejo = texto.detalle.length >= 4 ? texto.detalle : "";
+    if (viejo && textoNuevo.detalle) {
+      for (const [tabla, columna] of CON_TEXTO) {
+        await client.query(
+          `UPDATE ${tabla} x SET ${columna} = replace(x.${columna}, $2, $3)
+            WHERE position($2 in x.${columna}) > 0 AND x.created_at IN (SELECT created_at FROM cash_movements WHERE id = ANY($1::uuid[]))`,
+          [movs.map((m) => m.id), viejo, textoNuevo.detalle]
+        );
       }
-    } else {
-      await client.query("UPDATE cash_movements SET description = $2 WHERE id = ANY($1::uuid[])", [principal.map((m) => m.id), descripcion]);
     }
   }
   if (cambiaMonto) {
     await client.query("UPDATE cash_movements SET amount = $2 WHERE id = ANY($1::uuid[])", [principal.map((m) => m.id), monto]);
     if (renglon) await client.query("UPDATE caja_renglones SET monto = $2 WHERE id = $1", [renglon.id, monto]);
+  }
+  if (o.fecha_trabajo) {
+    if (renglon) await client.query("UPDATE caja_renglones SET datos = datos || jsonb_build_object('fecha_trabajo', $2::text) WHERE id = $1", [renglon.id, o.fecha_trabajo]);
+    await cambiarFechaDeTrabajo(client, movs.map((m) => m.id), o.fecha_trabajo);
   }
   // 📅 Toda la operación pasa a ese día: la caja, y lo que dejó en Nómina, Fomentos, Cuentas, Transporte o la otra caja.
   const dia = !cambiaFecha ? null : renglon
@@ -131,7 +192,8 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
 
   const partes: string[] = [];
   if (dia) partes.push(`fecha ${fechaTxt(antes.fecha)} → ${fechaTxt(fecha)}${dia.otras_cajas.length ? ` (también en la caja de ${dia.otras_cajas.join(", ")})` : ""}`);
-  if (cambiaDescr) partes.push(`«${antes.descripcion}» → «${descripcion}»`);
+  if (cambiaTexto) partes.push(`«${junto(texto)}» → «${junto(textoNuevo)}»`);
   if (cambiaMonto) partes.push(`valor ${dinero(antes.monto)} → ${dinero(monto)}`);
-  return { antes, ahora: { descripcion: descripcion ?? antes.descripcion, monto, fecha }, resumen: partes.join(" · ") };
+  if (o.fecha_trabajo) partes.push(`el trabajo se hizo el ${fechaTxt(o.fecha_trabajo)}`);
+  return { antes, ahora: { ...textoNuevo, monto, fecha }, resumen: partes.join(" · ") };
 }

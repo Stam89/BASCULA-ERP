@@ -142,7 +142,7 @@ export async function leerFila(client: PoolClient, clave: string, accionistaId: 
 }
 
 /** Los dos movimientos «Parte por transferencia de la venta detalle» (💵 → 🏦) de la misma operación. */
-async function parteAlBanco(client: PoolClient, cajaId: string, hora: string): Promise<{ id: string; monto: number } | null> {
+export async function parteAlBanco(client: PoolClient, cajaId: string, hora: string): Promise<{ id: string; monto: number } | null> {
   return (await client.query(
     `SELECT id, amount::float AS monto FROM cash_movements WHERE cash_register_id = $1 AND created_at = $2::timestamptz AND reference_type = 'traspaso_interno' AND movement = 'EXPENSE'
         AND description LIKE 'Parte por transferencia de la venta detalle%' AND reversal_of IS NULL AND reversed_at IS NULL LIMIT 1`, [cajaId, hora]

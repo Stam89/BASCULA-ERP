@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
@@ -8,14 +8,14 @@ import { requirePermiso, type AuthenticatedRequest } from "../../auth/require-au
 import { round2 } from "../../utils/rice-formulas.js";
 import { hoyEc } from "../../utils/fechas.js";
 import { REF_PAGADO_CON_BANCO } from "../../services/pagado-con-banco.js";
-import { editarFilaDeLaHoja } from "../../services/editar-caja-dia.js";
+import { cambiarFechaDeTrabajo, editarFilaDeLaHoja } from "../../services/editar-caja-dia.js";
 import { cajaDeLaHoja, cuentaLinea, leerDia, type CajaHoja } from "../../services/caja-dia.js";
-import { anularMovimientoDeCaja, listarPorPagar } from "./cash.js";
+import { anularMovimientoDeCaja, ensureCashColumns } from "./cash.js";
 import { anularSinGaveta, anularVentaSinCaja, renglonDeLaCaja } from "./caja-dia-anular.js";
-import { listarPorCobrar } from "./receivable.js";
+import { leerContexto, limpio } from "./caja-dia-contexto.js";
+import { abrirCorreccion } from "./caja-dia-corregir.js";
 import { comprobantesCaja, guardarArchivoComprobante, insertarComprobantes } from "../../services/comprobantes-caja.js";
-import { SELECT_FOMENTO, accionistasVisibles } from "./fomentos.js";
-import { procesarSemana } from "./nomina-semanal.js";
+import { accionistasVisibles } from "./fomentos.js";
 import { ensureLaborTables } from "./labor.js";
 
 // 📒 Caja del día: leer y cuidar la hoja (services/caja-dia.ts). Guardar un renglón lo hace el flujo que le toca (fomento,
@@ -23,7 +23,6 @@ import { ensureLaborTables } from "./labor.js";
 export const cajaDiaRouter = Router();
 
 const FECHA = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const limpio = (x: string) => x.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^a-z0-9ñ]+/g, " ").trim();
 const acc = (req: unknown) => (req as AuthenticatedRequest).accionistaId ?? null;
 
 function diaDeLaHoja(caja: CajaHoja, fecha: string | undefined): string {
@@ -40,96 +39,25 @@ cajaDiaRouter.get("/:cajaId", asyncRoute(async (req, res) => {
   res.json(await leerDia(pool, caja, diaDeLaHoja(caja, q.fecha)));
 }));
 
-// ── Lo que hace falta para entender lo que escribe la cajera ────────────────
-type Cuenta = { id: string; saldo: number; que: string; fecha: string };
-type Persona = { nombre: string; accionista_id: string; socio: string; tipo: string; farmer_id: string | null; saldo: number; cuentas: Cuenta[] };
-function agrupar(filas: Array<{ nombre: string; accionista_id: string; socio: string; tipo: string; farmer_id: string | null; cuenta: Cuenta }>): Persona[] {
-  const m = new Map<string, Persona>();
-  for (const f of filas) {
-    const k = `${f.accionista_id}|${f.tipo}|${limpio(f.nombre)}`;
-    const p = m.get(k) ?? { nombre: f.nombre, accionista_id: f.accionista_id, socio: f.socio, tipo: f.tipo, farmer_id: f.farmer_id, saldo: 0, cuentas: [] };
-    p.cuentas.push(f.cuenta);
-    p.saldo = round2(p.saldo + f.cuenta.saldo);
-    p.farmer_id = p.farmer_id ?? f.farmer_id;
-    m.set(k, p);
-  }
-  return [...m.values()].map((p) => ({ ...p, cuentas: p.cuentas.sort((a, b) => (a.fecha < b.fecha ? -1 : 1)) }));
-}
+// ── Lo que hace falta para entender lo que escribe la cajera (caja-dia-contexto.ts) ──
+const visiblesDe = async (caja: CajaHoja, req: Request): Promise<string[]> =>
+  (caja.es_matriz ? [...new Set([caja.accionista_id, ...(await accionistasVisibles(req))])] : [caja.accionista_id]);
 
 cajaDiaRouter.get("/:cajaId/contexto", asyncRoute(async (req, res) => {
   const q = z.object({ fecha: FECHA.optional() }).parse(req.query);
   const caja = await cajaDeLaHoja(pool, String(req.params.cajaId), acc(req));
-  const fecha = diaDeLaHoja(caja, q.fecha);
-  const visibles = caja.es_matriz ? [...new Set([caja.accionista_id, ...(await accionistasVisibles(req))])] : [caja.accionista_id];
-  const socios = (await pool.query(
-    "SELECT id, name, tipo FROM accionistas WHERE id = ANY($1::uuid[]) AND is_active = true AND tipo IN ('MATRIZ', 'SOCIO') ORDER BY (id <> $2), name", [visibles, caja.accionista_id]
-  )).rows as Array<{ id: string; name: string; tipo: string }>;
+  if (caja.es_matriz) await ensureLaborTables();
+  res.json(await leerContexto({ caja, fecha: diaDeLaHoja(caja, q.fecha), visibles: await visiblesDe(caja, req) }));
+}));
 
-  const cobros: Persona[] = [];
-  const pagos: Persona[] = [];
-  for (const s of socios) {
-    const cxc = (await listarPorCobrar(pool, s.id)) as Array<Record<string, unknown>>;
-    cobros.push(...agrupar(cxc.filter((x) => !x.entre_socios && x.reference_type !== "campo_cxp" && !x.por_confirmar && x.customer_name).map((x) => ({
-      nombre: String(x.customer_name).trim(), accionista_id: s.id, socio: s.name, tipo: "cliente", farmer_id: (x.farmer_id as string | null) ?? null,
-      cuenta: { id: String(x.id), saldo: round2(Number(x.balance)), que: String(x.description ?? "").slice(0, 90), fecha: new Date(x.created_at as string).toISOString().slice(0, 10) }
-    }))));
-    const cxp = (await listarPorPagar(pool, s.id)) as Array<Record<string, unknown>>;
-    pagos.push(...agrupar(cxp.filter((x) => Number(x.balance) > 0.005 && (!x.entre_socios || x.reference_type === "campo_servicio")).map((x) => ({
-      nombre: String(x.farmer_name ?? "").trim(), accionista_id: s.id, socio: s.name,
-      tipo: x.reference_type === "campo_servicio" ? "transporte" : x.farmer_id ? "agricultor" : "proveedor", farmer_id: (x.farmer_id as string | null) ?? null,
-      cuenta: { id: String(x.id), saldo: round2(Number(x.balance)), que: String(x.detalle_humano ?? x.description ?? "").slice(0, 90), fecha: new Date(x.created_at as string).toISOString().slice(0, 10) }
-    }))));
-  }
-
-  const fomentos = (await pool.query(
-    `SELECT x.id, x.farmer_name AS nombre, x.farmer_id, x.accionista_id, a.name AS socio, x.status, x.deuda_total::float AS deuda, x.cuadras::float AS cuadras, x.monto_limite::float AS limite
-       FROM (${SELECT_FOMENTO} WHERE f.accionista_id = ANY($1::uuid[]) AND f.status IN ('ACTIVOS', 'APROBADOS') AND f.liquidado_at IS NULL) x
-       JOIN accionistas a ON a.id = x.accionista_id ORDER BY x.farmer_name`,
-    [visibles]
-  )).rows;
-  const agricultores = (await pool.query(
-    `SELECT f.id, f.full_name AS nombre, COALESCE(array_agg(DISTINCT a.alias_nombre) FILTER (WHERE a.alias_nombre IS NOT NULL), '{}') AS alias
-       FROM farmers f LEFT JOIN agricultor_alias a ON a.agricultor_id = f.id WHERE f.is_active GROUP BY f.id ORDER BY f.full_name`
-  )).rows;
-  const apodos = (await pool.query("SELECT tipo, apodo, nombre FROM caja_apodos ORDER BY veces DESC LIMIT 500")).rows;
-
-  let trabajadores: unknown[] = [], nomina: unknown[] = [], maquinas: unknown[] = [], transporte: unknown[] = [], operadores: unknown[] = [];
-  if (caja.es_matriz) {
-    await ensureLaborTables();
-    trabajadores = (await pool.query(
-      `SELECT 'planta' AS grupo, worker_role AS rol, worker_name AS nombre FROM worker_payments WHERE work_date > CURRENT_DATE - 120 GROUP BY 2, 3
-       UNION SELECT 'cuadrilla', 'CUADRILLA', worker_name FROM cuadrilla_entries WHERE work_date > CURRENT_DATE - 120 AND worker_name !~* '^(s[-/ ]?n|cuadrilla)$' GROUP BY 3
-       UNION SELECT 'sueldo', COALESCE(cargo, 'SUELDO'), worker_name FROM admin_staff WHERE is_active`
-    )).rows;
-    const semana = await inTransaction((client) => procesarSemana(client, { hasta: fecha, cashRegisterId: "", userId: null, matrizId: caja.accionista_id }, false));
-    nomina = semana.personas.map((p) => ({ grupo: p.grupo, rol: p.rol, nombre: p.nombre, neto: p.neto, clave: p.clave }));
-    maquinas = (await pool.query(
-      `SELECT c.id, c.area, c.nombre AS section,
-              COALESCE((SELECT json_agg(u) FROM (
-                SELECT COALESCE(em.fecha_trabajo, (em.created_at AT TIME ZONE 'America/Guayaquil')::date)::text AS f, left(em.description, 90) AS t, em.amount::float AS v
-                  FROM equipment_maintenance em
-                 WHERE em.area = c.area AND em.section = c.nombre AND COALESCE(em.status, '') <> 'ANULADO'
-                 ORDER BY 1 DESC LIMIT 12) u), '[]'::json) AS ultimos
-         FROM maintenance_categories c WHERE c.kind = 'SECTION' AND c.activo ORDER BY c.area, c.nombre`
-    )).rows;
-  }
-  // 🚜 Transporte también en la caja de un socio (dueño 2026-12-08): Transporte le queda debiendo a quien pagó.
-  transporte = (await pool.query(
-    `SELECT a.id, a.nombre, a.tipo,
-            COALESCE((SELECT json_agg(u) FROM (
-              SELECT m.fecha::text AS f, left(m.detalle, 90) AS t, COALESCE(m.costo, 0)::float AS v FROM campo_mantenimientos m
-               WHERE m.activo_id = a.id AND m.anulado_at IS NULL ORDER BY m.fecha DESC LIMIT 12) u), '[]'::json) AS ultimos
-       FROM campo_activos a WHERE a.activo ORDER BY a.nombre`
-  )).rows;
-  operadores = (await pool.query("SELECT nombre FROM campo_operadores WHERE activo ORDER BY nombre")).rows.map((x) => x.nombre);
-  // Lo que más se repite en el último mes: un toque lo deja escrito.
-  const frecuentes = (await pool.query(
-    `SELECT bloque, quien, detalle, count(*)::int AS veces, (array_agg(monto::float ORDER BY created_at DESC))[1] AS ultimo
-       FROM caja_renglones WHERE cash_register_id = $1 AND anulado_at IS NULL AND created_at > now() - interval '45 days'
-      GROUP BY 1, 2, 3 HAVING count(*) >= 2 ORDER BY count(*) DESC LIMIT 24`,
-    [caja.id]
-  )).rows;
-  res.json({ fecha, socios, cobros, pagos, fomentos, agricultores, apodos, trabajadores, nomina, maquinas, transporte, operadores, frecuentes });
+// ✏️ Abrir una fila (de cualquiera de las dos hojas) con todo lo que se le puede corregir. No guarda nada.
+cajaDiaRouter.get("/:cajaId/corregir/:clave", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const clave = z.string().regex(/^[rmv]:[0-9a-f-]{36}$/i).parse(req.params.clave);
+  const caja = await cajaDeLaHoja(pool, String(req.params.cajaId), acc(req));
+  // Antes de la transacción: crear tablas adentro se traba con lo que ella misma tiene bloqueado.
+  await ensureLaborTables();
+  await ensureCashColumns();
+  res.json(await abrirCorreccion(req as AuthenticatedRequest, { cajaId: caja.id, clave, accionistaId: acc(req), visibles: await visiblesDe(caja, req) }));
 }));
 
 // ── Conteo de la gaveta («13*20»): queda anotado, no mueve el saldo ─────────
@@ -178,17 +106,8 @@ cajaDiaRouter.patch("/renglones/:id", asyncRoute(async (req, res) => {
   await inTransaction(async (client) => {
     const r = await renglonDeLaCaja(client, String(req.params.id), acc(req));
     await client.query("UPDATE caja_renglones SET datos = datos || jsonb_build_object('fecha_trabajo', $2::text) WHERE id = $1", [r.id, body.fecha_trabajo]);
-    await client.query(
-      `UPDATE equipment_maintenance em SET fecha_trabajo = $2
-         FROM cash_movements m
-        WHERE m.renglon_id = $1 AND (em.cash_movement_id = m.id OR (m.reference_type = 'equipment_maintenance' AND em.id = m.reference_id))`,
-      [r.id, body.fecha_trabajo]
-    );
-    await client.query(
-      `UPDATE campo_mantenimientos mt SET fecha = $2 FROM cash_movements m
-        WHERE m.renglon_id = $1 AND m.reference_type = 'campo_cxp' AND mt.cxp_id = m.reference_id`,
-      [r.id, body.fecha_trabajo]
-    );
+    const movs = (await client.query("SELECT id FROM cash_movements WHERE renglon_id = $1", [r.id])).rows.map((x) => x.id as string);
+    await cambiarFechaDeTrabajo(client, movs, body.fecha_trabajo);
   });
   res.json({ ok: true });
 }));
@@ -198,6 +117,9 @@ cajaDiaRouter.post("/filas/editar", requirePermiso("ANULAR"), asyncRoute(async (
   const body = z.object({
     clave: z.string().regex(/^[rm]:[0-9a-f-]{36}$/i),
     descripcion: z.string().trim().min(2).max(300).optional(),
+    quien: z.string().trim().max(160).optional(),
+    detalle: z.string().trim().max(300).optional(),
+    fecha_trabajo: FECHA.optional(),
     monto: z.number().positive().max(100000000).optional(),
     fecha: FECHA.optional()
   }).parse(req.body);

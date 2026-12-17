@@ -73,7 +73,7 @@ import { armarTiles } from "./inicio/tiles";
 import type { Destino as DestinoAsistente } from "./asistente/pasos";
 import { AccesoRemoto } from "./components/AccesoRemoto";
 import { CambiarClaveModal } from "./components/CambiarClave";
-import { CorregirIngreso, type ACorregir } from "./components/CorregirIngreso";
+import { CorregirFila } from "./components/CorregirFila";
 import { EliminarFomentosModal } from "./components/EliminarFomentos";
 import { HoyPanel, type TareaHoy } from "./components/HoyPanel";
 import { destinoDeHallazgo, type HallazgoBase } from "./components/integridadDestino";
@@ -3239,7 +3239,7 @@ export function App() {
   // 🌱📝 Ventas detalle de esta caja sin plata (a cuenta, fiadas, las cobró el dueño): se ven en la hoja sin mover el saldo.
   const [ventasSinCaja, setVentasSinCaja] = useState<VentaSinCaja[]>([]);
   // ✏️ Ingreso de la hoja que se está corrigiendo (cliente, detalle o monto) sin anularlo.
-  const [corregirIngreso, setCorregirIngreso] = useState<ACorregir | null>(null);
+  const [corregirFila, setCorregirFila] = useState<string | null>(null);
   const [subcategoriasGastos, setSubcategoriasGastos] = useState<string[]>([]);
   // Subcategorías CON su categoría: el buscador de «Nuevo movimiento» sugiere «Llantas montacarga → Montacarga».
   const [subcatsConCategoria, setSubcatsConCategoria] = useState<Array<{ nombre: string; categoria: string | null }>>([]);
@@ -22660,6 +22660,7 @@ Motivo (obligatorio):`, ""));
                         && (esSocioH ? (c.aplicable_a === "SOCIO" || c.aplicable_a === "AMBOS" || (c.codigo === "COMPRA_SACOS" && manejaSacosPropios))
                           : (c.aplicable_a === "MATRIZ" || c.aplicable_a === "AMBOS")));
                       const duenoCaja = accionistas.find((a) => a.id === activeAccionistaId);
+                      const categoriasDelDia = categoriasHoja.filter((c) => !["REPUESTOS", "MANTENIMIENTO_EQUIPO", CATEGORIA_MATERIALES, "COMPRA_ACTIVO_FIJO", "RETIRO_BANCO", "FALTANTE_CAJA", "SOBRANTE_CAJA", "GASTO_POR_SOCIO", "GASTO_DE_TRANSPORTE", "PRESTAMO_TERCERO", "DEVOLUCION_FOMENTO", "VENTA_DETALLE", "VENTA_MAYOR"].includes(c.codigo) && !esCategoriaSacos(c.codigo));
                       if (cajaDelDia && dashboard.current_cash_register && duenoCaja) return (
                         <CajaDia
                           version={recargasSolas}
@@ -22667,8 +22668,9 @@ Motivo (obligatorio):`, ""));
                           matriz={{ id: duenoCaja.id, nombre: duenoCaja.name }}
                           productos={productosVentaDetalle()}
                           bodegaId={finishedWarehouse?.id ?? null}
-                          categorias={categoriasHoja.filter((c) => !["REPUESTOS", "MANTENIMIENTO_EQUIPO", CATEGORIA_MATERIALES, "COMPRA_ACTIVO_FIJO", "RETIRO_BANCO", "FALTANTE_CAJA", "SOBRANTE_CAJA", "GASTO_POR_SOCIO", "GASTO_DE_TRANSPORTE", "PRESTAMO_TERCERO", "DEVOLUCION_FOMENTO", "VENTA_DETALLE", "VENTA_MAYOR"].includes(c.codigo) && !esCategoriaSacos(c.codigo))}
+                          categorias={categoriasDelDia}
                           reglas={reglasHoja} memoria={memoriaHoja}
+                          personas={personasVentaDetalle} otrasCajas={accionistas.filter((a) => a.id !== activeAccionistaId && !/TRANSPORTE/i.test(a.name)).map((a) => ({ id: a.id, name: a.name }))}
                           puedeEditar={canEdit("Caja")} puedeAnular={canAnular}
                           onCambio={async () => { const id = dashboard.current_cash_register?.id; if (id) await refreshCaja(id); setPorAsignarKey((k) => k + 1); await Promise.all([refreshReceivables(), cargarCreditosTransporte()]).catch(() => undefined); }}
                           onNomina={() => { setCajaSubTab("nomina"); loadSemana().catch(() => undefined); }}
@@ -22732,7 +22734,7 @@ Motivo (obligatorio):`, ""));
                             id: v.id, amount: v.amount, balance: 0, status: "CONFIRMED", created_at: v.created_at,
                             description: `Venta detalle ${v.productos ?? ""} · ${v.cliente ?? "—"}`,
                             sinCaja: notaVentaSinCaja(v),
-                            corregible: v.a_cuenta === "FIADO" || v.a_cuenta === "DUENO"
+                            corregible: true
                           }))]}
                           verOtros
                           origenExterno={origenExternoCaja}
@@ -22766,18 +22768,19 @@ Motivo (obligatorio):`, ""));
                           onRepetir={(m) => repetirMovimientoCaja(m as CashMovement)}
                           onLiquidarFondo={(m) => { setLiquidarFondo({ mov: m as CashMovement, gasto_real: "", description: "", repuestos: [], repAbierto: false }); if (esMatrizActiva) cargarRepCatalogo(); }}
                           onGastoReal={(m) => setLiquidarFondo({ mov: m as CashMovement, gasto_real: "", description: "", repuestos: [], repAbierto: false, corregir: true })}
-                          onCorregirMov={(m) => setCorregirIngreso({ tipo: "mov", mov: m })}
-                          onCorregirVenta={(id) => { const v = ventasSinCaja.find((x) => x.id === id); if (v) setCorregirIngreso({ tipo: "venta", venta: v }); }}
+                          onCorregirMov={(m) => setCorregirFila(`m:${m.id}`)}
+                          onCorregirVenta={(id) => setCorregirFila(`v:${id}`)}
                         />
-                        {corregirIngreso && (
-                          <CorregirIngreso
-                            item={corregirIngreso}
+                        {corregirFila && dashboard.current_cash_register && duenoCaja && (
+                          <CorregirFila
+                            clave={corregirFila}
+                            cajaId={dashboard.current_cash_register.id}
+                            datos={{ matriz: { id: duenoCaja.id, nombre: duenoCaja.name }, productos: productosVentaDetalle(), bodegaId: finishedWarehouse?.id ?? null, categorias: categoriasDelDia, reglas: reglasHoja, memoria: memoriaHoja }}
                             personas={personasVentaDetalle}
-                            cajaMixta={dashboard.current_cash_register?.tipo === "MIXTO"}
                             otrasCajas={accionistas.filter((a) => a.id !== activeAccionistaId && !/TRANSPORTE/i.test(a.name)).map((a) => ({ id: a.id, name: a.name }))}
-                            onCerrar={() => setCorregirIngreso(null)}
+                            onCerrar={() => setCorregirFila(null)}
                             onListo={async (mensaje, tipo) => {
-                              setCorregirIngreso(null);
+                              setCorregirFila(null);
                               addToast(mensaje, tipo);
                               const id = dashboard.current_cash_register?.id;
                               if (id) await refreshCaja(id).catch(() => undefined);

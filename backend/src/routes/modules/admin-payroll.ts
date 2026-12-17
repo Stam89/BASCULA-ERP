@@ -231,8 +231,12 @@ adminPayrollRouter.get("/pending", asyncRoute(async (req, res) => {
 // le toca a cada uno en el mes de `fecha`, quincena primero y luego fin de mes, aunque el corte no haya llegado.
 adminPayrollRouter.get("/por-pagar", asyncRoute(async (req, res) => {
   const { fecha } = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.query);
+  res.json(await sueldosPorPagar(pool, accId(req), fecha));
+}));
+
+export async function sueldosPorPagar(db: Pick<PoolClient, "query">, accionistaId: string | null | undefined, fecha: string) {
   const ym = fecha.slice(0, 7);
-  const r = await pool.query<{ id: string; nombre: string; cargo: string; periodo: string; monto: number; pagado: boolean }>(
+  const r = await db.query<{ id: string; nombre: string; cargo: string; periodo: string; monto: number; pagado: boolean }>(
     `SELECT s.id, s.worker_name AS nombre, s.cargo, c.periodo, c.monto::float AS monto,
             EXISTS (SELECT 1 FROM admin_salary_payments pp
                      WHERE pp.staff_id = s.id AND pp.anulado_at IS NULL
@@ -244,12 +248,12 @@ adminPayrollRouter.get("/por-pagar", asyncRoute(async (req, res) => {
        ) AS c(orden, periodo, monto, desde, hasta)
       WHERE s.accionista_id = $1 AND s.is_active AND s.periodicidad <> 'SEMANAL' AND c.monto > 0
       ORDER BY s.worker_name, c.orden`,
-    [accId(req), ym]
+    [accionistaId, ym]
   );
   const porPersona = new Map<string, (typeof r.rows)[number]>();
   for (const x of r.rows) { const ya = porPersona.get(x.id); if (!ya || ya.pagado) porPersona.set(x.id, x); }
-  res.json([...porPersona.values()]);
-}));
+  return [...porPersona.values()];
+}
 
 /** Lunes (AAAA-MM-DD) de la semana de `iso`: el período de un sueldo semanal es «Semana <lunes>». Lógica pura. */
 export function lunesDeSemana(iso: string): string {

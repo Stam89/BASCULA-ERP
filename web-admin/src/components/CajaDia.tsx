@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { apiGet, apiPatch, apiPost, apiPut } from "../api";
 import { money } from "../format";
 import { confirmar, pedirTexto } from "./Dialogo";
-import { buscarRegla, categoriaPorPalabras, type ProductoHoja, type ReglaCaja } from "./cajaHojaLeer";
-import { cuenta, leer, norm, type Bloque, type CuentaLeida, type DeudorLeido, type Lectura } from "./cajaDiaLeer";
+import type { ProductoHoja, ReglaCaja } from "./cajaHojaLeer";
+import { cuenta, leer, norm, type Bloque, type Lectura } from "./cajaDiaLeer";
 import { leerComprobante } from "../utils/comprobante";
-import { SOLO_MATRIZ, guardarRenglon, resolver, type ApoyoDia, type Borrador, type ContextoDia, type Flujo, type Pago, type Plan } from "./cajaDiaGuardar";
+import { SOLO_MATRIZ, guardarRenglon, resolver, type ApoyoDia, type Borrador, type ContextoDia, type Flujo, type Plan } from "./cajaDiaGuardar";
+import { FLUJOS, PlanCampos, armarApoyo, corta, uuid } from "./cajaDiaComun";
+import { CorregirFila } from "./CorregirFila";
+import type { PersonaVentaDetalle } from "./VentaDetalleCard";
 import "./cajaDia.css";
 
 // 📒 CAJA DEL DÍA (pedido del dueño 2026-11-23): la hoja de un día como su Excel. Tres bloques (ingresos, egresos de la piladora,
@@ -44,43 +47,23 @@ const BLOQUES: Array<{ b: Bloque; titulo: string; sub: string; que: string }> = 
 const CORTO: Record<Tipo, string> = { INGRESO: "⬇ Ingreso", EGRESO: "⬆ Egreso piladora", TRANSPORTE: "🚜 Egreso transporte", TRASLADO: "🔄 Traslado" };
 const MARCA: Record<Bloque, string> = { INGRESO: "⬇", EGRESO: "⬆", TRANSPORTE: "🚜" };
 const CLAVE_VISTA = "bascula-erp:caja-dia-vista";
-const FLUJOS: Record<Bloque, Array<[Flujo, string]>> = {
-  INGRESO: [["venta", "🛒 Venta al detalle"], ["cobro", "📥 Cobro de una cuenta"], ["fomento_dev", "🌾 Devuelve fomento"], ["banco", "🏦 Retiro del banco"], ["otro", "Otro ingreso"]],
-  EGRESO: [["fomento", "🌾 Fomento"], ["agricultor", "🌾 Arroz a un agricultor"], ["pago", "📤 Pago de una cuenta"], ["sueldo", "💼 Sueldo / quincena"], ["nomina", "🗓️ Nómina pendiente"], ["maquina", "🔧 Máquina o repuesto"],
-    ["socio", "🤝 Gasto de un socio"], ["fondo", "⏳ Fondo a rendir"], ["banco", "🏦 Depósito al banco"], ["otro", "🧾 Otro gasto"]],
-  TRANSPORTE: [["transporte", "🚜 Gasto de Transporte"], ["operador", "👷 Anticipo a un operador"]]
-};
 const ICONO: Record<string, string> = { venta: "🛒 venta", cobro: "📥 cobro", fomento: "🌾 fomento", fomento_dev: "🌾 devuelve fomento", banco: "🔄 traslado", agricultor: "🌾 arroz", pago: "📤 pago", nomina: "🗓️ nómina", sueldo: "💼 sueldo",
   maquina: "🔧 máquina", transporte: "🚜 transporte", operador: "👷 operador", socio: "🤝 socio", fondo: "⏳ fondo", arqueo: "🧮 arqueo", prestamo: "💸 préstamo", anulacion: "↩ anulación" };
-const CAT_TRANSPORTE: Array<[string, string]> = [["DIESEL", "Diésel"], ["GASOLINA", "Gasolina"], ["VIATICOS", "Viáticos"], ["REPARACION_MANT", "Reparación / repuesto"], ["MATRICULACION", "Matriculación"], ["OTROS", "Otros"]];
 // fiado y dueno: ventas detalle hechas en otra pantalla (Caja › Venta detalle) que no movieron la gaveta.
 const FUERA: Record<string, string> = { banco: "🏦 por el banco", credito: "📝 a crédito", socio: "🤝 lo pagó un socio", cuenta: "📝 a cuenta",
   fiado: "📝 fiado", dueno: "💵 la plata la recibió el dueño en su caja", confirmar: "⏳ por confirmar en Por Cobrar" };
 const vacio = (): Borrador => ({ q: "", d: "", m: "", pago: "" });
 const larga = (f: string) => { const t = new Date(`${f}T12:00:00`).toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long" }); return t.charAt(0).toUpperCase() + t.slice(1); };
-const corta = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
 const mover = (f: string, n: number) => { const d = new Date(`${f}T12:00:00`); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
-// getRandomValues: randomUUID no existe entrando por http://IP:4000.
-const uuid = () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(""); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
 
-/** Elegir escribiendo: al coincidir con una opción queda elegida. */
-function Elegir({ id, valor, opciones, placeholder, onElegir }: { id: string; valor: string; opciones: Array<{ v: string; t: string }>; placeholder: string; onElegir: (v: string) => void }) {
-  const actual = opciones.find((o) => o.v === valor)?.t ?? "";
-  const [txt, setTxt] = useState(actual);
-  useEffect(() => { setTxt(actual); }, [actual]);
-  return <>
-    <input className="cjd-elegir" list={id} value={txt} placeholder={placeholder} aria-label={placeholder}
-      onChange={(e) => { setTxt(e.target.value); const o = opciones.find((x) => norm(x.t) === norm(e.target.value)); if (o) onElegir(o.v); else if (valor) onElegir(""); }} />
-    <datalist id={id}>{opciones.map((o) => <option key={o.v} value={o.t} />)}</datalist>
-  </>;
-}
-
-export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categorias, reglas, memoria, puedeEditar, puedeAnular, onCambio, onNomina, onPersonal, onFormulario, avisar }: {
+export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categorias, reglas, memoria, personas, otrasCajas, puedeEditar, puedeAnular, onCambio, onNomina, onPersonal, onFormulario, avisar }: {
   /** Sube cuando otro equipo guardó algo: se vuelve a leer el día. */
   version: number; cajaId: string; matriz: { id: string; nombre: string };
   productos: ProductoHoja[]; bodegaId: string | null;
   categorias: Array<{ codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" }>;
   reglas: ReglaCaja[]; memoria: Array<{ concepto: string; category: string }>;
+  /** Directorio de clientes de venta detalle y las cajas de los otros socios (✏️ Corregir una venta). */
+  personas: PersonaVentaDetalle[]; otrasCajas: Array<{ id: string; name: string }>;
   puedeEditar: boolean; puedeAnular: boolean;
   onCambio: () => Promise<unknown>; onNomina: () => void; onPersonal: () => void; onFormulario: () => void;
   avisar: (m: string, t: "success" | "error" | "warn") => void;
@@ -106,7 +89,8 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
   const [busca, setBusca] = useState("");
   const [ver, setVer] = useState<"" | Bloque>("");
   const [nuevos, setNuevos] = useState<Set<string>>(new Set());
-  const [editando, setEditando] = useState<{ f: Fila; d: string; m: string; fecha: string; busy: boolean } | null>(null);
+  // ✏️ Corregir con la clave: la ventana con todo lo que se puede corregir (dueño 2026-12-17).
+  const [editando, setEditando] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement | null>(null);
 
   const cargar = useCallback(async (f: string) => {
@@ -122,30 +106,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
 
   const apoyo = useMemo<ApoyoDia | null>(() => {
     if (!ctx || !dia) return null;
-    const apodosDe = (tipo: string, nombre: string) => ctx.apodos.filter((a) => a.tipo === tipo && norm(a.nombre) === norm(nombre)).map((a) => a.apodo);
-    const precios: Record<string, number> = {};
-    const porClave = new Map<string, ProductoHoja>();
-    for (const p of productos) {
-      const l = norm(p.label);
-      const k = /0[.,]11/.test(l) ? "0.11" : l.includes("3/4") ? "3/4" : ["fino", "polvillo", "corriente", "oso", "conejo", "flor", "lira", "envejecido"].find((w) => l.includes(w))?.toUpperCase();
-      if (k && !porClave.has(k)) { porClave.set(k, p); precios[k] = p.precioLibra; }
-    }
-    return {
-      ctx, caja: dia.caja, matriz, bodegaId, categorias, productoPorClave: porClave,
-      lector: {
-        precios, trabajadores: [...new Set(ctx.trabajadores.flatMap((t) => norm(t.nombre).split(" ").slice(0, 1)))].filter((x) => x.length >= 4),
-        fomentos: ctx.fomentos.map((f) => ({ ...f, alias: apodosDe("fomento", f.nombre) })),
-        cobros: ctx.cobros.map((p) => ({ ...p, alias: apodosDe("cobro", p.nombre) })) as DeudorLeido[],
-        agricultores: ctx.agricultores.map((a) => ({ ...a, alias: [...a.alias, ...apodosDe("agricultor", a.nombre)] }))
-      },
-      categoriaDe: (q, d, porDefecto) => {
-        const txt = [q, d].filter(Boolean).join(" · ");
-        const codigos = new Set(categorias.map((c) => c.codigo));
-        const val = (x?: string | null) => (x && codigos.has(x) ? x : null);
-        const mem = (x: string) => val(memoria.find((m) => norm(m.concepto) === norm(x))?.category);
-        return val(buscarRegla(txt, reglas, "ambas")) ?? mem(txt) ?? val(porDefecto) ?? val(buscarRegla(txt, reglas, "quien")) ?? val(buscarRegla(txt, reglas, "palabra")) ?? val(categoriaPorPalabras(txt, codigos));
-      }
-    };
+    return armarApoyo(ctx, dia.caja, { matriz, productos, bodegaId, categorias, reglas, memoria });
   }, [ctx, dia, productos, bodegaId, categorias, reglas, memoria, matriz]);
 
   const planes = useMemo(() => {
@@ -250,25 +211,6 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
     setFecha(f);
   };
 
-  // ✏️ Corregir con la clave (dueño 2026-12-08): descripción siempre; valor y fecha solo en lo suelto o un traslado.
-  const guardarEdicion = async () => {
-    if (!editando || !dia) return;
-    const { f } = editando;
-    const monto = Number(editando.m.replace(",", "."));
-    if (!(monto > 0)) { avisar("Escribe un valor mayor a cero.", "error"); return; }
-    const cuerpo: Record<string, unknown> = { clave: f.k };
-    if (editando.d.trim() !== f.detalle.trim()) cuerpo.descripcion = editando.d.trim();
-    if (Math.abs(monto - f.monto) >= 0.005) cuerpo.monto = monto;
-    if (editando.fecha !== dia.fecha) cuerpo.fecha = editando.fecha;
-    if (Object.keys(cuerpo).length === 1) { setEditando(null); return; }
-    setEditando({ ...editando, busy: true });
-    try {
-      const out = await apiPost<{ resumen: string }>("/cash/dia/filas/editar", cuerpo);
-      avisar(`✏️ Corregido: ${out.resumen}`, "success"); setEditando(null);
-      await cargar(dia.fecha); await onCambio();
-    } catch (e) { avisar(e instanceof Error ? e.message : "No se pudo corregir", "error"); setEditando((x) => x && { ...x, busy: false }); }
-  };
-
   const anular = async (f: Fila) => {
     const motivo = await pedirTexto({ titulo: `Anular ${[f.quien, f.detalle].filter(Boolean).join(" · ")} (${money(f.monto)})`, mensaje: "Se deshace todo lo que hizo este renglón. Escribe el motivo.", confirmar: "Anular", tono: "peligro", minimo: 3 });
     if (motivo === null || !dia) return;
@@ -341,56 +283,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
                 {plan.flujo === "pregunta" && <option value="pregunta">❓ ¿Qué es?</option>}
                 {flujosDe.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
               </select>}
-              {plan.pide.includes("persona") && <Elegir id={`cjd-p-${bl}`} valor={plan.personaId ?? ""} placeholder="¿De quién?" opciones={plan.personas} onElegir={(v) => poner(bl, { personaId: v || "-", cuentaIds: undefined, socioId: undefined })} />}
-              {plan.pide.includes("cuenta") && (
-                <select aria-label="¿Cuál cuenta?" value={(b.cuentaIds ?? []).join(",")} onChange={(e) => poner(bl, { cuentaIds: e.target.value ? e.target.value.split(",") : undefined })}>
-                  <option value="">Todas ({money(plan.cuentas.reduce((s: number, x: CuentaLeida) => s + x.saldo, 0))}), la más vieja primero</option>
-                  {plan.cuentas.map((x) => <option key={x.id} value={x.id}>{money(x.saldo)} · {corta(x.fecha)} · {x.que}</option>)}
-                </select>
-              )}
-              {plan.pide.includes("socio") && (
-                <select aria-label="¿De qué socio?" value={plan.socioId ?? ""} onChange={(e) => poner(bl, { socioId: e.target.value || undefined })}>
-                  <option value="">¿De qué socio?</option>{ctx.socios.filter((s) => plan.flujo !== "socio" || s.id !== matriz.id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              )}
-              {plan.pide.includes("maquina") && <Elegir id={`cjd-m-${bl}`} valor={plan.maquinaId ?? ""} placeholder="¿De qué máquina?" opciones={ctx.maquinas.map((m) => ({ v: m.id, t: `${m.area} · ${m.section}` }))} onElegir={(v) => poner(bl, { maquinaId: v || "-" })} />}
-              {plan.pide.includes("clase") && (
-                <select aria-label="Tipo de trabajo" value={plan.clase ?? ""} onChange={(e) => poner(bl, { clase: e.target.value })}>
-                  <option value="REPARACION">Reparación</option><option value="REPUESTO">Repuesto</option><option value="MATERIAL">Material</option>
-                </select>
-              )}
-              {plan.pide.includes("activo") && (
-                <select aria-label="¿Cuál máquina de Transporte?" value={plan.activoId ?? ""} onChange={(e) => poner(bl, { activoId: e.target.value || "-" })}>
-                  <option value="">Transporte general</option>{ctx.transporte.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
-                </select>
-              )}
-              {plan.pide.includes("catTransporte") && (
-                <select aria-label="Categoría de Transporte" value={plan.catTransporte} onChange={(e) => poner(bl, { catTransporte: e.target.value })}>{CAT_TRANSPORTE.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
-              )}
-              {plan.pide.includes("operador") && (
-                <select aria-label="¿Cuál operador?" value={plan.operador ?? ""} onChange={(e) => poner(bl, { operador: e.target.value || undefined })}>
-                  <option value="">¿Cuál operador?</option>{ctx.operadores.map((o) => <option key={o} value={o}>{o}</option>)}
-                </select>
-              )}
-              {plan.pide.includes("categoria") && (
-                <select aria-label="Categoría" value={plan.categoria ?? ""} onChange={(e) => poner(bl, { categoria: e.target.value || undefined })}>
-                  <option value="">Elige la categoría</option>{categorias.filter((c) => c.tipo === (ingreso ? "INGRESO" : "EGRESO")).map((c) => <option key={c.codigo} value={c.codigo}>{c.nombre}</option>)}
-                </select>
-              )}
-              {plan.pide.includes("fecha") && <label className="cjd-hizo">📅 se hizo el <input type="date" max={dia.hoy} value={b.fechaTrabajo ?? dia.fecha} onChange={(e) => poner(bl, { fechaTrabajo: e.target.value })} /></label>}
-              {(() => {
-                // El 🏦 lo da el selector de arriba; aquí quedan fiado, a crédito y «lo pagó un socio».
-                const otras = plan.pagos.filter((p) => p.v !== "BANCO" && p.v !== "");
-                if (!otras.length) return null;
-                return (
-                  <select aria-label="¿Cómo se pagó?" value={plan.pago === "BANCO" ? "" : plan.pago} onChange={(e) => poner(bl, { pago: e.target.value as Pago })}>
-                    <option value="">{b.medio === "BANCO" ? "🏦 Se pagó por el banco" : "💵 Se pagó con la gaveta"}</option>
-                    {otras.map((p) => <option key={p.v} value={p.v}>{p.t}</option>)}
-                  </select>
-                );
-              })()}
-              {plan.confirmar && <button type="button" className="cjd-btn" onClick={() => poner(bl, { flujo: plan.flujo })}>{plan.confirmar}</button>}
-              {plan.sugerido != null && <button type="button" className="cjd-link" onClick={() => poner(bl, { m: String(plan.sugerido) })}>usar {money(plan.sugerido)}</button>}
+              <PlanCampos id={bl} plan={plan} b={b} poner={(x) => poner(bl, x)} apoyo={apoyo} hoy={dia.hoy} fecha={dia.fecha} />
               {(plan.flujo === "nomina" || plan.flujo === "sueldo") && <button type="button" className="cjd-link" onClick={onNomina}>abrir Nómina</button>}
               {plan.sinFicha && <button type="button" className="cjd-link" onClick={onPersonal}>➕ agregarlo al personal</button>}
               {plan.formulario && <button type="button" className="cjd-link" onClick={onFormulario}>abrir el formulario</button>}
@@ -433,7 +326,7 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
       </span>
     );
   };
-  const botonEditar = (f: Fila) => puedeAnular && !f.anulado && f.flujo !== "anulacion" && /^[rm]:/.test(f.k) && <button type="button" aria-label={`Corregir ${f.quien} ${f.detalle}`} title="✏️ Corregir fecha, descripción o valor" onClick={() => setEditando({ f, d: f.detalle, m: String(f.monto), fecha: dia.fecha, busy: false })}>✏️</button>;
+  const botonEditar = (f: Fila) => puedeAnular && !f.anulado && f.flujo !== "anulacion" && <button type="button" aria-label={`Corregir ${f.quien} ${f.detalle}`} title="✏️ Corregir: fecha, quién, qué es, valor, cómo se pagó…" onClick={() => setEditando(f.k)}>✏️</button>;
   // 📎 Foto de la nota de venta o factura de un egreso ya guardado (dueño 2026-12-11), opcional.
   const botonNota = (f: Fila) => {
     if (f.bloque === "INGRESO" || f.anulado || f.traslado || !/^[rm]:/.test(f.k)) return null;
@@ -539,19 +432,8 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
   return (
     <div className="cjd">
       {editando && (
-        <div className="cjd-edit-fondo" role="dialog" aria-label="Corregir renglón" onKeyDown={(e) => { if (e.key === "Escape") setEditando(null); }}>
-          <div className="cjd-edit">
-            <h4>✏️ Corregir {editando.f.quien ? `· ${editando.f.quien}` : ""}</h4>
-            <label>Fecha <input type="date" min={dia.caja.abierta} max={dia.hoy} value={editando.fecha} onChange={(e) => setEditando({ ...editando, fecha: e.target.value })} /></label>
-            <label>Descripción <input value={editando.d} autoFocus onChange={(e) => setEditando({ ...editando, d: e.target.value })} /></label>
-            <label>Valor <input inputMode="decimal" value={editando.m} onChange={(e) => setEditando({ ...editando, m: e.target.value })} /></label>
-            <small>El valor y la fecha solo cambian en lo escrito suelto o un 🔄 traslado, con la caja abierta; los saldos se recalculan solos y queda anotado en la bitácora.</small>
-            <div className="cjd-edit-bot">
-              <button type="button" onClick={() => setEditando(null)}>Cancelar</button>
-              <button type="button" className="ok" disabled={editando.busy || !editando.fecha} onClick={() => { void guardarEdicion(); }}>{editando.busy ? "Guardando…" : "Guardar"}</button>
-            </div>
-          </div>
-        </div>
+        <CorregirFila clave={editando} cajaId={cajaId} datos={{ matriz, productos, bodegaId, categorias, reglas, memoria }} personas={personas} otrasCajas={otrasCajas}
+          onCerrar={() => setEditando(null)} onListo={async (m, t) => { setEditando(null); avisar(m, t); await cargar(dia.fecha); await onCambio().catch(() => undefined); }} />
       )}
       <datalist id="cjd-quienes">{quienes.map((x) => <option key={x} value={x} />)}</datalist>
       <div className="cjd-dia">
