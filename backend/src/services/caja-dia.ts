@@ -11,6 +11,8 @@ import { comprobantesCaja } from "./comprobantes-caja.js";
 
 type Db = { query: PoolClient["query"] };
 export type Bloque = "INGRESO" | "EGRESO" | "TRANSPORTE";
+/** Motivo con que ✏️ Corregir deshace la fila vieja: en la hoja se ve solo la nueva (la vieja queda en la bitácora). */
+export const MOTIVO_CORREGIDO = "✏️ Corregido en la hoja";
 /** fiado y dueno solo los usan las ventas detalle hechas en otra pantalla (un renglón escrito aquí usa los demás). */
 export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta" | "fiado" | "dueno" | "confirmar";
 
@@ -264,7 +266,7 @@ export function armarFilas(fecha: string, movs: Mov[], renglones: RenglonFila[],
     });
   }
   const porRegistro =(a: FilaDia, b: FilaDia) => a.registro - b.registro || (a.hora < b.hora ? -1 : a.hora > b.hora ? 1 : 0);
-  return { filas: filas.sort(porRegistro), anulados: anulados.sort(porRegistro) };
+  return { filas: filas.sort(porRegistro), anulados: anulados.filter((f) => f.anulado_motivo !== MOTIVO_CORREGIDO).sort(porRegistro) };
 }
 
 /** Ventas detalle de este día anotadas en esta caja que no movieron la gaveta (las mismas que ve la hoja de la sesión en

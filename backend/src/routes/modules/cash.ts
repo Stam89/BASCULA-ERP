@@ -312,7 +312,7 @@ cashRouter.delete("/categories/:id", requireAdmin, asyncRoute(async (req, res) =
 // Columnas para la anulación de movimientos (contra-asiento). Migración
 // automática en instalaciones existentes.
 let cashColsReady: Promise<void> | null = null;
-function ensureCashColumns(): Promise<void> {
+export function ensureCashColumns(): Promise<void> {
   if (!cashColsReady) {
     cashColsReady = (async () => {
       await pool.query(`ALTER TABLE cash_movements ADD COLUMN IF NOT EXISTS reversal_of UUID`);
@@ -847,6 +847,35 @@ export async function quitarDeFomento(client: PoolClient, m: { reference_type: s
   await client.query(`DELETE FROM ${tabla} WHERE id = $1`, [fila.id]);
 }
 
+/** Cancela un anticipo a un agricultor y devuelve lo que había pagado de sus cuentas. Si ya se descontó en una liquidación, no se deja. */
+export async function cancelarAnticipoAgricultor(client: PoolClient, advanceId: string): Promise<void> {
+  const adv = (await client.query("SELECT id, status FROM farmer_advances WHERE id = $1 FOR UPDATE", [advanceId])).rows[0];
+  if (adv && adv.status !== "CANCELLED") {
+    const apps = (await client.query(
+      "SELECT id, liquidation_id, payable_id, amount_applied::float AS monto FROM advance_applications WHERE advance_id = $1", [adv.id]
+    )).rows as Array<{ id: string; liquidation_id: string | null; payable_id: string | null; monto: number }>;
+    if (apps.some((a) => !a.payable_id)) {
+      throw new ApiError(409, "Este anticipo ya se descontó en una liquidación: anula primero esa liquidación.");
+    }
+    for (const a of apps) {
+      await client.query(
+        `UPDATE accounts_payable SET balance = LEAST(amount, balance + $2),
+                status = CASE WHEN LEAST(amount, balance + $2) >= amount - 0.005 THEN 'CONFIRMED'::document_status ELSE 'PARTIAL'::document_status END
+          WHERE id = $1`,
+        [a.payable_id, a.monto]
+      );
+      if (a.liquidation_id) {
+        await client.query(
+          "UPDATE liquidations SET advances_discount = GREATEST(0, advances_discount - $2), net_amount = net_amount + $2 WHERE id = $1",
+          [a.liquidation_id, a.monto]
+        );
+      }
+      await client.query("DELETE FROM advance_applications WHERE id = $1", [a.id]);
+    }
+    await client.query("UPDATE farmer_advances SET status = 'CANCELLED', balance = 0 WHERE id = $1", [adv.id]);
+  }
+}
+
 /**
  * Anula un movimiento de caja y deshace lo que hizo (cuenta, venta, anticipo, fomento, hoja de vida…). Va DENTRO de una
  * transacción. `mismoDia`: el contra-asiento queda en el día del original (Caja del día), no en el de hoy.
@@ -968,31 +997,7 @@ export async function anularMovimientoDeCaja(
   // debía, esa deuda (y el neto de su liquidación) vuelve. Si ya se descontó en una liquidación, no se deja (2026-10-28:
   // antes el dinero volvía a la caja pero el anticipo seguía pendiente y se le descontaba igual).
   if (m.reference_type === "farmer_advances" && m.reference_id) {
-    const adv = (await client.query("SELECT id, status FROM farmer_advances WHERE id = $1 FOR UPDATE", [m.reference_id])).rows[0];
-    if (adv && adv.status !== "CANCELLED") {
-      const apps = (await client.query(
-        "SELECT id, liquidation_id, payable_id, amount_applied::float AS monto FROM advance_applications WHERE advance_id = $1", [adv.id]
-      )).rows as Array<{ id: string; liquidation_id: string | null; payable_id: string | null; monto: number }>;
-      if (apps.some((a) => !a.payable_id)) {
-        throw new ApiError(409, "Este anticipo ya se descontó en una liquidación: anula primero esa liquidación.");
-      }
-      for (const a of apps) {
-        await client.query(
-          `UPDATE accounts_payable SET balance = LEAST(amount, balance + $2),
-                  status = CASE WHEN LEAST(amount, balance + $2) >= amount - 0.005 THEN 'CONFIRMED'::document_status ELSE 'PARTIAL'::document_status END
-            WHERE id = $1`,
-          [a.payable_id, a.monto]
-        );
-        if (a.liquidation_id) {
-          await client.query(
-            "UPDATE liquidations SET advances_discount = GREATEST(0, advances_discount - $2), net_amount = net_amount + $2 WHERE id = $1",
-            [a.liquidation_id, a.monto]
-          );
-        }
-        await client.query("DELETE FROM advance_applications WHERE id = $1", [a.id]);
-      }
-      await client.query("UPDATE farmer_advances SET status = 'CANCELLED', balance = 0 WHERE id = $1", [adv.id]);
-    }
+    await cancelarAnticipoAgricultor(client, String(m.reference_id));
   }
   // 🌾 Entrega o devolución de fomento: sale también de la cuenta del agricultor (2026-11-23: antes el dinero volvía a la
   // caja y el fomento seguía cargado).

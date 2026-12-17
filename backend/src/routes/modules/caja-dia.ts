@@ -1,7 +1,5 @@
 import { Router } from "express";
-import { revertCuadrillaDespachoVentaEntry } from "./cuadrilla.js";
 import { z } from "zod";
-import type { PoolClient } from "pg";
 import { pool } from "../../db/pool.js";
 import { inTransaction } from "../../db/transaction.js";
 import { asyncRoute } from "../../http/async-route.js";
@@ -12,7 +10,8 @@ import { hoyEc } from "../../utils/fechas.js";
 import { REF_PAGADO_CON_BANCO } from "../../services/pagado-con-banco.js";
 import { editarFilaDeLaHoja } from "../../services/editar-caja-dia.js";
 import { cajaDeLaHoja, cuentaLinea, leerDia, type CajaHoja } from "../../services/caja-dia.js";
-import { anularGastoACredito, anularMovimientoDeCaja, listarPorPagar, quitarDeFomento } from "./cash.js";
+import { anularMovimientoDeCaja, listarPorPagar } from "./cash.js";
+import { anularSinGaveta, anularVentaSinCaja, renglonDeLaCaja } from "./caja-dia-anular.js";
 import { listarPorCobrar } from "./receivable.js";
 import { comprobantesCaja, guardarArchivoComprobante, insertarComprobantes } from "../../services/comprobantes-caja.js";
 import { SELECT_FOMENTO, accionistasVisibles } from "./fomentos.js";
@@ -159,17 +158,6 @@ cajaDiaRouter.put("/:cajaId/conteo", asyncRoute(async (req, res) => {
 }));
 
 // ── Renglones ────────────────────────────────────────────────────────────────
-type Renglon = { id: string; cash_register_id: string; accionista_id: string; fecha: string; quien: string; detalle: string; monto: number; datos: Record<string, unknown> | null; anulado_at: Date | null; reportar: string | null; reportado_at: Date | null };
-async function renglonDeLaCaja(client: PoolClient, id: string, accionistaId: string | null): Promise<Renglon> {
-  const r = (await client.query(
-    `SELECT r.id, r.cash_register_id, r.accionista_id, r.fecha::text AS fecha, r.quien, r.detalle, r.monto::float AS monto, r.datos, r.anulado_at, r.reportar, r.reportado_at
-       FROM caja_renglones r WHERE r.id = $1 AND r.accionista_id = $2 FOR UPDATE`,
-    [id, accionistaId]
-  )).rows[0] as Renglon | undefined;
-  if (!r) throw new ApiError(404, "Ese renglón no existe o es de otra caja. Refresca la hoja.");
-  return r;
-}
-
 cajaDiaRouter.post("/renglones/:id/reportado", asyncRoute(async (req, res) => {
   const body = z.object({ nota: z.string().trim().max(200).optional() }).parse(req.body ?? {});
   const out = await inTransaction(async (client) => {
@@ -275,38 +263,6 @@ cajaDiaRouter.post("/renglones/:id/anular", requirePermiso("ANULAR"), asyncRoute
   });
   res.json(out);
 }));
-
-async function anularSinGaveta(client: PoolClient, r: Renglon, motivo: string): Promise<void> {
-  const refs = (Array.isArray(r.datos?.refs) ? r.datos.refs : []) as Array<{ t: string; id: string }>;
-  const de = (t: string) => refs.filter((x) => x.t === t).map((x) => x.id);
-  const credito = de("accounts_payable");
-  for (const id of credito) {
-    const ap = (await client.query("SELECT reference_type FROM accounts_payable WHERE id = $1", [id])).rows[0];
-    if (ap?.reference_type === "gasto_credito") await anularGastoACredito(client, { id, accionistaId: r.accionista_id, reason: motivo });
-    else if (ap) throw new ApiError(409, "Ese renglón dejó una cuenta por pagar: anúlala en Cuentas.");
-  }
-  const porAsignar = de("por_asignar");
-  if (porAsignar.length) {
-    const n = await client.query("UPDATE ventas_detalle_por_asignar SET anulado_at = now() WHERE id = ANY($1::uuid[]) AND asignado_at IS NULL AND anulado_at IS NULL AND cash_movement_id IS NULL RETURNING fomento_entrega_id", [porAsignar]);
-    if (n.rowCount !== porAsignar.length) throw new ApiError(409, "Esa venta ya se asignó a su dueño: se anula en Ventas.");
-    // 🌱 Las cargadas al fomento: se quita la entrega.
-    const entregas = n.rows.map((x: { fomento_entrega_id: string | null }) => x.fomento_entrega_id).filter(Boolean);
-    if (entregas.length) await client.query("DELETE FROM fomento_entregas WHERE id = ANY($1::uuid[])", [entregas]);
-  }
-  for (const id of de("fomento_entregas")) await quitarDeFomento(client, { reference_type: "fomento_entregas", reference_id: id });
-  for (const id of de("sales")) await anularVentaSinCaja(client, id, motivo);
-  if (!refs.length) throw new ApiError(409, "Ese renglón no dejó nada en la caja: se anula en el módulo donde quedó (Transporte o Cuentas).");
-}
-
-/** Anula una venta que no movió ninguna caja (fiada o ⏳ por confirmar): su cuenta, su salida de inventario y su estibada. */
-async function anularVentaSinCaja(client: PoolClient, id: string, motivo: string): Promise<void> {
-  const cxc = (await client.query("SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' FOR UPDATE", [id])).rows;
-  if (cxc.some((x) => x.balance < x.amount - 0.005)) throw new ApiError(409, "Esa venta ya tiene cobros confirmados: anula primero esos cobros en Caja.");
-  await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0, por_confirmar = NULL, description = description || $2 WHERE sale_id = $1 AND status <> 'CANCELLED'", [id, ` · ANULADO: ${motivo}`]);
-  await client.query("DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT'", [id]);
-  await client.query("UPDATE sales SET sale_status = 'CANCELLED' WHERE id = $1", [id]);
-  await revertCuadrillaDespachoVentaEntry(client, String(id)); // estibada de la venta detalle
-}
 
 // 🗑️ Anular una venta detalle que no movió la caja (⏳ por confirmar o fiada) desde la hoja o desde «Ventas por confirmar»
 // (pedido del dueño 2026-12-08: ahora ninguna venta entra a la gaveta, así que ya no se anula anulando su ingreso).

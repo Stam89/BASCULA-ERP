@@ -132,7 +132,7 @@ export function auditMiddleware(req: Request, res: Response, next: NextFunction)
 
     const label = RESOURCE_LABELS[segment] || segment;
     const verb = method === "POST" ? "Creó" : method === "PUT" ? "Actualizó" : method === "DELETE" ? "Eliminó" : "Modificó";
-    const summary = denegado ? `Sin permiso · ${label}` : (typeof res.locals.auditResumen === "string" && res.locals.auditResumen) || `${verb} · ${label}`;
+    const summary = denegado ? `Sin permiso · ${label}` : (typeof res.locals.auditCorreccion === "string" && res.locals.auditCorreccion) || (typeof res.locals.auditResumen === "string" && res.locals.auditResumen) || `${verb} · ${label}`;
     const action = denegado ? "DENEGADO" : method === "POST" ? "CREAR" : method === "PUT" ? "ACTUALIZAR" : method === "DELETE" ? "ELIMINAR" : "MODIFICAR";
     const recordId = capturedId && UUID_RE.test(capturedId) ? capturedId : null;
 

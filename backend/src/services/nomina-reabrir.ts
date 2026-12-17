@@ -3,6 +3,46 @@ import { ApiError } from "../http/error-handler.js";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+const REGISTRO = { worker_payments: "worker_payments", cuadrilla_entries: "cuadrilla_entries" } as const;
+export type FilaNomina = { id: string; rol: string; nombre: string; origen: string | null };
+
+/** De los registros pagados a la misma hora, los que pagó ESTE egreso según su texto («Pago semana estibador TINTON»,
+ *  «Pago cuadrilla AMILTON», «Pago bajada de carro · …»). null = el texto no dice de quién es. Lógica pura. */
+export function losDeEstePago(descripcion: string | null, filas: FilaNomina[]): FilaNomina[] | null {
+  const d = (descripcion ?? "").trim().toUpperCase();
+  const es = (texto: string) => { const t = texto.trim().toUpperCase(); return d === t || d.startsWith(`${t} · `); };
+  if (d.startsWith("PAGO BAJADA DE CARRO")) return filas.filter((f) => f.origen === "BASCULA");
+  const suyas = filas.filter((f) => f.origen !== "BASCULA" && (es(`Pago semana ${f.rol} ${f.nombre}`) || es(`Pago ${f.rol} ${f.nombre}`) || es(`Pago cuadrilla ${f.nombre}`)));
+  return suyas.length ? suyas : null;
+}
+
+/**
+ * Los registros de Nómina (planta o cuadrilla) que pagó un egreso. Con «Pagar la semana» todos cobran en la MISMA
+ * operación (misma hora y misma caja): hasta el 2026-12-17 anular el pago de UNA persona devolvía a pendiente a TODAS.
+ */
+export async function pagadosPor(client: PoolClient, movimientoId: string, tabla: keyof typeof REGISTRO): Promise<FilaNomina[]> {
+  const m = (await client.query(
+    `SELECT cm.description, cm.reference_id,
+            (SELECT count(*)::int FROM cash_movements x WHERE x.cash_register_id = cm.cash_register_id AND x.created_at = cm.created_at
+                AND x.reference_type = cm.reference_type AND x.reference_id IS NULL AND x.reversal_of IS NULL) AS juntos
+       FROM cash_movements cm WHERE cm.id = $1`, [movimientoId]
+  )).rows[0] as { description: string | null; reference_id: string | null; juntos: number } | undefined;
+  if (!m) return [];
+  const filas = (await client.query(
+    tabla === "worker_payments"
+      ? `SELECT wp.id, wp.worker_role AS rol, wp.worker_name AS nombre, NULL AS origen FROM worker_payments wp, cash_movements cm
+          WHERE cm.id = $1 AND wp.status = 'PAID'
+            AND (wp.id = cm.reference_id OR (cm.reference_id IS NULL AND wp.cash_register_id = cm.cash_register_id AND wp.paid_at = cm.created_at))`
+      : `SELECT ce.id, 'CUADRILLA' AS rol, ce.worker_name AS nombre, ce.origen FROM cuadrilla_entries ce, cash_movements cm
+          WHERE cm.id = $1 AND ce.cash_register_id = cm.cash_register_id AND ce.paid_at = cm.created_at`,
+    [movimientoId]
+  )).rows as FilaNomina[];
+  if (m.reference_id || m.juntos <= 1 || !filas.length) return filas;
+  const suyas = losDeEstePago(m.description, filas);
+  if (!suyas) throw new ApiError(409, "Ese pago se hizo junto con los de otras personas y su texto ya no dice de quién es: escribe otra vez el nombre en la descripción (✏️ Corregir) y vuelve a intentarlo.");
+  return suyas;
+}
+
 /**
  * Anular desde Caja un pago de NÓMINA lo deja otra vez PENDIENTE en Nómina.
  *
@@ -30,14 +70,11 @@ export async function reabrirPagoNomina(
   const ref = String(m.reference_type ?? "");
 
   if (ref === "worker_payments") {
+    const suyos = await pagadosPor(client, m.id, "worker_payments");
     const filas = await client.query(
-      `UPDATE worker_payments wp SET status = 'PENDING', paid_at = NULL, cash_register_id = NULL
-         FROM cash_movements cm
-        WHERE cm.id = $1 AND wp.status = 'PAID'
-          AND (wp.id = cm.reference_id
-               OR (cm.reference_id IS NULL AND wp.cash_register_id = cm.cash_register_id AND wp.paid_at = cm.created_at))
-        RETURNING wp.worker_role, wp.worker_name`,
-      [m.id]
+      `UPDATE worker_payments SET status = 'PENDING', paid_at = NULL, cash_register_id = NULL
+        WHERE id = ANY($1::uuid[]) RETURNING worker_role, worker_name`,
+      [suyos.map((x) => x.id)]
     );
     if (!filas.rowCount) return null;
     const roles = filas.rows.map((f: { worker_role: string }) => f.worker_role);
@@ -72,12 +109,11 @@ export async function reabrirPagoNomina(
         return tambien.rowCount ? `${msg} y ${tambien.rowCount} estibada${tambien.rowCount === 1 ? "" : "s"} de venta vuelve${tambien.rowCount === 1 ? "" : "n"} a pendiente` : msg;
       }
     }
+    const suyos = await pagadosPor(client, m.id, "cuadrilla_entries");
     const filas = await client.query(
-      `UPDATE cuadrilla_entries ce SET paid_at = NULL, cash_register_id = NULL
-         FROM cash_movements cm
-        WHERE cm.id = $1 AND ce.cash_register_id = cm.cash_register_id AND ce.paid_at = cm.created_at
-        RETURNING ce.worker_name, ce.origen, ce.subtotal::float AS subtotal`,
-      [m.id]
+      `UPDATE cuadrilla_entries SET paid_at = NULL, cash_register_id = NULL
+        WHERE id = ANY($1::uuid[]) RETURNING worker_name, origen, subtotal::float AS subtotal`,
+      [suyos.map((x) => x.id)]
     );
     if (!filas.rowCount) return null;
     const rows = filas.rows as Array<{ worker_name: string; origen: string | null; subtotal: number }>;

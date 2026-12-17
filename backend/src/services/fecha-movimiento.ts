@@ -44,7 +44,13 @@ const nuevoDia = (col: string) => `(($2::date + (${col} AT TIME ZONE '${TZ}')::t
 
 /** Pasa a `fecha` (misma hora de Ecuador) todo lo que guardó exactamente esa hora. `hora` va en texto: un Date de
  *  JavaScript pierde los microsegundos y ya no sería la misma. Devuelve cuántas filas cambió. */
-async function moverLoDeEsaHora(client: PoolClient, hora: string, fecha: string): Promise<number> {
+const moverLoDeEsaHora = (client: PoolClient, hora: string, fecha: string) => mover(client, hora, fecha, nuevoDia, "$2::date");
+
+/** ✏️ Igual, pero a una hora exacta: lo corregido queda en el lugar (día y hora) de lo que reemplaza. */
+export const moverAEsaHora = (client: PoolClient, hora: string, destino: string) =>
+  mover(client, hora, destino, () => "$2::timestamptz", `($2::timestamptz AT TIME ZONE '${TZ}')::date`);
+
+async function mover(client: PoolClient, hora: string, valor: string, nuevo: (col: string) => string, dia: string): Promise<number> {
   const existentes = new Set((await client.query(
     `SELECT table_name || '.' || column_name AS k FROM information_schema.columns
       WHERE table_schema = 'public' AND column_name = ANY($1::text[])`,
@@ -54,14 +60,16 @@ async function moverLoDeEsaHora(client: PoolClient, hora: string, fecha: string)
   for (const t of TABLAS) {
     if (!existentes.has(`${t}.created_at`)) continue;
     const conFecha = CON_FECHA.has(t) && existentes.has(`${t}.fecha`);
+    // En la hoja de vida de Transporte `fecha` es «📅 se hizo el»: si era otro día que el del pago, se respeta.
+    const suDia = t === "campo_mantenimientos" ? `CASE WHEN fecha = (created_at AT TIME ZONE '${TZ}')::date THEN ${dia} ELSE fecha END` : dia;
     const r = await client.query(
-      `UPDATE ${t} SET ${conFecha ? "fecha = $2::date, " : ""}created_at = ${nuevoDia("created_at")} WHERE created_at = $1::timestamptz`,
-      [hora, fecha]
+      `UPDATE ${t} SET ${conFecha ? `fecha = ${suDia}, ` : ""}created_at = ${nuevo("created_at")} WHERE created_at = $1::timestamptz`,
+      [hora, valor]
     );
     filas += r.rowCount ?? 0;
   }
   for (const [t, col] of OTRAS) {
-    if (existentes.has(`${t}.${col}`)) await client.query(`UPDATE ${t} SET ${col} = ${nuevoDia(col)} WHERE ${col} = $1::timestamptz`, [hora, fecha]);
+    if (existentes.has(`${t}.${col}`)) await client.query(`UPDATE ${t} SET ${col} = ${nuevo(col)} WHERE ${col} = $1::timestamptz`, [hora, valor]);
   }
   return filas;
 }

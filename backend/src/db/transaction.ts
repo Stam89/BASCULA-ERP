@@ -25,3 +25,16 @@ export async function inTransaction<T>(work: (client: PoolClient) => Promise<T>)
     client.release();
   }
 }
+
+/** Prueba algo y SIEMPRE lo deshace: nada queda guardado. Lo usa ✏️ Corregir para saber cómo estarían las cuentas, la
+ *  nómina o el fomento si esa fila no existiera, y si se puede rehacer. */
+export async function simular<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    return await work(client);
+  } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+  }
+}
