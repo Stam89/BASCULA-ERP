@@ -14,7 +14,7 @@ import "./cajaDia.css";
 //   · solo el texto o la fecha → se cambian en la misma fila;
 //   · lo demás → el servidor deshace la fila vieja y escribe la nueva en su mismo lugar, todo junto (o no cambia nada).
 
-type Abierta = {
+export type Abierta = {
   fila: { clave: string; bloque: Bloque; quien: string; detalle: string; monto: number; fecha: string; flujo: string };
   caja: { id: string; tipo: string; es_matriz: boolean; abierta: string }; hoy: string;
   sel: {
@@ -25,10 +25,10 @@ type Abierta = {
   solo: string | null; directo_valor: boolean; ctx: ContextoDia;
 };
 const COMO_ESTA = "como-esta";
-type Estado = { bloque: Bloque; que: Flujo | typeof COMO_ESTA; b: Borrador; fecha: string; venta: VentaForm };
+export type Estado = { bloque: Bloque; que: Flujo | typeof COMO_ESTA; b: Borrador; fecha: string; venta: VentaForm };
 
 /** Lo que ya estaba elegido en la fila, con los nombres que usa la captura. */
-function inicial(a: Abierta): Estado {
+export function inicial(a: Abierta): Estado {
   const { sel, fila, ctx } = a;
   const b: Borrador = { q: sel.persona ?? fila.quien, d: fila.detalle, m: fila.monto.toFixed(2), pago: (sel.pago as Pago) || "", medio: sel.medio === "BANCO" ? "BANCO" : "", flujo: sel.flujo ?? undefined, fechaTrabajo: sel.fecha_trabajo };
   if (sel.flujo === "cobro" || sel.flujo === "pago") {
@@ -45,16 +45,22 @@ function inicial(a: Abierta): Estado {
   else if (sel.flujo === "transporte") { b.activoId = sel.activo ?? "-"; b.catTransporte = sel.cat_transporte; }
   else if (sel.flujo === "operador") b.operador = sel.operador;
   else if (sel.flujo === "socio") { b.socioId = sel.socio; b.categoria = sel.categoria; }
-  else if (sel.flujo === "otro") b.categoria = sel.categoria;
+  else if (sel.flujo === "otro" || sel.flujo === "fondo") b.categoria = sel.categoria;
   return { bloque: fila.bloque, que: sel.flujo ?? COMO_ESTA, b, fecha: fila.fecha, venta: sel.venta ?? ventaVacia(fila.quien, fila.monto) };
 }
 
 /** Lo que obliga a rehacer la fila si cambia (todo menos el texto y la fecha). */
-function firma(e: Estado, p: Plan | null, conValor: boolean): string {
+export function firma(e: Estado, p: Plan | null, conValor: boolean): string {
   const { b } = e;
   const esPersona = e.que === "anticipo" || e.que === "prestamo" || e.que === "fondo" || p?.pago === "CREDITO" || p?.pago === "PERSONA";
   return JSON.stringify([e.bloque, e.que, p?.personaId ?? b.personaId, (b.cuentaIds ?? []).join(), p?.socioId, p?.maquinaId, p?.maquinaId && p.clase, p?.activoId, p?.flujo === "transporte" && p.catTransporte, p?.operador, p?.categoria, p?.pago,
     b.medio || "", !!b.ajuste, esPersona && norm(b.q), conValor && cuenta(b.m).toFixed(2)]);
+}
+
+export function planDeEstado(x: Estado, apoyo: ApoyoDia): Plan | null {
+  if (x.que === COMO_ESTA || x.que === "venta") return null;
+  const { b } = x;
+  return resolver(x.bloque, { ...b, flujo: x.que }, leer(x.bloque, { cliente: b.d.trim() ? b.q : x.bloque === "TRANSPORTE" ? "" : b.q, detalle: b.d, monto: cuenta(b.m) }, apoyo.lector), apoyo);
 }
 
 export function CorregirFila({ clave, cajaId, datos, personas, otrasCajas, onCerrar, onListo }: {
@@ -83,11 +89,7 @@ export function CorregirFila({ clave, cajaId, datos, personas, otrasCajas, onCer
       ? [...datos.categorias, { codigo: categoria, nombre: nombre ?? categoria, tipo: a.fila.bloque === "INGRESO" ? "INGRESO" as const : "EGRESO" as const }] : datos.categorias;
     return armarApoyo(a.ctx, a.caja, { ...datos, categorias });
   }, [a, datos]);
-  const planDe = (x: Estado): Plan | null => {
-    if (!apoyo || x.que === COMO_ESTA || x.que === "venta") return null;
-    const { b } = x;
-    return resolver(x.bloque, { ...b, flujo: x.que }, leer(x.bloque, { cliente: b.d.trim() ? b.q : x.bloque === "TRANSPORTE" ? "" : b.q, detalle: b.d, monto: cuenta(b.m) }, apoyo.lector), apoyo);
-  };
+  const planDe = (x: Estado) => (apoyo ? planDeEstado(x, apoyo) : null);
   const origen = useMemo(() => (a ? inicial(a) : null), [a]);
   const plan = e ? planDe(e) : null;
 

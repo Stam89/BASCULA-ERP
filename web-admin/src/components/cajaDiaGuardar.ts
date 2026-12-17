@@ -234,7 +234,7 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
     }
     case "fondo": {
       const quien = b.q.trim() || (l.reportar ?? "");
-      p.categoria = "GASTO_OPERATIVO"; p.pagos.push(...banco);
+      p.categoria = b.categoria ?? "GASTO_OPERATIVO"; p.pagos.push(...banco);
       if (quien.length < 2) falta("Escribe quién recibe la plata."); else chip(`⏳ fondo a rendir de ${quien.toUpperCase()}: queda por liquidar`, "av");
       break;
     }

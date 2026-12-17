@@ -34,7 +34,7 @@ export type Seleccion = {
   flujo: string | null; tal_como: string;
   pago: string; medio: "EFECTIVO" | "BANCO";
   cuentas: string[]; fomento?: string; farmer?: string; socio?: string; staff?: string; periodo?: string; clave?: string; maquina?: string; clase?: string;
-  activo?: string | null; cat_transporte?: string; operador?: string; categoria?: string; categoria_nombre?: string | null; fecha_trabajo?: string; persona?: string;
+  activo?: string | null; cat_transporte?: string; operador?: string; categoria?: string; categoria_nombre?: string | null; fecha_trabajo?: string; persona?: string; nomina_hasta?: string;
   venta?: VentaCorregir;
 };
 
@@ -92,12 +92,16 @@ async function ventaDe(c: PoolClient, f: Fila): Promise<VentaCorregir | string> 
   };
 }
 
+/** Categorías que Caja ya no deja escribir sueltas (van por su módulo): esas filas se quedan como están. */
+const CON_MODULO_PROPIO = ["FOMENTOS", "PAGO_AGRICULTOR", "PAGO_MANO_OBRA", "PAGO_SERVICIO_PILADO"];
+
 /** Qué eligió quien escribió la fila, leído de lo que dejó en la base. Va ANTES de deshacerla. */
 export async function seleccionDe(c: PoolClient, f: Fila): Promise<{ sel: Seleccion; porque: string | null }> {
   const m = principal(f);
   const datos = (f.renglon?.datos ?? {}) as Record<string, unknown>;
   const nombre = m?.categoria_nombre ?? (f.flujo === "venta" ? "Venta al detalle" : "Registro");
   const sel: Seleccion = { flujo: null, tal_como: nombre, pago: "", medio: m?.medio ?? "EFECTIVO", cuentas: [] };
+  if (m && (await uno(c, "SELECT 1 AS x FROM cash_movements WHERE reference_type = $1 AND reference_id = $2 AND reversal_of IS NULL AND reversed_at IS NULL LIMIT 1", [REF_PAGADO_CON_BANCO, m.id]))) sel.medio = "BANCO";
   if (typeof datos.fecha_trabajo === "string") sel.fecha_trabajo = datos.fecha_trabajo;
   const listo = (x: Partial<Seleccion>) => ({ sel: { ...sel, ...x }, porque: null });
   const fijo = (tal_como: string, porque: string | null = null) => ({ sel: { ...sel, tal_como }, porque });
@@ -144,7 +148,9 @@ export async function seleccionDe(c: PoolClient, f: Fila): Promise<{ sel: Selecc
     if (filas.some((x) => x.origen === "CAJA")) return fijo("Trabajo de cuadrilla pagado en Caja");
     if (nombres.length === 1 && !m.reference_id) {
       const x = filas[0];
-      return listo({ flujo: "nomina", tal_como: "Nómina", clave: ref === "worker_payments" ? claveSemana("planta", x.rol, x.nombre) : x.origen === "BASCULA" ? claveSemana("bajada", ROL_BAJADA, x.nombre) : claveSemana("cuadrilla", "CUADRILLA", x.nombre) });
+      // Pagado con una fecha anterior al último trabajo que pagó: la nómina se lee hasta ese trabajo, para que salga completo.
+      const ultimo = (await uno(c, `SELECT max(work_date)::text AS d FROM ${ref} WHERE id = ANY($1::uuid[])`, [filas.map((y) => y.id)]))?.d as string | null;
+      return listo({ nomina_hasta: ultimo && ultimo > f.fecha ? ultimo : undefined, flujo: "nomina", tal_como: "Nómina", clave: ref === "worker_payments" ? claveSemana("planta", x.rol, x.nombre) : x.origen === "BASCULA" ? claveSemana("bajada", ROL_BAJADA, x.nombre) : claveSemana("cuadrilla", "CUADRILLA", x.nombre) });
     }
     return fijo(nombres.length > 1 ? "Pago de nómina a varias personas" : "Pago de nómina");
   }
@@ -154,7 +160,8 @@ export async function seleccionDe(c: PoolClient, f: Fila): Promise<{ sel: Selecc
               (SELECT mc.id FROM maintenance_categories mc WHERE mc.kind = 'SECTION' AND mc.area = em.area AND mc.nombre = em.section LIMIT 1) AS maquina
          FROM equipment_maintenance em WHERE (em.id = $1 OR em.cash_movement_id = $2) AND em.parent_id IS NULL AND COALESCE(em.status, '') <> 'ANULADO'`, [ref === "equipment_maintenance" ? m.reference_id : null, m.id]
     )).rows;
-    if (xs.length === 1 && xs[0].maquina && !m.es_fondo) {
+    // Repuestos y mano de obra juntos, o cargado a otra categoría: la hoja no lo escribe igual.
+    if (xs.length === 1 && xs[0].maquina && !m.es_fondo && !(xs[0].partes > 0.005 && xs[0].obra > 0.005) && m.category !== "MATERIALES_CONSUMIBLES") {
       const x = xs[0];
       return listo({ flujo: "maquina", maquina: x.maquina, clase: ref === "repuesto_compra" ? "REPUESTO" : x.partes > 0.005 && x.obra <= 0.005 ? "MATERIAL" : "REPARACION", fecha_trabajo: sel.fecha_trabajo ?? x.fecha_trabajo ?? undefined });
     }
@@ -173,14 +180,23 @@ export async function seleccionDe(c: PoolClient, f: Fila): Promise<{ sel: Selecc
     if (x && x.accionista_id === f.caja.accionista_id) return listo({ flujo: ref === "anticipo_personal" ? "anticipo" : "prestamo", persona: x.full_name });
     return fijo(ref === "anticipo_personal" ? "Anticipo al personal" : "Préstamo");
   }
-  if (m.es_fondo) return m.fondo_estado === "POR_LIQUIDAR" ? listo({ flujo: "fondo", persona: m.responsable ?? undefined }) : fijo("Fondo ya liquidado", "Ese fondo ya se liquidó: corrige su gasto real en la Hoja de siempre.");
+  if (m.es_fondo) return m.fondo_estado === "POR_LIQUIDAR" ? listo({ flujo: "fondo", persona: m.responsable ?? undefined, categoria: m.category, categoria_nombre: m.categoria_nombre }) : fijo("Fondo ya liquidado", "Ese fondo ya se liquidó: corrige su gasto real en la Hoja de siempre.");
+  if (ref === "prestamo_cuota") return fijo("Cuota de un préstamo del banco");
   if (m.por_cuenta_de) return listo({ flujo: "socio", socio: m.por_cuenta_de, categoria: m.categoria_por_cuenta ?? undefined, categoria_nombre: m.categoria_nombre });
   if (ref === "pagado_por_socio") {
     const otro = await uno(c, "SELECT a.id FROM accionistas a WHERE $1 ILIKE '%lo pagó ' || a.name || '%' ORDER BY length(a.name) DESC LIMIT 1", [m.description ?? ""]);
     if (otro && m.movement === "EXPENSE") return listo({ flujo: "otro", categoria: m.category, categoria_nombre: m.categoria_nombre, pago: `SOCIO:${otro.id}` });
   }
-  if (!ref && m.category !== "FALTANTE_CAJA" && m.category !== "SOBRANTE_CAJA") return listo({ flujo: "otro", categoria: m.category, categoria_nombre: m.categoria_nombre });
+  if (!ref && m.category !== "FALTANTE_CAJA" && m.category !== "SOBRANTE_CAJA" && (await uno(c, "SELECT 1 AS x FROM cash_categories WHERE codigo = $1 AND activo AND codigo <> ALL($2::text[])", [m.category, CON_MODULO_PROPIO]))) return listo({ flujo: "otro", categoria: m.category, categoria_nombre: m.categoria_nombre });
   return fijo(nombre);
+}
+
+/** Cuentas entre la Matriz y un socio (abonos de pilada…): la otra caja lleva su parte en un solo cobro, así que rehacer
+ *  una fila dejaría las dos cajas distintas. */
+async function esEntreSocios(c: PoolClient, sel: Seleccion, lista: Array<{ cuentas: Array<{ id: string }> }>): Promise<boolean> {
+  const visto = new Set(lista.flatMap((p) => p.cuentas.map((x) => x.id)));
+  return sel.cuentas.length > 0 && !sel.cuentas.some((x) => visto.has(x))
+    && !!(await uno(c, `SELECT 1 AS x FROM ${sel.flujo === "cobro" ? "accounts_receivable" : "accounts_payable"} WHERE id = ANY($1::uuid[]) AND balance > 0.005 AND status <> 'CANCELLED' LIMIT 1`, [sel.cuentas]));
 }
 
 export async function abrirCorreccion(req: AuthenticatedRequest, o: { cajaId: string; clave: string; accionistaId: string | null; visibles: string[] }) {
@@ -204,7 +220,10 @@ export async function abrirCorreccion(req: AuthenticatedRequest, o: { cajaId: st
       solo ??= e.message;
       await client.query("ROLLBACK TO SAVEPOINT prueba");
     }
-    const ctx = await leerContexto({ caja, fecha: fila.fecha, visibles: o.visibles, client });
+    const ctx = await leerContexto({ caja, fecha: sel.nomina_hasta ?? fila.fecha, visibles: o.visibles, client });
+    if (!solo && (sel.flujo === "cobro" || sel.flujo === "pago") && await esEntreSocios(client, sel, sel.flujo === "cobro" ? ctx.cobros : ctx.pagos)) {
+      solo = "Es plata entre la Matriz y un socio: movió las dos cajas a la vez. Para cambiar lo demás, anúlala en las dos y hazla de nuevo en Cuentas entre socios.";
+    }
     const sueldos = caja.es_matriz || caja.accionista_id ? await sueldosPorPagar(client, caja.accionista_id, fila.fecha) : [];
     return {
       fila: { clave: fila.clave, bloque: fila.bloque, quien: fila.quien, detalle: fila.detalle, monto: fila.monto, fecha: fila.fecha, flujo: fila.flujo },

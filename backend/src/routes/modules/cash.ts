@@ -21,7 +21,7 @@ import { anularDeudaDeCobroPorSocio, anularPagoPorSocio, buscarCuentaHermana, de
 import { dinero, notificar } from "../../services/notificaciones.js";
 import { vidaUtilPorTipo } from "../../services/activos.js";
 import ExcelJS from "exceljs";
-import { avisarSobregiro, medioParaCaja, saldosDeCaja, fecharMovimientosDeCaja, fechaValidaDeCaja } from "../../services/caja.js";
+import { avisarSobregiro, medioParaCaja, saldosDeCaja, fecharMovimientosDeCaja, fechaValidaDeCaja, corrigeSinSacarMas } from "../../services/caja.js";
 import { medioPagoDeLaPeticion } from "../../http/medio-pago.js";
 import { anularPagoConBanco, registrarPagoConBanco, REF_PAGADO_CON_BANCO } from "../../services/pagado-con-banco.js";
 import { revertirMovimientoDePrestamo } from "./prestamos.js";
@@ -573,7 +573,7 @@ cashRouter.post("/registers/:id/traspaso", asyncRoute(async (req, res) => {
     const destino = origen === "EFECTIVO" ? "BANCO" : "EFECTIVO";
     const s = await saldosDeCaja(client, reg.id);
     const disponible = origen === "EFECTIVO" ? s.efectivo : s.banco;
-    if (body.monto > disponible + 0.005) {
+    if (body.monto > disponible + 0.005 && !corrigeSinSacarMas(reg.id, body.monto)) {
       throw new ApiError(409, `No alcanza: hay $${disponible.toFixed(2)} en ${origen === "EFECTIVO" ? "efectivo" : "el banco"}.`);
     }
     const txt = body.direccion === "DEPOSITO" ? "Depósito del efectivo al banco" : "Retiro del banco a efectivo";

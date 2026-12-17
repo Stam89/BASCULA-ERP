@@ -35,6 +35,8 @@ export type FilaReemplazada = {
   hora: string;
   /** Número de registro del renglón y el que tenía en cada caja que movió (la de otro socio también). */
   registro: number | null; registros: Record<string, number>;
+  /** Lo que había salido de la caja de la hoja (0 si fue un ingreso o no la movió). */
+  salio: number;
   reportar: string | null; reportado: { at: string | null; by: string | null; nota: string | null };
   historia: unknown[];
   /** Copia a lo nuevo lo que el formulario no muestra y no se puede perder (fotos, factura, proveedor…). */

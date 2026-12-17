@@ -322,9 +322,23 @@ async function recordar(client: PoolClient, f: Fila): Promise<FilaReemplazada> {
   const suelto = f.movs.find((m) => !m.reference_type || m.reference_type === "pagado_por_socio") ?? null;
   const credito = (await client.query("SELECT categoria, subcategoria, supplier_id, due_date::text AS due_date FROM accounts_payable WHERE id = ANY($1::uuid[]) LIMIT 1", [f.creditos])).rows[0] as
     { categoria: string | null; subcategoria: string | null; supplier_id: string | null; due_date: string | null } | undefined;
+  // 🌱 La entrega puede llevar otro día que la caja (desde ahí corre el interés) y su propio trato de interés.
+  const entrega = (await client.query(
+    `SELECT fomento_id, fecha::text AS fecha, fecha_interes::text AS fecha_interes, interes_hasta::text AS interes_hasta, corre_interes, meses_interes_fijo, es_saldo_anterior
+       FROM fomento_entregas WHERE id = ANY($1::uuid[]) LIMIT 1`, [[...f.movs.filter((m) => m.reference_type === "fomento_entregas").map((m) => m.reference_id), ...(f.renglon ? refsDe(f.renglon, "fomento_entregas") : [])]]
+  )).rows[0] as { fomento_id: string; fecha: string; fecha_interes: string | null; interes_hasta: string | null; corre_interes: boolean; meses_interes_fijo: number | null; es_saldo_anterior: boolean } | undefined;
+  const gasto = (await client.query(
+    "SELECT fecha::text AS fecha FROM campo_cxp WHERE id = ANY($1::uuid[]) LIMIT 1", [f.movs.filter((m) => m.reference_type === "campo_cxp").map((m) => m.reference_id)]
+  )).rows[0] as { fecha: string } | undefined;
+  // 💳 Pagado o cobrado por el banco cuando el banco no se llevaba: la línea que lo acompaña deja la gaveta igual.
+  const par = (await client.query(
+    `SELECT reference_id, cash_register_id, movement, category, description, created_by FROM cash_movements
+      WHERE reference_type = $1 AND reference_id = ANY($2::uuid[]) AND reversal_of IS NULL AND reversed_at IS NULL LIMIT 1`, [REF_PAGADO_CON_BANCO, ids]
+  )).rows[0] as { cash_register_id: string; movement: string; category: string; description: string; created_by: string | null } | undefined;
   return {
     clave: f.clave, fecha: f.fecha, quien: f.quien, detalle: f.detalle, monto: f.monto, hora: f.hora, registro: f.registro ?? primero(f.movs.map((m) => m.registro)), registros,
     reportar: f.renglon?.reportar ?? null, reportado: { at: f.renglon?.reportado_at ?? null, by: f.renglon?.reportado_by ?? null, nota: f.renglon?.reportado_nota ?? null },
+    salio: f.movs.filter((m) => m.caja === f.caja.id && (m.movement === "EXPENSE" || m.reference_type === "traspaso_interno")).reduce((s, m) => Math.max(s, m.amount), 0),
     historia: Array.isArray(f.renglon?.datos?.corrige) ? f.renglon.datos.corrige : [],
     despues: async (c, nuevo) => {
       for (const foto of fotos) {
@@ -348,6 +362,29 @@ async function recordar(client: PoolClient, f: Fila): Promise<FilaReemplazada> {
             WHERE activo_id = $2 AND cxp_id IN (SELECT reference_id FROM cash_movements WHERE id = ANY($1::uuid[]) AND reference_type = 'campo_cxp')`,
           [nuevo.movimientos, transporte.activo_id, transporte.tipo, transporte.proveedor, transporte.factura, transporte.observaciones]
         );
+      }
+      const mismoDia = (await c.query("SELECT (($1::timestamptz AT TIME ZONE 'America/Guayaquil')::date)::text AS d", [nuevo.hora])).rows[0].d === f.fecha;
+      if (entrega) {
+        await c.query(
+          `UPDATE fomento_entregas SET corre_interes = $3, meses_interes_fijo = $4, es_saldo_anterior = $5,
+                  fecha = CASE WHEN $6 THEN $7::date ELSE fecha END, fecha_interes = CASE WHEN $6 THEN $8::date ELSE fecha_interes END, interes_hasta = CASE WHEN $6 THEN $9::date ELSE interes_hasta END
+            WHERE fomento_id = $2 AND id IN (SELECT reference_id FROM cash_movements WHERE id = ANY($1::uuid[]) AND reference_type = 'fomento_entregas')`,
+          [nuevo.movimientos, entrega.fomento_id, entrega.corre_interes, entrega.meses_interes_fijo, entrega.es_saldo_anterior, mismoDia, entrega.fecha, entrega.fecha_interes, entrega.interes_hasta]
+        );
+      }
+      if (gasto && mismoDia) {
+        await c.query("UPDATE campo_cxp SET fecha = $2::date WHERE id IN (SELECT reference_id FROM cash_movements WHERE id = ANY($1::uuid[]) AND reference_type = 'campo_cxp')", [nuevo.movimientos, gasto.fecha]);
+      }
+      if (par) {
+        const nuevos = (await c.query(
+          "UPDATE cash_movements SET medio = 'EFECTIVO' WHERE id = ANY($1::uuid[]) AND cash_register_id = $2 AND medio = 'BANCO' AND movement <> $3 RETURNING id, amount, created_at::text AS hora", [nuevo.movimientos, par.cash_register_id, par.movement]
+        )).rows as Array<{ id: string; amount: string; hora: string }>;
+        for (const n of nuevos) {
+          await c.query(
+            `INSERT INTO cash_movements (cash_register_id, movement, category, reference_type, reference_id, amount, description, created_by, medio, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'EFECTIVO', $9::timestamptz)`, [par.cash_register_id, par.movement, par.category, REF_PAGADO_CON_BANCO, n.id, n.amount, par.description, par.created_by, n.hora]
+          );
+        }
       }
       if (suelto) {
         await c.query(
