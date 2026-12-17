@@ -171,7 +171,7 @@ export function leerEgreso(f: Escrito, ctx: CtxLector): Lectura {
   if (/\bpilador\b/.test(t) || (/\bcuca\b/.test(t) && /pilad/.test(t)) || /\bpilada\b/.test(t)) return base({ flujo: "nomina", rol: "Pilador", seguro: true, txt: "Nómina" });
   if (/\b(cocin\w+)\b/.test(t) && !/parrilla/.test(t) || /^daniela$/.test(t) || /daniela\b.*(faltante|semana)/.test(t) || /anticiu?po carolina/.test(t)) return base({ flujo: "nomina", rol: "Cocinera", seguro: true, txt: "Nómina" });
   if (/\b(secada+|secador|2 secadora|guardi?a|guardiania)\b/.test(t) || /secada|guardia/.test(t) || /\bdia (trabajado|hugo)|sabado y domi|dia de piladora/.test(t)) return base({ flujo: "nomina", rol: "Secador / guardia", seguro: true, txt: "Nómina" });
-  if (/\b(sueldo|15na|quincena)\b/.test(t) || /\bsemana\b/.test(t) && !/merienda|fondo/.test(t) || /^lenin montacarga/.test(t)) return base({ flujo: "nomina", rol: "Sueldo", seguro: true, txt: "Nómina" });
+  if (/\b(sueldo|15 ?na|quincena)\b/.test(t) || /\bsemana\b/.test(t) && !/merienda|fondo/.test(t) || /^lenin montacarga/.test(t)) return base({ flujo: "nomina", rol: "Sueldo", seguro: true, txt: "Nómina" });
   if (/faltante de|que se le debia/.test(t) && !/camara/.test(t) && !/saco/.test(t)) return base({ flujo: "nomina", rol: "Faltante", seguro: false, txt: "Nómina" });
   const trab = ctx.trabajadores.find((p) => ws.some((w) => w === norm(p)));
   const trabYAgr = trab && buscarPersona(trab, ctx.agricultores);

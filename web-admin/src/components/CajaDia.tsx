@@ -46,11 +46,11 @@ const MARCA: Record<Bloque, string> = { INGRESO: "⬇", EGRESO: "⬆", TRANSPORT
 const CLAVE_VISTA = "bascula-erp:caja-dia-vista";
 const FLUJOS: Record<Bloque, Array<[Flujo, string]>> = {
   INGRESO: [["venta", "🛒 Venta al detalle"], ["cobro", "📥 Cobro de una cuenta"], ["fomento_dev", "🌾 Devuelve fomento"], ["banco", "🏦 Retiro del banco"], ["otro", "Otro ingreso"]],
-  EGRESO: [["fomento", "🌾 Fomento"], ["agricultor", "🌾 Arroz a un agricultor"], ["pago", "📤 Pago de una cuenta"], ["nomina", "🗓️ Nómina pendiente"], ["maquina", "🔧 Máquina o repuesto"],
+  EGRESO: [["fomento", "🌾 Fomento"], ["agricultor", "🌾 Arroz a un agricultor"], ["pago", "📤 Pago de una cuenta"], ["sueldo", "💼 Sueldo / quincena"], ["nomina", "🗓️ Nómina pendiente"], ["maquina", "🔧 Máquina o repuesto"],
     ["socio", "🤝 Gasto de un socio"], ["fondo", "⏳ Fondo a rendir"], ["banco", "🏦 Depósito al banco"], ["otro", "🧾 Otro gasto"]],
   TRANSPORTE: [["transporte", "🚜 Gasto de Transporte"], ["operador", "👷 Anticipo a un operador"]]
 };
-const ICONO: Record<string, string> = { venta: "🛒 venta", cobro: "📥 cobro", fomento: "🌾 fomento", fomento_dev: "🌾 devuelve fomento", banco: "🔄 traslado", agricultor: "🌾 arroz", pago: "📤 pago", nomina: "🗓️ nómina",
+const ICONO: Record<string, string> = { venta: "🛒 venta", cobro: "📥 cobro", fomento: "🌾 fomento", fomento_dev: "🌾 devuelve fomento", banco: "🔄 traslado", agricultor: "🌾 arroz", pago: "📤 pago", nomina: "🗓️ nómina", sueldo: "💼 sueldo",
   maquina: "🔧 máquina", transporte: "🚜 transporte", operador: "👷 operador", socio: "🤝 socio", fondo: "⏳ fondo", arqueo: "🧮 arqueo", prestamo: "💸 préstamo", anulacion: "↩ anulación" };
 const CAT_TRANSPORTE: Array<[string, string]> = [["DIESEL", "Diésel"], ["GASOLINA", "Gasolina"], ["VIATICOS", "Viáticos"], ["REPARACION_MANT", "Reparación / repuesto"], ["MATRICULACION", "Matriculación"], ["OTROS", "Otros"]];
 // fiado y dueno: ventas detalle hechas en otra pantalla (Caja › Venta detalle) que no movieron la gaveta.
@@ -75,14 +75,14 @@ function Elegir({ id, valor, opciones, placeholder, onElegir }: { id: string; va
   </>;
 }
 
-export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categorias, reglas, memoria, puedeEditar, puedeAnular, onCambio, onNomina, onFormulario, avisar }: {
+export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categorias, reglas, memoria, puedeEditar, puedeAnular, onCambio, onNomina, onPersonal, onFormulario, avisar }: {
   /** Sube cuando otro equipo guardó algo: se vuelve a leer el día. */
   version: number; cajaId: string; matriz: { id: string; nombre: string };
   productos: ProductoHoja[]; bodegaId: string | null;
   categorias: Array<{ codigo: string; nombre: string; tipo: "INGRESO" | "EGRESO" }>;
   reglas: ReglaCaja[]; memoria: Array<{ concepto: string; category: string }>;
   puedeEditar: boolean; puedeAnular: boolean;
-  onCambio: () => Promise<unknown>; onNomina: () => void; onFormulario: () => void;
+  onCambio: () => Promise<unknown>; onNomina: () => void; onPersonal: () => void; onFormulario: () => void;
   avisar: (m: string, t: "success" | "error" | "warn") => void;
 }) {
   const [subiendoNota, setSubiendoNota] = useState<string | null>(null);
@@ -112,9 +112,10 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
   const cargar = useCallback(async (f: string) => {
     const n = ++pedido.current;
     try {
-      const [d, c] = await Promise.all([apiGet<Dia>(`/cash/dia/${cajaId}${f ? `?fecha=${f}` : ""}`), apiGet<ContextoDia>(`/cash/dia/${cajaId}/contexto${f ? `?fecha=${f}` : ""}`)]);
+      const [d, c, sueldos] = await Promise.all([apiGet<Dia>(`/cash/dia/${cajaId}${f ? `?fecha=${f}` : ""}`), apiGet<ContextoDia>(`/cash/dia/${cajaId}/contexto${f ? `?fecha=${f}` : ""}`),
+        apiGet<ContextoDia["sueldos"]>(`/admin-payroll/por-pagar?fecha=${f || new Date().toLocaleDateString("en-CA")}`).catch(() => [])]);
       if (n !== pedido.current) return;
-      setDia(d); setCtx(c); setError("");
+      setDia(d); setCtx({ ...c, sueldos }); setError("");
     } catch (e) { if (n === pedido.current) setError(e instanceof Error ? e.message : "No se pudo leer la caja"); }
   }, [cajaId]);
   useEffect(() => { void cargar(fecha); }, [cargar, fecha, version]);
@@ -390,7 +391,8 @@ export function CajaDia({ version, cajaId, matriz, productos, bodegaId, categori
               })()}
               {plan.confirmar && <button type="button" className="cjd-btn" onClick={() => poner(bl, { flujo: plan.flujo })}>{plan.confirmar}</button>}
               {plan.sugerido != null && <button type="button" className="cjd-link" onClick={() => poner(bl, { m: String(plan.sugerido) })}>usar {money(plan.sugerido)}</button>}
-              {plan.flujo === "nomina" && <button type="button" className="cjd-link" onClick={onNomina}>abrir Nómina</button>}
+              {(plan.flujo === "nomina" || plan.flujo === "sueldo") && <button type="button" className="cjd-link" onClick={onNomina}>abrir Nómina</button>}
+              {plan.sinFicha && <button type="button" className="cjd-link" onClick={onPersonal}>➕ agregarlo al personal</button>}
               {plan.formulario && <button type="button" className="cjd-link" onClick={onFormulario}>abrir el formulario</button>}
               <button type="button" className="cjd-btn" disabled={!!plan.falta || !(cuenta(b.m) > 0)} onClick={() => guardar(bl)}>Guardar {cuenta(b.m) > 0 ? money(cuenta(b.m)) : ""} ↵</button>
             </div>

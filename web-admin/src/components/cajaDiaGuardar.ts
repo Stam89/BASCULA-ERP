@@ -6,7 +6,7 @@ import { cuenta, norm, pals, buscarPersona, type Bloque, type CtxLector, type Cu
 // 📒 De lo leído a lo que se guarda (Caja del día). `resolver` dice qué es el renglón, qué falta elegir y lo explica con
 // palabras simples; `guardarRenglon` llama al flujo que le toca con la cabecera del renglón (el servidor lo enlaza y lo fecha).
 
-export type Flujo = "venta" | "cobro" | "fomento" | "fomento_dev" | "banco" | "agricultor" | "pago" | "nomina" | "maquina" | "socio" | "fondo" | "transporte" | "operador" | "otro" | "pregunta";
+export type Flujo = "venta" | "cobro" | "fomento" | "fomento_dev" | "banco" | "agricultor" | "pago" | "nomina" | "sueldo" | "maquina" | "socio" | "fondo" | "transporte" | "operador" | "otro" | "pregunta";
 export type Pago = "" | "BANCO" | "CREDITO" | "PERSONA" | "FIADO" | `SOCIO:${string}`;
 export type Borrador = {
   q: string; d: string; m: string; pago: Pago; flujo?: Flujo; personaId?: string; cuentaIds?: string[]; socioId?: string; maquinaId?: string; clase?: string; activoId?: string;
@@ -23,6 +23,8 @@ export type ContextoDia = {
   fomentos: Array<{ id: string; nombre: string; accionista_id: string; socio: string; status: string; deuda: number; cuadras: number; limite: number }>;
   agricultores: Array<{ id: string; nombre: string; alias: string[] }>; apodos: Array<{ tipo: string; apodo: string; nombre: string }>;
   trabajadores: Array<{ grupo: string; rol: string; nombre: string }>; nomina: Array<{ grupo: string; rol: string; nombre: string; neto: number; clave: string }>;
+  /** 💼 Quincena o fin de mes que le toca a cada uno (GET /admin-payroll/por-pagar; vacío si el usuario no ve Nómina). */
+  sueldos: Array<{ id: string; nombre: string; cargo: string; periodo: string; monto: number; pagado: boolean }>;
   maquinas: Array<{ id: string; area: string; section: string; ultimos: Ultimo[] }>; transporte: Array<{ id: string; nombre: string; tipo: string; ultimos: Ultimo[] }>;
   operadores: string[]; frecuentes: Array<{ bloque: Bloque; quien: string; detalle: string; veces: number; ultimo: number }>;
 };
@@ -36,7 +38,9 @@ export type Plan = {
   flujo: Flujo; chips: Array<{ t: string; tono?: string }>; falta: string | null; pide: Pide[]; personas: Array<{ v: string; t: string }>; cuentas: CuentaLeida[]; pagos: Array<{ v: Pago; t: string }>; pago: Pago;
   personaId?: string; socioId?: string; maquinaId?: string; clase?: string; activoId?: string; catTransporte: string; operador?: string; categoria?: string;
   /** Botón para confirmar lo que la hoja cree que es. */
-  confirmar?: string; sugerido?: number; formulario?: boolean; ultima?: string; apodo?: { tipo: string; nombre: string }; reportar: string | null; lectura: Lectura; clave?: string; hasta?: string;
+  confirmar?: string; sugerido?: number; formulario?: boolean; ultima?: string; apodo?: { tipo: string; nombre: string }; reportar: string | null; lectura: Lectura; clave?: string; hasta?: string; periodo?: string;
+  /** Sueldo de alguien que no está en Personal administrativo: la hoja ofrece agregarlo. */
+  sinFicha?: boolean;
 };
 
 // Cómo se llama en el catálogo de categorías lo que el lector ya reconoció.
@@ -48,6 +52,13 @@ const CLASE: Record<string, string> = { "Reparación": "REPARACION", Repuesto: "
 const clavePersona = (p: Deudor) => `${p.accionista_id}|${p.tipo}|${norm(p.nombre)}`;
 const claveMaq = (x: string) => norm(x).toUpperCase().replace(/\bCOSE\w*\b/g, "COS").replace(/[^A-Z0-9]/g, "");
 const cortaF = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+const conNombre = <T extends { nombre: string }>(lista: T[], txt: string): T[] => lista.filter((x) => pals(x.nombre).some((w) => w.length >= 4 && pals(txt).includes(w)));
+/** «LENIN · MONTACARGA QUINCENA» es un sueldo, no lo que tenga por bajadas o estibas (dueño 2026-12-17). */
+const esSueldo = (l: Lectura, txt: string, sueldos: ContextoDia["sueldos"]): boolean => {
+  const t = norm(txt);
+  if (l.flujo !== "nomina" || l.rol !== "Sueldo") return false;
+  return /\b(quincena|15 ?na|fin de mes)\b/.test(t) || (!/\bsemana\b/.test(t) && conNombre(sueldos, txt).length > 0);
+};
 const ultimaVez = (u: Ultimo[], txt: string): string | undefined => {
   const ws = pals(txt).filter((w) => w.length > 4);
   const x = u.find((y) => ws.some((w) => norm(y.t).includes(w.slice(0, 5)))) ?? u[0];
@@ -60,7 +71,7 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
   const txt = [b.q, b.d].filter(Boolean).join(" ");
   const operador = bloque === "TRANSPORTE" && /\banticipo\b/.test(norm(txt)) ? ctx.operadores.find((o) => pals(o).some((w) => w.length >= 4 && pals(txt).includes(w))) : undefined;
   const alBanco = bloque === "EGRESO" && /^(banco|deposito)\b/.test(norm(b.q || b.d)) && !/compra|comision|prestamo|cuota/.test(norm(txt));
-  const leido: Flujo = b.flujo ?? (alBanco ? "banco" : operador ? "operador" : A_FLUJO[l.flujo] ?? (CATEGORIA[l.flujo] ? "otro" : "pregunta"));
+  const leido: Flujo = b.flujo ?? (alBanco ? "banco" : operador ? "operador" : bloque === "EGRESO" && esSueldo(l, txt, ctx.sueldos) ? "sueldo" : A_FLUJO[l.flujo] ?? (CATEGORIA[l.flujo] ? "otro" : "pregunta"));
   // En la caja de un socio no hay nómina, máquinas de la planta ni gastos de otro socio: queda como otro gasto.
   const flujo: Flujo = a.caja.es_matriz === false && SOLO_MATRIZ.includes(leido) ? (bloque === "INGRESO" ? "pregunta" : "otro") : leido;
   const p: Plan = { flujo, chips: [], falta: null, pide: [], personas: [], cuentas: [], pagos: [{ v: "", t: "💵 Efectivo de la gaveta" }], pago: "", catTransporte: "OTROS", reportar: l.reportar ?? null, lectura: l };
@@ -149,6 +160,27 @@ export function resolver(bloque: Bloque, b: Borrador, l: Lectura, a: ApoyoDia): 
       p.personaId = n.clave; p.clave = n.clave; p.hasta = ctx.fecha;
       chip(`🗓️ ${n.nombre} · ${n.rol}: pendiente ${money(n.neto)}`, "no");
       if (Math.abs(n.neto - monto) > 0.005) { p.sugerido = n.neto; if (monto > 0) falta(`En Nómina tiene ${money(n.neto)} pendiente; aquí dice ${money(monto)}.`); } else chip("✓ igual a lo pendiente: queda pagado", "ok");
+      break;
+    }
+    case "sueldo": {
+      p.pide.push("persona");
+      p.personas = ctx.sueldos.filter((s) => !s.pagado).map((s) => ({ v: s.id, t: `${s.nombre} · ${s.cargo || "SUELDO"} · ${money(s.monto)}` }));
+      const suyos = conNombre(ctx.sueldos, b.q || txt);
+      const s = elegido(ctx.sueldos, (y) => y.id, suyos.length === 1 ? suyos[0] : null);
+      p.pagos.push(...banco);
+      if (!s) {
+        p.sinFicha = !suyos.length;
+        falta(suyos.length ? "¿Cuál de ellos?" : `${b.q.trim().toUpperCase() || "Esa persona"} no está en el personal con quincena: agrégalo una sola vez, o elige la persona.`);
+        break;
+      }
+      p.personaId = s.id;
+      const cual = /quincena/i.test(s.periodo) ? "quincena" : "fin de mes";
+      if (s.pagado) { falta(`${s.nombre} ya cobró la quincena y el fin de mes.`); break; }
+      // «Quincena» escrita dos veces antes de fin de mes no puede pagar por adelantado el otro sueldo.
+      if (cual === "fin de mes" && Number(ctx.fecha.slice(8, 10)) < 26) { falta(`A ${s.nombre} no le toca quincena ahora: solo le falta el fin de mes (${money(s.monto)}). Si se lo adelantas, págalo en Nómina.`); break; }
+      p.periodo = s.periodo;
+      chip(`💼 ${s.nombre}${s.cargo ? ` · ${s.cargo}` : ""}: ${cual} ${money(s.monto)}`, "no");
+      if (Math.abs(s.monto - monto) > 0.005) { p.sugerido = s.monto; if (monto > 0) falta(`Su ${cual} es ${money(s.monto)}; aquí dice ${money(monto)}. Con descuentos o incentivo, págalo en Nómina.`); } else chip("✓ queda pagado en Nómina", "ok");
       break;
     }
     case "maquina": {
@@ -280,6 +312,9 @@ export async function guardarRenglon({ id, fecha, bloque, b, plan, apoyo }: { id
       await enviar("/nomina-semanal/pagar", { hasta: fecha, cash_register_id: caja.id, confirmar_neto: suyo.neto, excluir: v.personas.filter((x) => x.clave !== plan.clave).map((x) => x.clave) });
       return;
     }
+    case "sueldo":
+      await enviar("/admin-payroll/pay", { staff_id: plan.personaId, periodo: plan.periodo, cash_register_id: caja.id, ...medio });
+      return;
     case "maquina":
       await enviar("/equipment/planta/gasto", { cash_register_id: caja.id, maquina_id: plan.maquinaId, clase: plan.clase, monto, description: descripcion, fecha_trabajo: fechaTrabajo });
       return;

@@ -5,6 +5,10 @@ Actualizado: 2026-12-11
 ## ▶ 15/12 · ⚠️ Secadoras: aviso de ingresos del otro tipo de arroz — PUBLICADO
 - Dueño: «ingresé un arroz en cáscara para secarlo pero no me aparece» (JOSE PIZA #609, Corriente; la lista abre en 0.11). `components/AvisoOtroTipo.tsx` sale bajo «Tipo de arroz» en cada secadora y en el Tendal (hasta 3 tickets y «y N más»); «Ver Corriente / Ver 0.11» cambia el tipo y abre la lista. No sale con algo ya marcado o en el lote, ni en Recalentado. Solo pantalla. Un ingreso de COMPRA de otro socio sigue sin verse ni avisarse.
 
+## ▶ 17/12 · 💼 Hoja del día: pagar SUELDO / QUINCENA — PUBLICADO
+- Dueño: «quiero pagarle a LENIN la quincena del montacarga y me sale bajada de carro». Nuevo flujo `sueldo` en la hoja (`cajaDiaGuardar.ts`, `CajaDia.tsx`): «quincena», «15 NA», «fin de mes» o «sueldo» + alguien del personal paga con `POST /admin-payroll/pay`; sale de `GET /admin-payroll/por-pagar?fecha=` (primero quincena, luego fin de mes). Sin ficha ofrece «➕ agregarlo al personal» (Configuración). Monto distinto o fin de mes antes del 26: no guarda y manda a Nómina.
+- Falla corregida en `/admin-payroll/pending`: una quincena pagada desde el 16 contaba también como fin de mes y ese sueldo ya no salía pendiente (ANGIE de ROVINSON, 16/12). Ahora manda el `periodo`; la fecha solo en pagos viejos sin período.
+
 ## ▶ 16/12 · Caja de CEYRO igualada a la hoja DICIEMBRE.xlsx (datos, orden del dueño)
 - Cargados los 8 renglones que faltaban del 16/12: gaveta $1,340.45 → $1,251.29 = su hoja. «Pintura que lleva ANIBAL» $20 quedó como fondo POR_LIQUIDAR; RENE JHON FAJARDO $31.56 = anticipo en STALYN. El banco de CEYRO en el ERP está en −$1,751.99 (faltan ingresos por registrar), por eso los egresos piden confirmar SOBREGIRO aunque haya efectivo.
 

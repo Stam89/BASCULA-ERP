@@ -22672,6 +22672,7 @@ Motivo (obligatorio):`, ""));
                           puedeEditar={canEdit("Caja")} puedeAnular={canAnular}
                           onCambio={async () => { const id = dashboard.current_cash_register?.id; if (id) await refreshCaja(id); setPorAsignarKey((k) => k + 1); await Promise.all([refreshReceivables(), cargarCreditosTransporte()]).catch(() => undefined); }}
                           onNomina={() => { setCajaSubTab("nomina"); loadSemana().catch(() => undefined); }}
+                          onPersonal={() => irAConfig("💼 Personal administrativo")}
                           onFormulario={() => abrirMovimientoCaja("EXPENSE")}
                           avisar={(m, t) => addToast(m, t)}
                         />

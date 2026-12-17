@@ -20,6 +20,10 @@ export const adminPayrollRouter = Router();
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
+// Un pago cuenta para el período que dice. La fecha solo decide en los viejos sin período de quincena / fin de mes: una
+// quincena pagada el 17 caía en la ventana del fin de mes y ese sueldo ya no salía pendiente el 30 (2026-12-17).
+const SIN_PERIODO = "(pp.periodo IS NULL OR pp.periodo !~ '(Quincena|Fin de mes)$')";
+
 function accId(req: unknown): string {
   const id = (req as AuthenticatedRequest).accionistaId;
   if (!id) throw new ApiError(400, "Selecciona un accionista activo");
@@ -207,7 +211,7 @@ adminPayrollRouter.get("/pending", asyncRoute(async (req, res) => {
          AND NOT EXISTS (
            SELECT 1 FROM admin_salary_payments pp
            WHERE pp.staff_id = s.id AND pp.anulado_at IS NULL
-             AND (pp.periodo = $3 OR (pp.paid_at >= v.win_start AND pp.paid_at < v.win_end))
+             AND (pp.periodo = $3 OR (${SIN_PERIODO} AND pp.paid_at >= v.win_start AND pp.paid_at < v.win_end))
          )
        ORDER BY s.worker_name`,
       [accionista, p.esQuincena, p.periodo]
@@ -221,6 +225,30 @@ adminPayrollRouter.get("/pending", asyncRoute(async (req, res) => {
     periodo: due[due.length - 1].periodo,
     dia_del_mes: dom, ultimo_dia_mes: lastDom, staff
   });
+}));
+
+// 💼 Para la 📒 Hoja del día (dueño 2026-12-17: «quiero pagarle a Lenin la quincena y me sale bajada de carro»): el sueldo que
+// le toca a cada uno en el mes de `fecha`, quincena primero y luego fin de mes, aunque el corte no haya llegado.
+adminPayrollRouter.get("/por-pagar", asyncRoute(async (req, res) => {
+  const { fecha } = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.query);
+  const ym = fecha.slice(0, 7);
+  const r = await pool.query<{ id: string; nombre: string; cargo: string; periodo: string; monto: number; pagado: boolean }>(
+    `SELECT s.id, s.worker_name AS nombre, s.cargo, c.periodo, c.monto::float AS monto,
+            EXISTS (SELECT 1 FROM admin_salary_payments pp
+                     WHERE pp.staff_id = s.id AND pp.anulado_at IS NULL
+                       AND (pp.periodo = c.periodo OR (${SIN_PERIODO} AND (pp.paid_at AT TIME ZONE 'America/Guayaquil')::date BETWEEN c.desde AND c.hasta))) AS pagado
+       FROM admin_staff s
+       CROSS JOIN LATERAL (VALUES
+         (1, $2 || ' Quincena', s.base_salary, ($2 || '-01')::date, ($2 || '-15')::date),
+         (2, $2 || ' Fin de mes', COALESCE(s.salario_fin_mes, s.base_salary), ($2 || '-16')::date, (($2 || '-01')::date + INTERVAL '1 month - 1 day')::date)
+       ) AS c(orden, periodo, monto, desde, hasta)
+      WHERE s.accionista_id = $1 AND s.is_active AND s.periodicidad <> 'SEMANAL' AND c.monto > 0
+      ORDER BY s.worker_name, c.orden`,
+    [accId(req), ym]
+  );
+  const porPersona = new Map<string, (typeof r.rows)[number]>();
+  for (const x of r.rows) { const ya = porPersona.get(x.id); if (!ya || ya.pagado) porPersona.set(x.id, x); }
+  res.json([...porPersona.values()]);
 }));
 
 /** Lunes (AAAA-MM-DD) de la semana de `iso`: el período de un sueldo semanal es «Semana <lunes>». Lógica pura. */
