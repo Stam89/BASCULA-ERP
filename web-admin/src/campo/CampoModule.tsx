@@ -742,6 +742,7 @@ export default function CampoModule({ section = "caja", nombre, matrizName = "Ma
 
       {cajaTab !== "cierres" && <LibroView cuentas={cuentas} version={libroVersion}
         onReversed={() => onCajaSaved("Movimiento reversado y registrado en el libro")}
+        onCorregido={() => onCajaSaved("Movimiento corregido")}
         onError={(m) => notify(m, "err")} />}
 
       {modalCaja === "cerrar" && (
@@ -2297,19 +2298,78 @@ function TransferenciaForm({ cuentas, onSaved, onError, preset }: {
 
 // LIBRO DE MOVIMIENTOS con SALDO CORRIDO. Filtros por cuenta y rango de fecha.
 type LibroRow = {
-  id: string; fecha: string; concepto: string | null; cuenta_nombre: string;
+  id: string; fecha: string; concepto: string | null; cuenta_nombre: string; cuenta_id: string; categoria_id: string | null; activo_id: string | null;
   proveedor?: string | null;
   categoria_nombre: string | null; activo_nombre: string | null; naturaleza: string; comprobante_url?: string | null;
   estado: string | null; entrada: number; salida: number; saldo_corrido: number;
   movimiento_origen_id: string | null; motivo_reversion: string | null;
   reversado_at: string | null; reversible: boolean;
 };
-function LibroView({ cuentas, version, onReversed, onError }: {
-  cuentas: Cuenta[]; version: number; onReversed: OnSaved; onError: (m: string) => void;
+// ✏️ Corregir un movimiento del libro en su mismo renglón (fecha, concepto, valor, cuenta, categoría, máquina, proveedor).
+function CorregirMovimientoModal({ row, cuentas, onClose, onDone }: { row: LibroRow; cuentas: Cuenta[]; onClose: () => void; onDone: () => void | Promise<void> }) {
+  const inicial = { fecha: String(row.fecha).slice(0, 10), concepto: row.concepto ?? "", monto: String(row.entrada || row.salida), cuenta_id: row.cuenta_id, categoria_id: row.categoria_id ?? "", activo_id: row.activo_id ?? "", proveedor: row.proveedor ?? "" };
+  const [f, setF] = useState(inicial);
+  const [cats, setCats] = useState<Categoria[]>([]);
+  const [maquinas, setMaquinas] = useState<Activo[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const salida = row.salida > 0;
+  useEffect(() => {
+    Promise.all([apiGet<Categoria[]>("/campo/categorias-gasto"), apiGet<Activo[]>("/campo/activos")])
+      .then(([c, a]) => { setCats(c); setMaquinas(a.filter((x) => x.activo || x.id === row.activo_id)); }).catch((e) => setError((e as Error).message));
+  }, [row.activo_id]);
+  const cambio = JSON.stringify(f) !== JSON.stringify(inicial);
+  async function guardar() {
+    const monto = Number(f.monto);
+    if (!(monto > 0)) { setError("Escribe el valor."); return; }
+    if (f.concepto.trim().length < 2) { setError("Escribe qué fue."); return; }
+    try {
+      setBusy(true); setError("");
+      await apiPost(`/campo/movimientos/${row.id}/corregir`, { fecha: f.fecha, concepto: f.concepto.trim(), monto, cuenta_id: f.cuenta_id, categoria_id: f.categoria_id || null, activo_id: f.activo_id || null, proveedor: f.proveedor.trim() || null });
+      await onDone();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return createPortal(
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }}>
+      <form className="formPanel" role="dialog" aria-label="Corregir movimiento" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void guardar(); }} style={{ maxWidth: 480, width: "100%", margin: 0, maxHeight: "92vh", overflowY: "auto" }}>
+        <h2 style={{ marginTop: 0 }}>✏️ Corregir {salida ? "egreso" : "ingreso"}</h2>
+        <label><span>📅 Fecha</span><input type="date" required max={hoyLocal()} value={f.fecha} onChange={(e) => setF({ ...f, fecha: e.target.value })} /></label>
+        <label><span>¿Qué fue?</span><input value={f.concepto} maxLength={400} onChange={(e) => setF({ ...f, concepto: e.target.value })} /></label>
+        <label><span>Valor $</span><input type="number" step="0.01" min="0.01" value={f.monto} onChange={(e) => setF({ ...f, monto: e.target.value })} /></label>
+        <label><span>{salida ? "¿De dónde salió?" : "¿A dónde entró?"}</span>
+          <select value={f.cuenta_id} onChange={(e) => setF({ ...f, cuenta_id: e.target.value })}>
+            {cuentas.filter((c) => c.nombre !== "CRUCE PILADORA").map((c) => <option key={c.id} value={c.id}>{c.nombre === "CAJA" ? "Gaveta" : c.nombre}</option>)}
+          </select>
+        </label>
+        <label><span>Categoría</span>
+          <select value={f.categoria_id} onChange={(e) => setF({ ...f, categoria_id: e.target.value })}>
+            <option value="">Sin categoría</option>
+            {cats.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+          </select>
+        </label>
+        <label><span>🚜 Máquina</span>
+          <select value={f.activo_id} onChange={(e) => setF({ ...f, activo_id: e.target.value })}>
+            <option value="">Ninguna</option>
+            {maquinas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+          </select>
+        </label>
+        {salida && <label><span>🏪 Proveedor</span><input value={f.proveedor} maxLength={160} onChange={(e) => setF({ ...f, proveedor: e.target.value })} /></label>}
+        {error && <p role="alert" style={{ color: "var(--c-danger)", fontWeight: 700, margin: "4px 0" }}>⚠️ {error}</p>}
+        <div className="buttonRow">
+          <button type="submit" className="primary" disabled={busy || !cambio}>{busy ? "Guardando…" : cambio ? "Guardar" : "Sin cambios"}</button>
+          <button type="button" onClick={onClose} disabled={busy}>Cancelar</button>
+        </div>
+      </form>
+    </div>, document.body);
+}
+
+function LibroView({ cuentas, version, onReversed, onCorregido, onError }: {
+  cuentas: Cuenta[]; version: number; onReversed: OnSaved; onCorregido: () => void | Promise<void>; onError: (m: string) => void;
 }) {
   const [filtro, setFiltro] = useState({ cuenta_id: "", from: "", to: "" });
   const [rows, setRows] = useState<LibroRow[]>([]);
   const [reversando, setReversando] = useState<string | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<LibroRow | null>(null);
   // Los cruces con CEYRO o los socios son pares entrada/salida en la cuenta puente: no es dinero y llenaban el libro.
   const [verCruces, setVerCruces] = useState(false);
   const cuentaCruce = cuentas.find((c) => c.nombre === "CRUCE PILADORA")?.id;
@@ -2393,13 +2453,14 @@ function LibroView({ cuentas, version, onReversed, onError }: {
                 <td className="num" style={{ color: r.entrada > 0 ? "#15803d" : undefined }}>{r.entrada > 0 ? money(r.entrada) : "—"}</td>
                 <td className="num" style={{ color: r.salida > 0 ? "#b91c1c" : undefined }}>{r.salida > 0 ? money(r.salida) : "—"}</td>
                 <td className="num" style={{ fontWeight: 700, color: r.saldo_corrido < 0 ? "#b91c1c" : undefined }}>{money(r.saldo_corrido)}</td>
-                <td>{r.reversible && adminPuedeCorregir() ? <button type="button" className="btnSecondary" disabled={reversando === r.id} onClick={() => reversar(r)}>{reversando === r.id ? "Reversando…" : "↩ Reversar"}</button> : <span className="muted">—</span>}</td>
+                <td>{r.reversible && adminPuedeCorregir() ? <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}><button type="button" className="btnSecondary" onClick={() => setCorrigiendo(r)}>✏️ Corregir</button><button type="button" className="btnSecondary" disabled={reversando === r.id} onClick={() => reversar(r)}>{reversando === r.id ? "Reversando…" : "↩ Reversar"}</button></span> : <span className="muted">—</span>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="muted" style={{ marginTop: 8, fontSize: 12 }}>Cada fila muestra el saldo corrido de su propia cuenta. Reversar crea un asiento contrario y conserva el original para auditoria.</p>
+      <p className="muted" style={{ marginTop: 8, fontSize: 12 }}>Cada fila muestra el saldo corrido de su propia cuenta. ✏️ Corregir cambia el mismo renglón (queda anotado el antes y el después); reversar crea un asiento contrario y conserva el original. Lo que nació de una cuenta, un servicio, un vale o un cruce se corrige donde se registró.</p>
+      {corrigiendo && <CorregirMovimientoModal key={corrigiendo.id} row={corrigiendo} cuentas={cuentas} onClose={() => setCorrigiendo(null)} onDone={async () => { setCorrigiendo(null); await onCorregido(); await cargar(); }} />}
     </div>
   );
 }

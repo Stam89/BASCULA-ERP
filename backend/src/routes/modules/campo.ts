@@ -1137,6 +1137,85 @@ campoRouter.post("/movimientos/:id/reversar", requirePermiso("ANULAR"), asyncRou
   res.status(201).json(result);
 }));
 
+// ✏️ Corregir en el mismo renglón del libro (sin reversar) un movimiento que no es de otro proceso: los mismos que se
+// pueden reversar. La hoja de vida de la máquina cambia junto con él.
+campoRouter.post("/movimientos/:id/corregir", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    fecha: fechaSchema,
+    cuenta_id: z.string().uuid(),
+    monto: z.number().positive().max(10_000_000).transform((n) => Math.round(n * 100) / 100),
+    concepto: z.string().trim().min(2).max(400),
+    categoria_id: z.string().uuid().nullable(),
+    activo_id: z.string().uuid().nullable(),
+    proveedor: z.string().trim().max(160).nullable()
+  }).parse(req.body);
+  const result = await inTransaction(async (client) => {
+    const LEER = `SELECT m.*, m.monto::float AS valor, to_char(m.fecha, 'YYYY-MM-DD') AS dia, c.nombre AS cuenta, cat.nombre AS categoria, a.nombre AS maquina, a.tipo AS maquina_tipo
+         FROM campo_movimientos m JOIN campo_cuentas c ON c.id = m.cuenta_id
+         LEFT JOIN campo_categorias_gasto cat ON cat.id = m.categoria_id LEFT JOIN campo_activos a ON a.id = m.activo_id
+        WHERE m.id = $1`;
+    const mov = (await client.query(`${LEER} FOR UPDATE OF m`, [req.params.id])).rows[0];
+    if (!mov) throw new ApiError(404, "Movimiento no encontrado");
+    if (mov.reversado_at || mov.movimiento_origen_id) throw new ApiError(409, "Este movimiento ya fue reversado: no se corrige.");
+    if (!["operativo", "mantenimiento_flota"].includes(mov.naturaleza) || mov.servicio_id || mov.cxp_id || mov.vale_id || mov.par_id || mov.caja_sesion_id || mov.estado || mov.cuenta === CUENTA_INTERNA_CRUCE) {
+      throw new ApiError(409, "Este movimiento pertenece a otro proceso y debe corregirse desde su módulo de origen");
+    }
+    const hoy = (await client.query("SELECT to_char(now() AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS d")).rows[0].d as string;
+    if (body.fecha > hoy) throw new ApiError(400, "La fecha no puede ser después de hoy.");
+    const cuenta = (await client.query("SELECT nombre FROM campo_cuentas WHERE id = $1", [body.cuenta_id])).rows[0];
+    if (!cuenta) throw new ApiError(404, "Cuenta no encontrada");
+    if (cuenta.nombre === CUENTA_INTERNA_CRUCE) throw new ApiError(400, MSG_CUENTA_INTERNA);
+
+    const otraCuenta = body.cuenta_id !== mov.cuenta_id, otroMonto = Math.abs(body.monto - mov.valor) > 0.004;
+    if ((otraCuenta || otroMonto) && (mov.cuenta === "CAJA" || cuenta.nombre === "CAJA")) {
+      await requireCajaAbierta([mov.cuenta_id, body.cuenta_id], client);
+      const yaCerrada = (await client.query(
+        "SELECT 1 FROM campo_caja_sesiones s, campo_movimientos m WHERE m.id = $1 AND s.estado = 'CERRADA' AND s.fecha_cierre >= m.created_at LIMIT 1", [mov.id]
+      )).rowCount;
+      if (yaCerrada) throw new ApiError(409, "La caja de ese día ya se cerró y se contó: el valor y la cuenta ya no cambian. Usa ↩ Reversar y regístralo de nuevo.");
+      // Lo que la corrección le quita de más a cada cuenta (una entrada que baja también quita).
+      const efecto = (signo: string, monto: number) => (signo === "entrada" ? monto : -monto);
+      const antes = efecto(mov.signo, mov.valor), ahora = efecto(mov.signo, body.monto);
+      const quita = otraCuenta ? [[mov.cuenta_id, antes], [body.cuenta_id, -ahora]] as const : [[mov.cuenta_id, antes - ahora]] as const;
+      for (const [cta, q] of quita) if (q > 0.004) await requireSaldoCajaDisponible(client, cta, Math.round(q * 100) / 100);
+    }
+
+    const fichas = (await client.query("SELECT id, detalle FROM campo_mantenimientos WHERE movimiento_id = $1 AND anulado_at IS NULL FOR UPDATE", [mov.id])).rows as Array<{ id: string; detalle: string }>;
+    if (fichas.length && !body.activo_id) throw new ApiError(400, "Está en la hoja de vida de una máquina: elige la máquina.");
+    if (fichas.length > 1 && otroMonto) throw new ApiError(409, "Es una nota del taller con varios renglones: para cambiar el valor usa ↩ Reversar y regístrala de nuevo.");
+
+    await client.query(
+      `UPDATE campo_movimientos SET fecha = $2, cuenta_id = $3, monto = $4, concepto = $5, categoria_id = $6, activo_id = $7, proveedor = $8 WHERE id = $1`,
+      [mov.id, body.fecha, body.cuenta_id, body.monto, body.concepto, body.categoria_id, body.activo_id, body.proveedor?.toUpperCase() || null]
+    );
+    const nuevo = (await client.query(LEER, [mov.id])).rows[0];
+    if (fichas.length) {
+      const una = fichas.length === 1;
+      const detalle = una && body.concepto !== mov.concepto ? body.concepto : null;
+      const proveedor = (body.proveedor ?? "") !== (mov.proveedor ?? "") ? nuevo.proveedor : undefined;
+      await client.query(
+        `UPDATE campo_mantenimientos SET fecha = $2, activo_id = $3, cuenta_id = $4, costo = CASE WHEN $5::boolean THEN $6::numeric ELSE costo END,
+                detalle = COALESCE($7, detalle), proveedor = CASE WHEN $8::boolean THEN $9 ELSE proveedor END
+          WHERE movimiento_id = $1 AND anulado_at IS NULL`,
+        [mov.id, body.fecha, body.activo_id, body.cuenta_id, una, body.monto, detalle, proveedor !== undefined, proveedor ?? null]
+      );
+      await client.query(
+        `UPDATE equipment_maintenance em SET maquina = $2, section = $3, provider = mt.proveedor, amount = mt.costo, description = mt.detalle,
+                work_done = CASE WHEN $4::boolean THEN mt.detalle ELSE em.work_done END,
+                created_at = CASE WHEN $5::boolean THEN ((mt.fecha + TIME '12:00') AT TIME ZONE 'America/Guayaquil') ELSE em.created_at END
+           FROM campo_mantenimientos mt WHERE mt.movimiento_id = $1 AND mt.anulado_at IS NULL AND em.campo_mantenimiento_id = mt.id`,
+        [mov.id, nuevo.maquina, nuevo.maquina_tipo, detalle !== null, body.fecha !== mov.dia]
+      );
+    }
+    const cambios = ([["fecha", mov.dia, nuevo.dia], ["concepto", mov.concepto, nuevo.concepto], ["valor", `$${mov.valor.toFixed(2)}`, `$${nuevo.valor.toFixed(2)}`],
+      ["cuenta", mov.cuenta, nuevo.cuenta], ["categoría", mov.categoria, nuevo.categoria], ["máquina", mov.maquina, nuevo.maquina], ["proveedor", mov.proveedor, nuevo.proveedor]] as Array<[string, string | null, string | null]>)
+      .filter(([, x, y]) => (x ?? "") !== (y ?? "")).map(([n, x, y]) => `${n}: ${x || "—"} → ${y || "—"}`);
+    return { id: mov.id, cambios, concepto: mov.concepto as string | null };
+  });
+  res.locals.auditCorreccion = `✏️ Corrigió en Transporte «${result.concepto ?? "movimiento"}» · ${result.cambios.join(" · ") || "sin cambios"}`.slice(0, 900);
+  res.json(result);
+}));
+
 // ── Fondos por rendir / Vales de anticipo ────────────────────────────────────
 // Un vale es un egreso con estado 'PENDIENTE_RENDICION'. Al liquidarlo se compara
 // lo entregado (monto del vale) con lo realmente gastado y se genera un ajuste.
@@ -3352,7 +3431,7 @@ campoRouter.get("/caja/libro", asyncRoute(async (req, res) => {
   const rows = (await pool.query(
     `WITH libro AS (
        SELECT m.id, m.fecha, m.created_at, m.cuenta_id, m.signo, m.monto, m.concepto, m.proveedor,
-              m.categoria_id, m.naturaleza, m.par_id, m.estado, m.cliente_id,
+              m.categoria_id, m.activo_id, m.naturaleza, m.par_id, m.estado, m.cliente_id,
               m.servicio_id, m.cxp_id, m.vale_id, m.caja_sesion_id,
               m.movimiento_origen_id, m.motivo_reversion, m.reversado_at,
               c.nombre AS cuenta_nombre, cat.nombre AS categoria_nombre, a.nombre AS activo_nombre,
@@ -3365,7 +3444,7 @@ campoRouter.get("/caja/libro", asyncRoute(async (req, res) => {
        ${cuentaCond}
      )
      SELECT l.id, l.fecha, l.cuenta_id, l.signo, l.monto::float AS monto, l.concepto, l.proveedor,
-            l.categoria_id, l.naturaleza, l.par_id, l.estado,
+            l.categoria_id, l.activo_id, l.naturaleza, l.par_id, l.estado,
             l.movimiento_origen_id, l.motivo_reversion, l.reversado_at,
             l.cuenta_nombre, l.categoria_nombre, l.activo_nombre,
             l.saldo_corrido::float AS saldo_corrido,
