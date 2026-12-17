@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { inTransaction } from "../../db/transaction.js";
+import { inTransaction, simular } from "../../db/transaction.js";
 import { pool } from "../../db/pool.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
@@ -16,6 +16,7 @@ import {
   linkLotProcessReports,
   type ProcessStage
 } from "../../utils/process-reports.js";
+import { cambiarServicioDeLote } from "../../services/servicio-lote.js";
 import { recalcularTotalDeSecado } from "../../services/secado-total.js";
 import { upsertCuadrillaSecadoraEntry, autoGenerarPagosCuadrillaDeSecado, getEffectiveCuadrillaActivityByName, moverCuadrillaLlenadoDeTunel } from "./cuadrilla.js";
 import { getMatrizId } from "../../services/matriz.js";
@@ -629,35 +630,18 @@ processFlowRouter.patch("/lots/:lotId/service-type", asyncRoute(async (req, res)
   const body = z.object({
     operation_type: z.enum(["SECADO", "SECADO_PILADO", "COMPRA"])
   }).parse(req.body);
-  const lotId = req.params.lotId;
-  const op = body.operation_type;
-  const isMaquila = op !== "COMPRA";
-  const ownership = op === "COMPRA" ? "OWNED" : "MAQUILA";
-
+  const lotId = String(req.params.lotId);
+  const user = (req as AuthenticatedRequest).user;
   const out = await inTransaction(async (client) => {
-    const lot = await client.query("SELECT id FROM lots WHERE id = $1 FOR UPDATE", [lotId]);
-    if (!lot.rowCount) throw new ApiError(404, "Lote no encontrado");
-
-    const procesado = await client.query(
-      "SELECT 1 FROM processing_batches WHERE lot_id = $1 AND finished_at IS NOT NULL LIMIT 1",
-      [lotId]
-    );
-    if (procesado.rowCount) {
-      throw new ApiError(409, "El lote ya fue procesado (pilado): no se puede cambiar el tipo de servicio.");
-    }
-
-    const updated = await client.query(
-      `UPDATE lots SET operation_type = $2, is_maquila = $3, ownership = $4
-       WHERE id = $1
-       RETURNING id, lot_code, operation_type, is_maquila, ownership`,
-      [lotId, op, isMaquila, ownership]
-    );
-    // Espejo en el ticket de báscula del lote (fuente del badge y de reprocesos).
-    await client.query(
-      "UPDATE weighing_tickets SET operation_type = $2, is_maquila = $3 WHERE lot_id = $1",
-      [lotId, op, isMaquila]
-    );
-    return updated.rows[0];
+    // Con el secado ya terminado es una corrección: va por /cambiar-servicio, con la clave del administrador.
+    const secados = (await client.query(
+      `SELECT count(*)::int AS n, count(*) FILTER (WHERE d.status <> 'COMPLETED')::int AS abiertos FROM drying_tunnel_reports d
+        WHERE d.lot_id = $1 OR EXISTS (SELECT 1 FROM drying_tunnel_report_lots x WHERE x.drying_report_id = d.id AND x.lot_id = $1)`, [lotId]
+    )).rows[0];
+    if (secados.n > 0 && secados.abiertos === 0) throw new ApiError(409, "Ese secado ya terminó: cámbialo con «🔁 Cambiar el servicio» (Secadoras).");
+    const r = await cambiarServicioDeLote(client, lotId, body.operation_type, { id: user?.id, nombre: user?.name ?? user?.username });
+    res.locals.auditResumen = `🔁 Lote ${r.lot_code}: ${r.antes} → ${r.operation_type}`;
+    return { id: lotId, ...r, is_maquila: r.operation_type !== "COMPRA", ownership: r.operation_type === "COMPRA" ? "OWNED" : "MAQUILA" };
   });
 
   res.json(out);
@@ -754,6 +738,61 @@ processFlowRouter.post("/lots/:lotId/servicio-completo", requirePermiso("ANULAR"
   res.json(out);
 }));
 
+// 🔁 CAMBIAR EL SERVICIO de un arroz ya seco (2026-12-17, JOSE PIZA #609 entró como compra y era servicio de pilada):
+// compra ↔ servicio completo ↔ solo secado, mientras no se haya pilado ni liquidado.
+processFlowRouter.get("/lotes-secos/servicio", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const r = await pool.query(
+    `SELECT l.id AS lot_id, l.lot_code, upper(COALESCE(l.operation_type, 'COMPRA')) AS operation_type, l.rice_type,
+            (SELECT string_agg(DISTINCT f.full_name, ', ') FROM weighing_tickets t JOIN farmers f ON f.id = t.farmer_id WHERE t.lot_id = l.id) AS personas,
+            (SELECT count(DISTINCT t.farmer_id)::int FROM weighing_tickets t WHERE t.lot_id = l.id) AS n_personas,
+            d.tunnel_number, d.dryer_name, d.dry_method, d.total_quintals::float AS quintales, d.dry_end_at,
+            COALESCE(ar.monto, 0)::float AS cobro_secado, COALESCE(ar.abonado, 0)::float AS abonado
+       FROM lots l
+       JOIN LATERAL (
+         SELECT d.* FROM drying_tunnel_reports d
+          WHERE d.status = 'COMPLETED' AND COALESCE(d.apartado_arianos, false) = false
+            AND (d.lot_id = l.id OR EXISTS (SELECT 1 FROM drying_tunnel_report_lots x WHERE x.drying_report_id = d.id AND x.lot_id = l.id))
+          ORDER BY d.created_at DESC LIMIT 1
+       ) d ON true
+       LEFT JOIN LATERAL (
+         SELECT SUM(a.amount) AS monto, SUM(a.amount - a.balance) AS abonado FROM accounts_receivable a
+          WHERE a.reference_type = 'secado_service' AND a.reference_id = l.id AND a.status <> 'CANCELLED'
+       ) ar ON true
+      WHERE l.accionista_id = $1 AND NOT COALESCE(l.saldo_inicial, false)
+        AND l.status NOT IN ('PROCESSED', 'LIQUIDATED', 'CLOSED', 'CANCELLED')
+        AND NOT EXISTS (SELECT 1 FROM liquidations q WHERE q.status <> 'CANCELLED'
+                          AND (q.lot_id = l.id OR q.weighing_ticket_id IN (SELECT t.id FROM weighing_tickets t WHERE t.lot_id = l.id)))
+        AND NOT EXISTS (SELECT 1 FROM processing_batches b WHERE b.status <> 'CANCELLED'
+                          AND (b.lot_id = l.id OR b.id IN (SELECT x.processing_batch_id FROM processing_batch_drying_lots x WHERE x.lot_id = l.id)))
+      ORDER BY d.dry_end_at DESC NULLS LAST
+      LIMIT 200`, [(req as AuthenticatedRequest).accionistaId]
+  );
+  res.json(r.rows);
+}));
+
+processFlowRouter.post("/lots/:lotId/cambiar-servicio", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({ operation_type: z.enum(["SECADO", "SECADO_PILADO", "COMPRA"]) }).parse(req.body);
+  const lotId = String(req.params.lotId);
+  const user = (req as AuthenticatedRequest).user;
+  const out = await inTransaction(async (client) => {
+    const deEl = (await client.query("SELECT accionista_id FROM lots WHERE id = $1", [lotId])).rows[0];
+    if (!deEl) throw new ApiError(404, "Lote no encontrado");
+    if (deEl.accionista_id !== (req as AuthenticatedRequest).accionistaId) throw new ApiError(409, "Ese arroz es de otro socio: elige su operación arriba.");
+    const r = await cambiarServicioDeLote(client, lotId, body.operation_type, { id: user?.id, nombre: user?.name ?? user?.username });
+    // «Solo secado» con el secado ya terminado: se le cobra el secado ahora mismo.
+    if (body.operation_type === "SECADO") {
+      const secos = (await client.query(
+        `SELECT d.id FROM drying_tunnel_reports d WHERE d.status = 'COMPLETED' AND NOT COALESCE(d.recalentado, false)
+            AND (d.lot_id = $1 OR EXISTS (SELECT 1 FROM drying_tunnel_report_lots x WHERE x.drying_report_id = d.id AND x.lot_id = $1)) ORDER BY d.created_at`, [lotId]
+      )).rows;
+      for (const s of secos) await autoCobrarSecadoServicio(client, s.id);
+    }
+    return r;
+  });
+  res.locals.auditResumen = `🔁 Lote ${out.lot_code}: ${out.antes} → ${out.operation_type}${out.cascara_qq ? ` · cáscara ${out.cascara_qq} QQ` : ""}`;
+  res.json(out);
+}));
+
 // Registra el combustible del MOTOR (los medidores son del motor) y reparte el
 // costo entre sus secados activos según los quintales de cada uno. Así cada
 // lote —y cada accionista— paga exactamente su parte.
@@ -799,6 +838,37 @@ type LecturaCombustible = {
   diesel_inicio: number; diesel_fin: number; finalize: boolean; created_by?: string;
 };
 type SecadoParaCombustible = { id: string; tunnel_number: number | null; total_quintals: unknown; dry_start_at: unknown; dry_end_at: unknown; drying_hours: unknown };
+
+// Quita a cada túnel lo que se le había repartido de una corrida (queda sin combustible; el registro lo maneja quien llama).
+async function deshacerRepartoCombustible(client: PoolClient, rec: { id: string; gas_costo: unknown; diesel_costo: unknown }): Promise<string[]> {
+  const parts = (await client.query(
+    "SELECT id, total_quintals::float AS qq FROM drying_tunnel_reports WHERE motor_fuel_id = $1 ORDER BY created_at FOR UPDATE",
+    [rec.id]
+  )).rows;
+  // Lo que se le asignó a cada túnel queda guardado (motor_fuel_partes); los registros viejos, sin
+  // ese detalle, se deshacen como se repartieron entonces: por QQ.
+  const guardadas = new Map<string, { gas: number; diesel: number }>((await client.query(
+    "SELECT drying_report_id, gas::float AS gas, diesel::float AS diesel FROM motor_fuel_partes WHERE motor_fuel_id = $1",
+    [rec.id]
+  )).rows.map((x: { drying_report_id: string; gas: number; diesel: number }) => [x.drying_report_id, { gas: x.gas, diesel: x.diesel }]));
+  const pesos = parts.map((x) => Number(x.qq));
+  const gasQq = repartirPorPeso(Number(rec.gas_costo ?? 0), pesos);
+  const dieselQq = repartirPorPeso(Number(rec.diesel_costo ?? 0), pesos);
+  const gas = parts.map((x, i) => guardadas.get(x.id)?.gas ?? gasQq[i]);
+  const diesel = parts.map((x, i) => guardadas.get(x.id)?.diesel ?? dieselQq[i]);
+  for (let i = 0; i < parts.length; i++) {
+    await client.query(
+      `UPDATE drying_tunnel_reports
+          SET gas_costo_total = GREATEST(0, COALESCE(gas_costo_total, 0) - $2),
+              diesel_costo = GREATEST(0, COALESCE(diesel_costo, 0) - $3),
+              motor_fuel_id = NULL
+        WHERE id = $1`,
+      [parts[i].id, gas[i], diesel[i]]
+    );
+  }
+  await client.query("DELETE FROM motor_fuel_partes WHERE motor_fuel_id = $1", [rec.id]);
+  return parts.map((x) => String(x.id));
+}
 
 // Calcula el combustible del motor y lo reparte entre `rows` (sus secados). Con `pendienteId` completa el registro
 // que quedó pendiente al finalizar sin combustible; si no, crea uno nuevo.
@@ -1020,6 +1090,90 @@ processFlowRouter.post("/drying/motor-fuel/:id/omitir", requirePermiso("ANULAR")
   res.json({ ok: true });
 }));
 
+// ⛽ Corridas ya terminadas de los últimos 45 días, con lo que se les repartió: para poner el combustible que se omitió o
+// que se repartió mal (pedido del dueño 2026-12-17: «si por error no compartí el costo de combustible, ahora se pueda»).
+processFlowRouter.get("/drying/combustible-corridas", requirePermiso("ANULAR"), asyncRoute(async (_req, res) => {
+  const r = await pool.query(
+    `SELECT m.id, m.motor_number, m.pendiente, m.costo_total::float AS costo_total, m.gas_costo::float AS gas_costo, m.diesel_costo::float AS diesel_costo,
+            m.gas_bombona_inicio::float AS gas_bombona_inicio, m.gas_bombona_fin::float AS gas_bombona_fin, m.gas_cilindro_cantidad::float AS gas_cilindro_cantidad,
+            m.diesel_inicio::float AS diesel_inicio, m.diesel_fin::float AS diesel_fin,
+            min(d.dry_start_at) AS inicio, max(d.dry_end_at) AS fin,
+            json_agg(json_build_object('id', d.id, 'tunel', d.tunnel_number, 'qq', d.total_quintals::float, 'inicio', d.dry_start_at, 'fin', d.dry_end_at,
+              'socio', a.name, 'costo', (COALESCE(d.gas_costo_total, 0) + COALESCE(d.diesel_costo, 0))::float,
+              'personas', (SELECT string_agg(DISTINCT x.farmer_name, ', ') FROM drying_tunnel_report_lots x WHERE x.drying_report_id = d.id)) ORDER BY d.tunnel_number, d.created_at) AS secados
+       FROM motor_fuel_records m JOIN drying_tunnel_reports d ON d.motor_fuel_id = m.id
+       LEFT JOIN lots l ON l.id = d.lot_id LEFT JOIN accionistas a ON a.id = l.accionista_id
+      GROUP BY m.id HAVING max(d.dry_end_at) > now() - interval '45 days'
+      ORDER BY max(d.dry_end_at) DESC`
+  );
+  res.json(r.rows);
+}));
+
+// ✏️ Poner o corregir el combustible de una corrida terminada y con quién se comparte. Con `probar` solo calcula.
+processFlowRouter.post("/drying/motor-fuel/:id/corregir", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
+  const body = z.object({
+    gas_bombona_inicio: z.number().nonnegative().default(0),
+    gas_bombona_fin: z.number().nonnegative().default(0),
+    gas_cilindro_cantidad: z.number().nonnegative().default(0),
+    diesel_inicio: z.number().nonnegative().default(0),
+    diesel_fin: z.number().nonnegative().default(0),
+    secados: z.array(z.string().uuid()).min(1, "Elige al menos una secadora.").max(40),
+    probar: z.boolean().default(false)
+  }).parse(req.body);
+  const usuario = (req as AuthenticatedRequest).user?.id;
+  const trabajo = async (client: PoolClient) => {
+    const rec = (await client.query("SELECT * FROM motor_fuel_records WHERE id = $1 FOR UPDATE", [req.params.id])).rows[0];
+    if (!rec) throw new ApiError(404, "Registro de combustible no encontrado.");
+    const motor = Number(rec.motor_number);
+    await client.query("SELECT pg_advisory_xact_lock($1, $2)", [71002, motor]);
+    const propios = (await client.query("SELECT id, dry_start_at, dry_end_at FROM drying_tunnel_reports WHERE motor_fuel_id = $1", [rec.id])).rows;
+    const elegidos = [...new Set(body.secados)];
+    const secados = (await client.query(
+      `SELECT d.id, d.tunnel_number, d.total_quintals, d.dry_start_at, d.dry_end_at, d.drying_hours, d.status, d.motor_number, d.motor_fuel_id, f.costo_total::float AS costo_otro
+         FROM drying_tunnel_reports d LEFT JOIN motor_fuel_records f ON f.id = d.motor_fuel_id
+        WHERE d.id = ANY($1::uuid[]) ORDER BY d.created_at FOR UPDATE OF d`, [elegidos]
+    )).rows;
+    if (secados.length !== elegidos.length) throw new ApiError(404, "Una de las secadoras ya no existe.");
+    if (!secados.some((s) => s.motor_fuel_id === rec.id)) throw new ApiError(400, "Deja marcada al menos una secadora de esta corrida.");
+    const ini = Math.min(...propios.map((p) => new Date(p.dry_start_at).getTime())), fin = Math.max(...propios.map((p) => new Date(p.dry_end_at).getTime()));
+    for (const s of secados) {
+      const t = `La secadora ${s.tunnel_number}`;
+      if (s.status !== "COMPLETED" || !s.motor_fuel_id) throw new ApiError(409, `${t} todavía no termina: su combustible se pone al finalizar.`);
+      if (Number(s.motor_number) !== motor) throw new ApiError(409, `${t} es de otro motor.`);
+      if (s.motor_fuel_id === rec.id) continue;
+      if (Number(s.costo_otro ?? 0) > 0.004) throw new ApiError(409, `${t} ya tiene su combustible en otra corrida.`);
+      if (new Date(s.dry_start_at).getTime() >= fin || new Date(s.dry_end_at).getTime() <= ini) throw new ApiError(409, `${t} no secó a la misma hora que esta corrida: no comparten el combustible.`);
+    }
+    const cerrado = (await client.query(
+      `SELECT 1 FROM cierres_mes c WHERE c.anulado_at IS NULL AND make_date(c.anio, c.mes, 1) = date_trunc('month', ($1::timestamptz AT TIME ZONE 'America/Guayaquil'))::date LIMIT 1`, [new Date(fin).toISOString()]
+    )).rowCount;
+    if (cerrado) throw new ApiError(409, "Ese mes ya está cerrado: anula primero el cierre para cambiar su combustible.");
+
+    const antes = round2(Number(rec.costo_total ?? 0));
+    await deshacerRepartoCombustible(client, rec);
+    // La que se quitó queda sola, sin combustible; la que se sumó sale de su corrida en $0.
+    for (const p of propios.filter((x) => !elegidos.includes(String(x.id)))) {
+      await client.query(
+        `WITH nuevo AS (INSERT INTO motor_fuel_records (motor_number, total_quintals, created_by, pendiente)
+                        SELECT motor_number, total_quintals, $2, false FROM drying_tunnel_reports WHERE id = $1 RETURNING id)
+         UPDATE drying_tunnel_reports SET motor_fuel_id = (SELECT id FROM nuevo) WHERE id = $1`, [p.id, usuario ?? null]
+      );
+    }
+    const viejos = [...new Set(secados.map((s) => String(s.motor_fuel_id)).filter((x) => x !== String(rec.id)))];
+    await client.query("UPDATE drying_tunnel_reports SET motor_fuel_id = $2 WHERE id = ANY($1::uuid[])", [elegidos, rec.id]);
+    for (const v of viejos) {
+      const quedan = (await client.query("SELECT count(*)::int AS n, COALESCE(sum(total_quintals), 0) AS qq FROM drying_tunnel_reports WHERE motor_fuel_id = $1", [v])).rows[0];
+      if (quedan.n === 0) await client.query("DELETE FROM motor_fuel_records WHERE id = $1", [v]);
+      else await client.query("UPDATE motor_fuel_records SET total_quintals = $2 WHERE id = $1", [v, quedan.qq]);
+    }
+    const r = await repartirCombustibleMotor(client, { ...body, motor_number: motor, finalize: false, created_by: usuario }, secados, String(rec.id));
+    return { ...r, antes };
+  };
+  const out = body.probar ? await simular(trabajo) : await inTransaction(trabajo);
+  if (!body.probar) res.locals.auditCorreccion = `⛽ Combustible del Motor ${out.registro.motor_number}: $${out.antes.toFixed(2)} → $${Number(out.registro.costo_total).toFixed(2)} (${out.reparto.map((p) => `secadora ${p.tunel} $${p.total.toFixed(2)}`).join(", ")})`;
+  res.json(out);
+}));
+
 // Corridas finalizadas que esperan su combustible (para avisar y completarlo).
 processFlowRouter.get("/drying/combustible-pendiente", asyncRoute(async (_req, res) => {
   const r = await pool.query(
@@ -1180,31 +1334,7 @@ processFlowRouter.post("/drying/:dryingId/reabrir", requirePermiso("ANULAR"), as
     if (rep.motor_fuel_id) {
       const rec = (await client.query("SELECT * FROM motor_fuel_records WHERE id = $1 FOR UPDATE", [rep.motor_fuel_id])).rows[0];
       if (rec) {
-        const parts = (await client.query(
-          "SELECT id, total_quintals::float AS qq FROM drying_tunnel_reports WHERE motor_fuel_id = $1 ORDER BY created_at FOR UPDATE",
-          [rec.id]
-        )).rows;
-        // Lo que se le asignó a cada túnel queda guardado (motor_fuel_partes); los registros viejos, sin
-        // ese detalle, se deshacen como se repartieron entonces: por QQ.
-        const guardadas = new Map<string, { gas: number; diesel: number }>((await client.query(
-          "SELECT drying_report_id, gas::float AS gas, diesel::float AS diesel FROM motor_fuel_partes WHERE motor_fuel_id = $1",
-          [rec.id]
-        )).rows.map((x: { drying_report_id: string; gas: number; diesel: number }) => [x.drying_report_id, { gas: x.gas, diesel: x.diesel }]));
-        const pesos = parts.map((x) => Number(x.qq));
-        const gasQq = repartirPorPeso(Number(rec.gas_costo ?? 0), pesos);
-        const dieselQq = repartirPorPeso(Number(rec.diesel_costo ?? 0), pesos);
-        const gas = parts.map((x, i) => guardadas.get(x.id)?.gas ?? gasQq[i]);
-        const diesel = parts.map((x, i) => guardadas.get(x.id)?.diesel ?? dieselQq[i]);
-        for (let i = 0; i < parts.length; i++) {
-          await client.query(
-            `UPDATE drying_tunnel_reports
-                SET gas_costo_total = GREATEST(0, COALESCE(gas_costo_total, 0) - $2),
-                    diesel_costo = GREATEST(0, COALESCE(diesel_costo, 0) - $3),
-                    motor_fuel_id = NULL
-              WHERE id = $1`,
-            [parts[i].id, gas[i], diesel[i]]
-          );
-        }
+        const parts = await deshacerRepartoCombustible(client, rec);
         await client.query("DELETE FROM motor_fuel_records WHERE id = $1", [rec.id]);
         combustible = { costo_total: round2(Number(rec.costo_total ?? 0)), tuneles: parts.length };
       }

@@ -1,3 +1,4 @@
+import { BORRADO } from "../../services/caja-dia.js";
 import { anularAbonoPilada } from "../../services/abono-pilada.js";
 import { revertCuadrillaDespachoVentaEntry } from "./cuadrilla.js";
 import { Router } from "express";
@@ -1284,7 +1285,7 @@ cashRouter.get("/resumen", asyncRoute(async (req, res) => {
     SELECT COALESCE((
       SELECT cr.opening_balance + COALESCE((SELECT SUM(CASE WHEN m.movement = 'INCOME' THEN m.amount ELSE -m.amount END)
                                               FROM cash_movements m
-                                             WHERE m.cash_register_id = cr.id AND m.created_at < t.lim), 0)
+                                             WHERE m.cash_register_id = cr.id AND m.created_at < t.lim AND NOT ${BORRADO}), 0)
         FROM cash_registers cr
        WHERE cr.accionista_id = $1 AND cr.opened_at < t.lim
        ORDER BY cr.opened_at DESC LIMIT 1), 0)::float AS saldo
@@ -1301,6 +1302,7 @@ cashRouter.get("/resumen", asyncRoute(async (req, res) => {
              WHERE cr.accionista_id = $1
                AND m.created_at >= ($2::date::timestamp AT TIME ZONE 'America/Guayaquil')
                AND m.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'America/Guayaquil')
+               AND NOT ${BORRADO}
              GROUP BY 1)
      SELECT d.dia::text AS fecha, COALESCE(mov.entradas, 0)::float AS entradas, COALESCE(mov.salidas, 0)::float AS salidas,
             COALESCE(mov.n, 0)::int AS movimientos,
@@ -1308,7 +1310,7 @@ cashRouter.get("/resumen", asyncRoute(async (req, res) => {
                SELECT cr.opening_balance + COALESCE((SELECT SUM(CASE WHEN m.movement = 'INCOME' THEN m.amount ELSE -m.amount END)
                                                        FROM cash_movements m
                                                       WHERE m.cash_register_id = cr.id
-                                                        AND m.created_at < ((d.dia + 1)::timestamp AT TIME ZONE 'America/Guayaquil')), 0)
+                                                        AND m.created_at < ((d.dia + 1)::timestamp AT TIME ZONE 'America/Guayaquil') AND NOT ${BORRADO}), 0)
                  FROM cash_registers cr
                 WHERE cr.accionista_id = $1 AND cr.opened_at < ((d.dia + 1)::timestamp AT TIME ZONE 'America/Guayaquil')
                 ORDER BY cr.opened_at DESC LIMIT 1), 0))::float AS saldo_final
@@ -1330,6 +1332,7 @@ cashRouter.get("/resumen", asyncRoute(async (req, res) => {
         WHERE cr.accionista_id = $1
           AND m.created_at >= ($2::date::timestamp AT TIME ZONE 'America/Guayaquil')
           AND m.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'America/Guayaquil')
+          AND NOT ${BORRADO}
         ORDER BY m.created_at`,
       [accionistaId, q.detalle]
     )).rows;

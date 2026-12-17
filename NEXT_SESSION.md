@@ -2,6 +2,11 @@
 
 Actualizado: 2026-12-17
 
+## ▶ 17/12 · 📒 Saldos anteriores como su Excel · 🔁 servicio de un arroz ya seco · ⛽ combustible después — PUBLICADO
+- Dueño: «no me están cuadrando los saldos anteriores». Un movimiento y su anulación en la misma caja, medio y MES no cuentan en ningún día (`BORRADO` en `caja-dia.ts`, como borrar la fila del Excel): Hoja del día y `/cash/resumen`. El original sale en «anulados» de su día (`marcarBorrados`). En otra caja u otro mes siguen en sus dos fechas. El saldo de hoy no cambia.
+- «El lote de JOSE PIZA se va a poner como servicio de pilada»: `CambiarServicioSeco.tsx` (Secadoras y Producción, con clave) cambia compra ↔ servicio completo ↔ solo secado mientras no esté pilado, liquidado ni con «Proceso guardado». Todo pasa por `cambiarServicioDeLote` (`services/servicio-lote.ts`): saca o devuelve la cáscara del stock (`cambio_servicio`), y quita o deja en lo abonado el cobro del secado. Reemplaza a `SoloSecadoAServicioCompleto`. El selector de la secadora en proceso usa lo mismo (antes no movía la cáscara).
+- «Si por error no compartí el combustible»: `CombustibleCorridas.tsx` (botón «⛽ Combustible de secados terminados») pone o corrige lecturas y secadoras de una corrida terminada, también las omitidas en $0 (45 días). `POST /process-flow/drying/motor-fuel/:id/corregir` con `probar` solo calcula. Solo mismo motor y horas que se cruzan; mes cerrado no.
+
 ## ▶ 17/12 · ✏️ Corregir con TODO lo que se puede corregir, en las 3 cajas y las 2 hojas — PUBLICADO
 - Dueño: «solo me da pocas opciones para corregir, quiero que tenga todo lo que se pueda corregir en todas las cajas». `CorregirFila.tsx` (+ `CorregirVenta.tsx`, `cajaDiaComun.tsx` con los controles de la captura) reemplaza a `CorregirIngreso.tsx`: fecha, quién, qué se hizo, valor, 💵/🏦, ¿qué es? y sus selecciones; en ventas cliente, productos, dueño del arroz, cómo pagó, estiba y quién recibió la plata.
 - Solo texto/fecha → `POST /cash/dia/filas/editar` en la misma fila. Lo demás → la ruta de siempre con `renglon.reemplaza` (`r:`/`m:`/`v:` + id): en UNA transacción se deshace la fila vieja (`caja-dia-anular.ts`) y la nueva queda en su lugar (hora, registro, fotos, interés del fomento). Motivo `MOTIVO_CORREGIDO`: no sale como anulada en la Hoja del día; la bitácora guarda antes → después.

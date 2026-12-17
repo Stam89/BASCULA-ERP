@@ -83,7 +83,7 @@ export type FilaDia = {
 type Mov = {
   id: string; movement: "INCOME" | "EXPENSE"; category: string; categoria_nombre: string | null; amount: number; description: string | null; reference_type: string | null;
   reference_id: string | null; created_at: Date; reversal_of: string | null; reversed_at: Date | null; reversed_reason: string | null; medio: string; renglon_id: string | null;
-  registro?: string | number | null; maq_activo: string | null; area: string | null; por: string | null; socio: string | null; original_dia: string | null; anulado_dia: string | null;
+  registro?: string | number | null; maq_activo: string | null; area: string | null; por: string | null; socio: string | null; original_dia: string | null; anulado_dia: string | null; borrado?: boolean;
 };
 
 // Lo que otro módulo dejó en la caja, leído de su descripción: quién y qué se hizo.
@@ -168,12 +168,26 @@ export async function cajaDeLaHoja(db: Db, cajaId: string, accionistaId: string 
   return c;
 }
 
+// Un movimiento y su anulación, en la misma caja, cuenta y mes, es como una fila borrada del Excel: ninguno de los dos
+// cuenta en ningún día. Antes la plata «volvía» el día en que se anuló y los saldos anteriores no cuadraban con la hoja
+// del dueño (2026-12-17). En otra caja o ya en otro mes se queda en su fecha: lo cerrado no se mueve.
+export const BORRADO = `((m.reversed_at IS NOT NULL OR m.reversal_of IS NOT NULL) AND EXISTS (
+  SELECT 1 FROM cash_movements z WHERE (z.reversal_of = m.id OR z.id = m.reversal_of) AND z.cash_register_id = m.cash_register_id
+     AND COALESCE(z.medio, 'EFECTIVO') = COALESCE(m.medio, 'EFECTIVO') AND z.amount = m.amount AND z.movement <> m.movement
+     AND date_trunc('month', z.created_at AT TIME ZONE 'America/Guayaquil') = date_trunc('month', m.created_at AT TIME ZONE 'America/Guayaquil')))`;
+
+/** Lo anulado otro día se ve como anulado en SU día, y su contra-asiento no sale en el día en que se anuló. */
+export function marcarBorrados<T extends Pick<Mov, "borrado" | "reversal_of" | "original_dia" | "anulado_dia">>(movs: T[], fecha: string): T[] {
+  for (const m of movs) if (m.borrado) { if (m.reversal_of) m.original_dia = fecha; else m.anulado_dia = fecha; }
+  return movs;
+}
+
 /** Efectivo de la gaveta al empezar un día (todo lo de antes de las 00:00 de ese día en Ecuador). */
 export async function saldoGavetaAntesDe(db: Db, cajaId: string, fecha: string): Promise<number> {
   const r = (await db.query(
     `SELECT COALESCE(cr.opening_balance_cash, CASE WHEN cr.tipo = 'BANCO' THEN 0 ELSE cr.opening_balance END, 0)::float AS apertura,
             COALESCE((SELECT sum(CASE WHEN m.movement = 'INCOME' THEN m.amount ELSE -m.amount END) FROM cash_movements m
-                       WHERE m.cash_register_id = cr.id AND COALESCE(m.medio, 'EFECTIVO') = 'EFECTIVO' AND ${DIA("m.created_at")} < $2::date), 0)::float AS antes
+                       WHERE m.cash_register_id = cr.id AND COALESCE(m.medio, 'EFECTIVO') = 'EFECTIVO' AND ${DIA("m.created_at")} < $2::date AND NOT ${BORRADO}), 0)::float AS antes
        FROM cash_registers cr WHERE cr.id = $1`,
     [cajaId, fecha]
   )).rows[0] as { apertura: number; antes: number } | undefined;
@@ -185,7 +199,7 @@ export async function saldoBancoAntesDe(db: Db, cajaId: string, fecha: string): 
   const r = (await db.query(
     `SELECT COALESCE(cr.opening_balance_bank, CASE WHEN cr.tipo = 'BANCO' THEN cr.opening_balance ELSE 0 END, 0)::float AS apertura,
             COALESCE((SELECT sum(CASE WHEN m.movement = 'INCOME' THEN m.amount ELSE -m.amount END) FROM cash_movements m
-                       WHERE m.cash_register_id = cr.id AND m.medio = 'BANCO' AND ${DIA("m.created_at")} < $2::date), 0)::float AS antes
+                       WHERE m.cash_register_id = cr.id AND m.medio = 'BANCO' AND ${DIA("m.created_at")} < $2::date AND NOT ${BORRADO}), 0)::float AS antes
        FROM cash_registers cr WHERE cr.id = $1`,
     [cajaId, fecha]
   )).rows[0] as { apertura: number; antes: number } | undefined;
@@ -317,7 +331,8 @@ export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
     `SELECT m.id, m.movement, m.category, k.nombre AS categoria_nombre, m.amount::float AS amount, m.description, m.reference_type, m.reference_id, m.created_at,
             m.reversal_of, m.reversed_at, m.reversed_reason, COALESCE(m.medio, 'EFECTIVO') AS medio, m.renglon_id, m.registro, m.maq_activo, m.area, u.name AS por, s.name AS socio,
             ${DIA("o.created_at")}::text AS original_dia,
-            (SELECT ${DIA("x.created_at")}::text FROM cash_movements x WHERE x.reversal_of = m.id ORDER BY x.created_at LIMIT 1) AS anulado_dia
+            (SELECT ${DIA("x.created_at")}::text FROM cash_movements x WHERE x.reversal_of = m.id ORDER BY x.created_at LIMIT 1) AS anulado_dia,
+            ${BORRADO} AS borrado
        FROM cash_movements m
        LEFT JOIN cash_categories k ON k.codigo = COALESCE(m.categoria_por_cuenta, m.category)
        LEFT JOIN users u ON u.id = m.created_by
@@ -327,6 +342,7 @@ export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
       ORDER BY m.created_at, m.registro`,
     [caja.id, fecha]
   )).rows as Mov[];
+  marcarBorrados(movs, fecha);
   const renglones = (await db.query(
     `SELECT r.id, r.bloque, r.quien, r.detalle, r.monto::float AS monto, r.sin_gaveta, r.flujo, r.datos, r.reportar, r.reportado_at, r.reportado_nota,
             r.anulado_at, r.anulado_motivo, r.created_at, r.registro, u.name AS por
@@ -347,11 +363,11 @@ export async function leerDia(db: Db, caja: CajaHoja, fecha: string) {
   const entro = pos(op, "efecto");
   const salio = neg(op, "efecto");
   // La verdad es la suma de los movimientos en efectivo del día; las filas solo la explican (descuadre debe ser 0).
-  const neto = round2(movs.reduce((s, m) => s + efectoDe(m), 0));
+  const neto = round2(movs.filter((m) => !m.borrado).reduce((s, m) => s + efectoDe(m), 0));
   const disponible = round2(anterior + neto);
   const tieneBanco = caja.tipo !== "EFECTIVO";
   const anteriorBanco = tieneBanco ? await saldoBancoAntesDe(db, caja.id, fecha) : 0;
-  const netoBanco = round2(movs.reduce((s, m) => s + bancoDe(m), 0));
+  const netoBanco = round2(movs.filter((m) => !m.borrado).reduce((s, m) => s + bancoDe(m), 0));
   const conteo = (await db.query(
     "SELECT lineas, apartado, contado::float AS contado, disponible::float AS disponible, diferencia::float AS diferencia, nota, updated_at FROM caja_conteos WHERE cash_register_id = $1 AND fecha = $2",
     [caja.id, fecha]

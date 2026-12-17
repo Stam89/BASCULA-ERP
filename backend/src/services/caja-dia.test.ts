@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armarFilas, detalleVentaSinPlata, type VentaSinPlata } from "./caja-dia.js";
+import { armarFilas, detalleVentaSinPlata, marcarBorrados, type VentaSinPlata } from "./caja-dia.js";
 
 // 📝 Hoja del día: las ventas detalle hechas en Caja › Venta detalle que no movieron la gaveta (fiadas, a su cuenta, las
 // cobró el dueño) se ven en su hora, sin sumar (pedido del dueño 2026-12-07).
@@ -74,5 +74,24 @@ describe("Hoja del día · traslado efectivo ↔ banco", () => {
     const m = { ...mov("TRANSF", 300, "2026-12-07T21:00:00Z", 50), medio: "BANCO" };
     const { filas } = armarFilas(DIA, [m] as unknown as Movs, []);
     expect(filas[0]).toMatchObject({ efecto: 0, banco: 50, traslado: false, sin_gaveta: "banco" });
+  });
+});
+
+describe("Hoja del día · lo anulado OTRO día es como borrar la fila", () => {
+  const original = () => ({ ...mov("CUCA", 100, "2026-12-07T15:00:00Z", 11), reversed_at: new Date("2026-12-08T15:00:00Z"), reversed_reason: "error", anulado_dia: "2026-12-08", borrado: true });
+  const contra = () => ({ ...mov("X", 200, "2026-12-08T15:00:00Z", 11), movement: "EXPENSE", reversal_of: "CUCA", original_dia: "2026-12-07", borrado: true });
+
+  it("en su día sale entre los anulados y no suma", () => {
+    const { filas, anulados } = armarFilas(DIA, marcarBorrados([original()], DIA) as unknown as Movs, []);
+    expect(filas).toEqual([]);
+    expect(anulados.map((f) => [f.quien, f.efecto])).toEqual([["CUCA", 0]]);
+  });
+  it("el día en que se anuló no aparece la devolución", () => {
+    const { filas, anulados } = armarFilas("2026-12-08", marcarBorrados([contra()], "2026-12-08") as unknown as Movs, []);
+    expect([...filas, ...anulados]).toEqual([]);
+  });
+  it("anulado en otro mes (o en otra caja) sigue en las dos fechas", () => {
+    const { filas } = armarFilas("2026-12-08", marcarBorrados([{ ...contra(), borrado: false }], "2026-12-08") as unknown as Movs, []);
+    expect(filas.map((f) => f.efecto)).toEqual([-11]);
   });
 });

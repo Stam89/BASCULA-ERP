@@ -8,7 +8,8 @@ import { TarifaClientesSelectora } from "./components/TarifaClientesSelectora";
 import { PrestamoSelectora } from "./components/PrestamoSelectora";
 import { PagoDirectoTransporte } from "./components/PagoDirectoTransporte";
 import { PesoBascula, type PesajeSalida } from "./components/PesoBascula";
-import { SoloSecadoAServicioCompleto } from "./components/SoloSecadoAServicioCompleto";
+import { CambiarServicioSeco } from "./components/CambiarServicioSeco";
+import { CombustibleCorridas } from "./components/CombustibleCorridas";
 import { apiFetch, apiOk, apiGet, apiGetSRI, leerAvisoDeSesion, apiGetBasculaStatus, apiPatch, apiPost, apiPut, checkHealth, getActiveAccionistaId, setActiveAccionistaId, SIN_CONEXION } from "./api";
 import { useTablasEnTarjetasErp } from "./campo/tablasMovil";
 import { useRecargaAlCambiarDia } from "./recargaDiaNuevo";
@@ -2752,6 +2753,7 @@ export function App() {
   const [secadorGuardiaBusy, setSecadorGuardiaBusy] = useState(false);
   const [secadorasVista, setSecadorasVista] = useState<"operacion" | "guardia">("operacion");
   const [secadoPasadoAbierto, setSecadoPasadoAbierto] = useState(false);
+  const [corridasAbierto, setCorridasAbierto] = useState(false);
   useEffect(() => {
     // Si la aplicación queda abierta del domingo al lunes, inicia la nueva
     // semana sin conservar en pantalla al responsable de la semana anterior.
@@ -17225,9 +17227,19 @@ Motivo (obligatorio):`, ""));
               </nav>
             </div>
             {secadorasVista === "operacion" && canAnular && (
-              <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end" }}>
+              <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" onClick={() => setCorridasAbierto(true)}>⛽ Combustible de secados terminados</button>
                 <button type="button" onClick={() => setSecadoPasadoAbierto(true)}>🕒 Secado ya hecho (omitir combustible)</button>
               </div>
+            )}
+            {secadorasVista === "operacion" && canAnular && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <CambiarServicioSeco avisar={(m, t) => addToast(m, t ?? "success")} confirmar={confirmar} onCambio={refresh} version={dryingReports} />
+              </div>
+            )}
+            {corridasAbierto && (
+              <CombustibleCorridas onCerrar={() => setCorridasAbierto(false)}
+                onGuardado={(msg) => { setCorridasAbierto(false); addToast(msg, "success"); refresh().catch(() => undefined); loadMotorActive().catch(() => undefined); }} />
             )}
             {secadoPasadoAbierto && (
               <SecadoPasadoModal
@@ -19326,7 +19338,7 @@ Motivo (obligatorio):`, ""));
                     return (
                       <>
                         {canAnular && (
-                          <SoloSecadoAServicioCompleto avisar={(m, t) => addToast(m, t ?? "success")} confirmar={confirmar} onCambio={refresh} />
+                          <CambiarServicioSeco avisar={(m, t) => addToast(m, t ?? "success")} confirmar={confirmar} onCambio={refresh} version={dryingReports} />
                         )}
                         <div>
                           <span style={{ display: "block", marginBottom: 6, fontWeight: 600 }}>Secadoras finalizadas <span className="muted" style={{ fontWeight: 400 }}>(una, o varias si el arroz se mezcló)</span></span>
