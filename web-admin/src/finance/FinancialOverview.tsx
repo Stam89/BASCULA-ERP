@@ -28,7 +28,7 @@ export type FinancialOverviewData = {
     ingresos: { ventas: number; servicio_pilado: number; otros_ingresos?: number; intereses_fomentos?: number; total: number };
     costo_ventas: { mercaderia_vendida: number; combustible_secado: number; servicios_recibidos?: number; total: number };
     utilidad_bruta: number; margen_bruto_pct: number;
-    gastos_operativos: { gastos_generales: number; mano_obra: number; depreciacion: number; total: number };
+    gastos_operativos: { gastos_generales: number; mano_obra: number; depreciacion: number; a_credito?: number; a_credito_por_pagar?: number; total: number };
     gastos_financieros?: { intereses_prestamos: number; otros_cargos_prestamos: number; total: number };
     utilidad_neta: number; margen_neto_pct: number;
   };
@@ -142,6 +142,7 @@ export default function FinancialOverview({ data, onOpenCostDetail }: { data: Fi
           <tr><td colSpan={2} style={{ fontWeight: 800, background: "var(--c-surface-2)" }}>COSTO DE VENTAS</td></tr><tr><td><button type="button" className="linkBtn" onClick={() => onOpenCostDetail("mercaderia")}>Mercadería vendida 🔍</button></td><td className="num">{money(data.resultados.costo_ventas.mercaderia_vendida)}</td></tr><tr><td><button type="button" className="linkBtn" onClick={() => onOpenCostDetail("combustible")}>Combustible de secado 🔍</button></td><td className="num">{money(data.resultados.costo_ventas.combustible_secado)}</td></tr><tr><td>Servicios recibidos <small className="muted">(pilado, empaque, selección, fletes)</small></td><td className="num">{money(data.resultados.costo_ventas.servicios_recibidos ?? 0)}</td></tr>
           <tr style={{ fontWeight: 700, borderTop: "1px solid var(--c-border)" }}><td>UTILIDAD BRUTA <small className="muted">({data.resultados.margen_bruto_pct}%)</small></td><td className="num">{money(data.resultados.utilidad_bruta)}</td></tr>
           <tr><td colSpan={2} style={{ fontWeight: 800, background: "var(--c-surface-2)" }}>GASTOS OPERATIVOS</td></tr><tr><td>Gastos generales</td><td className="num">{money(data.resultados.gastos_operativos.gastos_generales)}</td></tr><tr><td>Mano de obra</td><td className="num">{money(data.resultados.gastos_operativos.mano_obra)}</td></tr><tr><td>Depreciación</td><td className="num">{money(data.resultados.gastos_operativos.depreciacion)}</td></tr>
+          {(data.resultados.gastos_operativos.a_credito ?? 0) > 0 && <tr><td colSpan={2} className="muted" style={{ fontSize: 12 }}>🧾 Incluye {money(data.resultados.gastos_operativos.a_credito ?? 0)} registrados a crédito en el período; de eso faltan por pagar {money(data.resultados.gastos_operativos.a_credito_por_pagar ?? 0)}. Cuando se paguen no se vuelven a sumar.</td></tr>}
           {(data.resultados.gastos_financieros?.total ?? 0) > 0 && <>
             <tr><td colSpan={2} style={{ fontWeight: 800, background: "var(--c-surface-2)" }}>GASTOS FINANCIEROS</td></tr>
             <tr><td>Intereses de préstamos</td><td className="num">{money(data.resultados.gastos_financieros?.intereses_prestamos)}</td></tr>

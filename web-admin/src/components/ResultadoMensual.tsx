@@ -11,9 +11,10 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { apiFetch, apiGet, apiOk, apiPatch, apiPost } from "../api";
 import { hoyLocal, money } from "../format";
 import { confirmar } from "./Dialogo";
+import { EstadoCosto, ResumenPagoCosto, textoEstadoCosto } from "./EstadoCosto";
 
-type Mov = { fecha: string; descripcion: string; monto: number; categoria: string; subcategoria: string | null; categoria_codigo: string; tipo_nomina: string | null };
-type Rubro = { id: string; nombre: string; claves: string[]; categorias: string[]; nomina: string[]; costo_estimado_qq: number; gasto_total: number; costo_real_qq: number; alerta: boolean; detalle: Mov[] };
+type Mov = { fecha: string; descripcion: string; monto: number; categoria: string; subcategoria: string | null; categoria_codigo: string; tipo_nomina: string | null; por_pagar?: number };
+type Rubro = { id: string; nombre: string; claves: string[]; categorias: string[]; nomina: string[]; costo_estimado_qq: number; gasto_total: number; costo_real_qq: number; alerta: boolean; por_pagar?: number; detalle: Mov[] };
 type CategoriaCaja = { codigo: string; nombre: string; activo?: boolean; aplicable_a?: string };
 // Misma comparación de nombres que el backend (minúsculas, sin tildes en vocales).
 const sinTilde = (t: string) => t.toLowerCase().replace(/[áéíóú]/g, (c) => "aeiou"["áéíóú".indexOf(c)]);
@@ -30,8 +31,10 @@ type Reporte = {
   /** Cáscara recibida en báscula por tipo de servicio (informativo). */
   recepcion?: { tipos: Array<{ tipo: string; nombre: string; tickets: number; qq: number; kg: number }>; total_qq: number; total_servicios_qq: number; total_tickets: number };
   rubros: Rubro[];
-  sin_clasificar: { monto: number; detalle: Mov[] };
+  sin_clasificar: { monto: number; por_pagar?: number; detalle: Mov[] };
   excluidos: Array<{ categoria: string; monto: number }>;
+  /** Del costo del mes: cuánto ya se pagó y cuánto sigue en Por Pagar. */
+  costos_pagados?: number; costos_por_pagar?: number;
   total_costos: number; costo_real_qq: number; costo_estimado_qq: number;
   ingresos: Ingreso[]; total_ingresos: number;
   financieros: Array<{ id: string; concepto: string; monto: number; nota: string | null; origen?: "auto" | "manual" }>; total_financieros: number;
@@ -234,9 +237,9 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
       const cls = conGasto ? (r.alerta ? "alerta" : "ok") : "";
       return `<tr><td>${esc(r.nombre)}</td><td class="num">${porQq(r.costo_estimado_qq)}</td>` +
         `<td class="num">${conGasto ? dinero(r.gasto_total) : "—"}</td>` +
-        `<td class="num ${cls}">${conGasto ? porQq(r.costo_real_qq) : "—"}</td></tr>`;
+        `<td class="num ${cls}">${conGasto ? porQq(r.costo_real_qq) : "—"}</td><td>${conGasto ? esc(textoEstadoCosto(r.gasto_total, r.por_pagar)) : "—"}</td></tr>`;
     }).join("") + (rep.sin_clasificar.monto > 0
-      ? `<tr><td><b>Sin clasificar</b></td><td class="num">—</td><td class="num">${dinero(rep.sin_clasificar.monto)}</td><td class="num">${porQq(qq > 0 ? rep.sin_clasificar.monto / qq : 0)}</td></tr>`
+      ? `<tr><td><b>Sin clasificar</b></td><td class="num">—</td><td class="num">${dinero(rep.sin_clasificar.monto)}</td><td class="num">${porQq(qq > 0 ? rep.sin_clasificar.monto / qq : 0)}</td><td>${esc(textoEstadoCosto(rep.sin_clasificar.monto, rep.sin_clasificar.por_pagar))}</td></tr>`
       : "");
 
     const filasIngresos = [
@@ -289,10 +292,11 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
 
       <section>
         <h3>Costos operativos por rubro</h3>
-        <table><thead><tr><th>Rubro</th><th class="num">Costo estimado</th><th class="num">Gasto</th><th class="num">Costo real</th></tr></thead>
+        <table><thead><tr><th>Rubro</th><th class="num">Costo estimado</th><th class="num">Gasto</th><th class="num">Costo real</th><th>Estado</th></tr></thead>
           <tbody>${filasRubros}</tbody>
-          <tfoot><tr><td>TOTAL COSTOS OPERATIVOS</td><td class="num">${porQq(rep.costo_estimado_qq)}</td><td class="num">${dinero(rep.total_costos)}</td><td class="num">${porQq(rep.costo_real_qq)}</td></tr></tfoot>
+          <tfoot><tr><td>TOTAL COSTOS OPERATIVOS</td><td class="num">${porQq(rep.costo_estimado_qq)}</td><td class="num">${dinero(rep.total_costos)}</td><td class="num">${porQq(rep.costo_real_qq)}</td><td></td></tr></tfoot>
         </table>
+        <div class="nota"><b>Ya pagado: ${dinero(rep.costos_pagados ?? rep.total_costos)} · A crédito, falta pagar: ${dinero(rep.costos_por_pagar ?? 0)}</b> (lo comprado a crédito cuenta en el mes en que se registró).</div>
         <div class="nota">En rojo: el costo real por QQ supera el estimado.</div>
       </section>
 
@@ -373,7 +377,7 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
               </div>
               <table className="rm-table">
                 <thead><tr>
-                  <th>Rubro</th><th className="num">Costo estimado</th><th className="num">Gasto</th><th className="num">Costo real</th>
+                  <th>Rubro</th><th className="num">Costo estimado</th><th className="num">Gasto</th><th className="num">Costo real</th><th>Estado</th>
                 </tr></thead>
                 <tbody>
                   {rep.rubros.map((r) => (
@@ -388,11 +392,12 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
                         <td className={`num ${r.gasto_total > 0 ? (r.alerta ? "rm-alerta" : "rm-ok") : ""}`} title={r.alerta ? "Supera el costo estimado" : ""}>
                           {r.gasto_total > 0 ? porQq(r.costo_real_qq) : <span className="rm-muted">—</span>}
                         </td>
+                        <td>{r.gasto_total > 0 ? <EstadoCosto monto={r.gasto_total} porPagar={r.por_pagar} /> : <span className="rm-muted">—</span>}</td>
                       </tr>
                       {abierto === r.id && r.detalle.map((m, i) => (
                         <tr key={`${r.id}-${i}`} className="rm-det">
                           <td colSpan={2} style={{ paddingLeft: 26 }}>{m.fecha} · {m.descripcion}{m.subcategoria ? <span className="rm-muted"> · {m.subcategoria}</span> : null}</td>
-                          <td className="num">{dinero(m.monto)}</td><td />
+                          <td className="num">{dinero(m.monto)}</td><td /><td><EstadoCosto monto={m.monto} porPagar={m.por_pagar} /></td>
                         </tr>
                       ))}
                     </Fragment>
@@ -403,6 +408,7 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
                         <td style={{ fontWeight: 700, color: "#9a3412" }}>{abierto === "sin" ? "▾ " : "▸ "}Sin clasificar ({rep.sin_clasificar.detalle.length})</td>
                         <td className="num rm-muted">—</td><td className="num">{dinero(rep.sin_clasificar.monto)}</td>
                         <td className="num">{porQq(rep.cascara.total > 0 ? rep.sin_clasificar.monto / rep.cascara.total : 0)}</td>
+                        <td><EstadoCosto monto={rep.sin_clasificar.monto} porPagar={rep.sin_clasificar.por_pagar} /></td>
                       </tr>
                       {abierto === "sin" && rep.sin_clasificar.detalle.map((m, i) => (
                         <tr key={`sin-${i}`} className="rm-det">
@@ -415,7 +421,7 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
                               </select>
                             )}
                           </td>
-                          <td className="num">{dinero(m.monto)}</td>
+                          <td className="num">{dinero(m.monto)}</td><td><EstadoCosto monto={m.monto} porPagar={m.por_pagar} /></td>
                         </tr>
                       ))}
                     </>
@@ -427,9 +433,11 @@ export function ResultadoMensual({ puedeEditar, avisar, calcularGana, onCategori
                     <td className="num">{porQq(rep.costo_estimado_qq)}</td>
                     <td className="num">{dinero(rep.total_costos)}</td>
                     <td className={`num ${costoAlto ? "rm-alerta" : "rm-ok"}`}>{porQq(rep.costo_real_qq)}</td>
+                    <td />
                   </tr>
                 </tfoot>
               </table>
+              <ResumenPagoCosto pagado={rep.costos_pagados ?? rep.total_costos} porPagar={rep.costos_por_pagar ?? 0} />
               {rep.excluidos.length > 0 && (
                 <p className="rm-sub" style={{ fontSize: 11.5 }}>No son costo operativo (no se suman): {rep.excluidos.map((e) => `${e.categoria} ${dinero(e.monto)}`).join(" · ")}.</p>
               )}

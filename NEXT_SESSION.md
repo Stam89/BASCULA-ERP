@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-17
 
+## ▶ 17/12 · 🧾 Gasto a crédito = costo del mes en que se registra (devengado) — PUBLICADO
+- Dueño: las facturas a crédito (KIN GAS 114501 $233.92 y 114520 $174.93) deben entrar a Costos Operativos y Estados Financieros el día que se registran, sin tocar la caja; al pagarlas no se vuelven a sumar.
+- `services/gasto-credito.ts`: `costoDelEgreso("m")` = egreso de caja menos lo que pagó cuentas `gasto_credito` (usa el desglose `cash_movement_cuentas` o la referencia directa). El gasto entra por `accounts_payable` (monto completo, fecha de la cuenta, sin anuladas). Lo usan `resultado-mensual.ts`, `costos.ts` (Consolidado) y `finance.ts` (Estado de Resultados). Todo cálculo NUEVO de costos con egresos de caja debe usarlo. El flujo de caja, las hojas de Caja y Reportes › Gastos siguen siendo solo plata que se movió.
+- Antes contaba recién al pagarse (en el mes del pago) y, si lo pagaba otro socio, nunca.
+- Pantalla: columna «Estado» (`components/EstadoCosto.tsx`: ✅ Pagado / ⏳ A crédito · Pendiente / falta $X) por rubro y por factura, y resumen «Ya pagado / falta pagar» (también en impresión, CSV y Excel). El saldo por pagar es el de HOY, aunque se mire un mes pasado.
+- Conocido: el «Consolidado Mensual» suma TODO egreso de la caja (pagos por socios, traspasos, fomentos…), no solo costos; el costo real de la Matriz es el «Resultado mensual». Pendiente de decisión del dueño.
+
 ## ▶ 17/12 · 📒 Saldos anteriores como su Excel · 🔁 servicio de un arroz ya seco · ⛽ combustible después — PUBLICADO
 - Dueño: «no me están cuadrando los saldos anteriores». Un movimiento y su anulación en la misma caja, medio y MES no cuentan en ningún día (`BORRADO` en `caja-dia.ts`, como borrar la fila del Excel): Hoja del día y `/cash/resumen`. El original sale en «anulados» de su día (`marcarBorrados`). En otra caja u otro mes siguen en sus dos fechas. El saldo de hoy no cambia.
 - «El lote de JOSE PIZA se va a poner como servicio de pilada»: `CambiarServicioSeco.tsx` (Secadoras y Producción, con clave) cambia compra ↔ servicio completo ↔ solo secado mientras no esté pilado, liquidado ni con «Proceso guardado». Todo pasa por `cambiarServicioDeLote` (`services/servicio-lote.ts`): saca o devuelve la cáscara del stock (`cambio_servicio`), y quita o deja en lo abonado el cobro del secado. Reemplaza a `SoloSecadoAServicioCompleto`. El selector de la secadora en proceso usa lo mismo (antes no movía la cáscara).

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool } from "../../db/pool.js";
 import { asyncRoute } from "../../http/async-route.js";
 import { ApiError } from "../../http/error-handler.js";
+import { costoDelEgreso, estadoDelCosto } from "../../services/gasto-credito.js";
 import type { AuthenticatedRequest } from "../../auth/require-auth.js";
 
 export const costosRouter = Router();
@@ -18,6 +19,7 @@ const COSTO_SELECT = `
 // Arma la matriz "Costo Operativo Mensual" a partir de lo que YA existe:
 //  · Egresos de Caja del mes (cash_movements EXPENSE) agrupados por RUBRO =
 //    subcategoría (etiqueta libre del operador, req 5) o, si no hay, la categoría.
+//  · Gastos A CRÉDITO del mes (accounts_payable gasto_credito) por su total, pagados o no; su pago no vuelve a sumar.
 //  · Los 6 rubros de la tabla costo_operativo (registro por corrida) del mes.
 // Cada rubro se divide por los QQ producidos del mes (production_yields) → $/QQ.
 // Además consolida ingresos (servicio de pilada + ventas) y calcula la utilidad.
@@ -44,22 +46,32 @@ costosRouter.get("/consolidado-mensual", asyncRoute(async (req, res) => {
   const qq = q.qq && q.qq > 0 ? q.qq : qqAuto;
 
   // Egresos de caja del mes por rubro (subcategoría o categoría), con su detalle.
+  type Detalle = { fecha: string; descripcion: string; monto: number; por_pagar: number; a_credito: boolean };
   const cajaRows = (await pool.query(
-    `SELECT COALESCE(NULLIF(TRIM(m.subcategoria), ''), m.category) AS rubro,
-            SUM(m.amount)::float AS monto,
+    `SELECT COALESCE(NULLIF(TRIM(x.subcategoria), ''), x.category) AS rubro,
+            SUM(x.monto)::float AS monto, SUM(x.por_pagar)::float AS por_pagar,
             json_agg(json_build_object(
-              'fecha', to_char(m.created_at,'YYYY-MM-DD'),
-              'descripcion', COALESCE(m.description, m.subcategoria, m.category),
-              'monto', m.amount::float) ORDER BY m.created_at) AS detalle
-       FROM cash_movements m
-       JOIN cash_registers r ON r.id = m.cash_register_id
-      WHERE r.accionista_id = $1 AND m.movement = 'EXPENSE'
-        AND m.reversal_of IS NULL AND m.reversed_at IS NULL
-        AND m.created_at >= $2 AND m.created_at < $3
+              'fecha', to_char(x.created_at,'YYYY-MM-DD'),
+              'descripcion', COALESCE(x.description, x.subcategoria, x.category),
+              'monto', x.monto::float, 'por_pagar', x.por_pagar::float, 'a_credito', x.a_credito) ORDER BY x.created_at) AS detalle
+       FROM (
+         SELECT m.created_at, m.category, m.subcategoria, m.description, ${costoDelEgreso("m")} AS monto, 0::numeric AS por_pagar, false AS a_credito
+           FROM cash_movements m
+           JOIN cash_registers r ON r.id = m.cash_register_id
+          WHERE r.accionista_id = $1 AND m.movement = 'EXPENSE'
+            AND m.reversal_of IS NULL AND m.reversed_at IS NULL
+            AND m.created_at >= $2 AND m.created_at < $3
+         UNION ALL
+         SELECT ap.created_at, COALESCE(ap.categoria, 'PAGO_PROVEEDOR'), ap.subcategoria, ap.description, ap.amount, ap.balance, true
+           FROM accounts_payable ap
+          WHERE ap.accionista_id = $1 AND ap.reference_type = 'gasto_credito' AND ap.status <> 'CANCELLED'
+            AND ap.created_at >= $2 AND ap.created_at < $3
+       ) x
+      WHERE x.monto > 0.004
       GROUP BY 1
       ORDER BY 2 DESC`,
     [accionistaId, ini, finExcl]
-  )).rows as Array<{ rubro: string; monto: number; detalle: Array<{ fecha: string; descripcion: string; monto: number }> }>;
+  )).rows as Array<{ rubro: string; monto: number; por_pagar: number; detalle: Detalle[] }>;
 
   // Rubros fijos de la tabla costo_operativo (registro por corrida) del mes.
   const co = (await pool.query(
@@ -75,16 +87,20 @@ costosRouter.get("/consolidado-mensual", asyncRoute(async (req, res) => {
   const totalCaja = cajaRows.reduce((s, r) => s + Number(r.monto), 0);
   const umbral = Math.max(50, totalCaja * 0.05);   // < 5% del total (o < $50) → se agrupa
 
-  type Rubro = { rubro: string; monto: number; costo_qq: number; origen: string; detalle: Array<{ fecha: string; descripcion: string; monto: number }> };
+  type Rubro = { rubro: string; monto: number; por_pagar: number; costo_qq: number; origen: string; detalle: Array<Detalle & { estado?: string }> };
   const rubros: Rubro[] = [];
-  const otros: Rubro = { rubro: "Otros (varios)", monto: 0, costo_qq: 0, origen: "caja", detalle: [] };
+  const otros: Rubro = { rubro: "Otros (varios)", monto: 0, por_pagar: 0, costo_qq: 0, origen: "caja", detalle: [] };
   for (const r of cajaRows) {
     const monto = Math.round(Number(r.monto) * 100) / 100;
-    if (monto < umbral && cajaRows.length > 3) {
+    const porPagar = Math.round(Number(r.por_pagar) * 100) / 100;
+    const detalle = r.detalle.map((d) => ({ ...d, estado: estadoDelCosto(d.monto, d.por_pagar) }));
+    // Lo comprado a crédito siempre con su propia fila: hay que ver cuánto falta pagar de cada rubro.
+    if (monto < umbral && cajaRows.length > 3 && !detalle.some((d) => d.a_credito)) {
       otros.monto = Math.round((otros.monto + monto) * 100) / 100;
-      otros.detalle.push(...r.detalle);
+      otros.por_pagar = Math.round((otros.por_pagar + porPagar) * 100) / 100;
+      otros.detalle.push(...detalle);
     } else {
-      rubros.push({ rubro: r.rubro, monto, costo_qq: qq > 0 ? monto / qq : 0, origen: "caja", detalle: r.detalle });
+      rubros.push({ rubro: r.rubro, monto, por_pagar: porPagar, costo_qq: qq > 0 ? monto / qq : 0, origen: "caja", detalle });
     }
   }
   if (otros.monto > 0) { otros.costo_qq = qq > 0 ? otros.monto / qq : 0; rubros.push(otros); }
@@ -95,10 +111,11 @@ costosRouter.get("/consolidado-mensual", asyncRoute(async (req, res) => {
     ["Desgaste", Number(co.desgaste)], ["Otros (corrida)", Number(co.otros)]
   ];
   for (const [label, monto] of coLabels) {
-    if (monto > 0.005) rubros.push({ rubro: label, monto, costo_qq: qq > 0 ? monto / qq : 0, origen: "costo", detalle: [] });
+    if (monto > 0.005) rubros.push({ rubro: label, monto, por_pagar: 0, costo_qq: qq > 0 ? monto / qq : 0, origen: "costo", detalle: [] });
   }
 
   const totalCosto = Math.round(rubros.reduce((s, r) => s + r.monto, 0) * 100) / 100;
+  const totalPorPagar = Math.round(rubros.reduce((s, r) => s + r.por_pagar, 0) * 100) / 100;
   const costoRealQQ = qq > 0 ? Math.round((totalCosto / qq) * 10000) / 10000 : 0;
 
   // Ingresos del mes (lo que YA existe): servicio de pilada + ventas.
@@ -123,7 +140,7 @@ costosRouter.get("/consolidado-mensual", asyncRoute(async (req, res) => {
   res.json({
     periodo: `${q.year}-${String(q.month).padStart(2, "0")}`,
     qq_producidos: qqAuto, qq_usados: qq, qq_manual: q.qq != null,
-    rubros, total_costo: totalCosto, costo_real_qq: costoRealQQ,
+    rubros, total_costo: totalCosto, total_pagado: Math.round((totalCosto - totalPorPagar) * 100) / 100, total_por_pagar: totalPorPagar, costo_real_qq: costoRealQQ,
     ingresos, total_ingresos: totalIngresos, financiero, ganancia_neta: gananciaNeta
   });
 }));

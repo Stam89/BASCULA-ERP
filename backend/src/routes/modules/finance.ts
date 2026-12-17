@@ -745,6 +745,10 @@ function construirExcelEstados(opts: { data: DatosEstados; activos: ActivosFijos
   linea(ws2, "Mano de obra", e.gastos_operativos.mano_obra, { sangria: 3 });
   linea(ws2, "Depreciación", e.gastos_operativos.depreciacion, { sangria: 3 });
   linea(ws2, "Total gastos operativos", e.gastos_operativos.total, { negrita: true });
+  if (e.gastos_operativos.a_credito > 0) {
+    linea(ws2, "De ese total: registrado a crédito", e.gastos_operativos.a_credito, { sangria: 3 });
+    linea(ws2, "De lo registrado a crédito: aún por pagar", e.gastos_operativos.a_credito_por_pagar, { sangria: 3 });
+  }
   ws2.addRow([]);
   seccion(ws2, "GASTOS FINANCIEROS");
   linea(ws2, "Intereses de préstamos bancarios", e.gastos_financieros?.intereses_prestamos ?? 0, { sangria: 3 });

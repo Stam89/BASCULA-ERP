@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { pool } from "../db/pool.js";
 import { CATEGORIAS_NO_OPERATIVAS } from "./resultado-mensual.js";
+import { costoDelEgreso } from "./gasto-credito.js";
 
 /**
  * MOTOR FINANCIERO
@@ -350,8 +351,9 @@ export async function getEstadoResultados(
   // No son gasto: compra de cáscara, fomentos, pagos entre socios, activos fijos… (CATEGORIAS_NO_OPERATIVAS).
   const egresos = await client.query(
     // + los gastos de este socio que pagó la caja de la Matriz (GASTO_POR_SOCIO con su categoría real).
-    `SELECT COALESCE(SUM(m.amount) FILTER (WHERE COALESCE(m.categoria_por_cuenta, m.category) = 'PAGO_MANO_OBRA'), 0) AS mano_obra,
-            COALESCE(SUM(m.amount) FILTER (WHERE COALESCE(m.categoria_por_cuenta, m.category) <> 'PAGO_MANO_OBRA'), 0) AS gastos
+    // El pago de un gasto a crédito no suma: ese gasto ya contó el día que se registró (ver abajo).
+    `SELECT COALESCE(SUM(${costoDelEgreso("m")}) FILTER (WHERE COALESCE(m.categoria_por_cuenta, m.category) = 'PAGO_MANO_OBRA'), 0) AS mano_obra,
+            COALESCE(SUM(${costoDelEgreso("m")}) FILTER (WHERE COALESCE(m.categoria_por_cuenta, m.category) <> 'PAGO_MANO_OBRA'), 0) AS gastos
        FROM cash_movements m JOIN cash_registers c ON c.id = m.cash_register_id
       WHERE m.movement = 'EXPENSE'
         AND m.reversed_at IS NULL AND m.reversal_of IS NULL
@@ -360,8 +362,19 @@ export async function getEstadoResultados(
         AND m.created_at::date BETWEEN $2 AND $3`,
     [accionistaId, desde, hasta, CATEGORIAS_NO_OPERATIVAS]
   );
-  const gastos = { rows: [{ v: egresos.rows[0].gastos }] };
-  const manoObra = { rows: [{ v: egresos.rows[0].mano_obra }] };
+  // Gastos a crédito (devengado): cuentan completos en su fecha, pagados o no.
+  const aCredito = (await client.query(
+    `SELECT COALESCE(SUM(amount) FILTER (WHERE categoria = 'PAGO_MANO_OBRA'), 0)::float AS mano_obra,
+            COALESCE(SUM(amount) FILTER (WHERE categoria IS DISTINCT FROM 'PAGO_MANO_OBRA'), 0)::float AS gastos,
+            COALESCE(SUM(balance), 0)::float AS por_pagar
+       FROM accounts_payable
+      WHERE accionista_id = $1 AND reference_type = 'gasto_credito' AND status <> 'CANCELLED'
+        AND NOT (COALESCE(categoria, '') = ANY($4::text[]))
+        AND created_at::date BETWEEN $2 AND $3`,
+    [accionistaId, desde, hasta, CATEGORIAS_NO_OPERATIVAS]
+  )).rows[0];
+  const gastos = { rows: [{ v: Number(egresos.rows[0].gastos) + aCredito.gastos }] };
+  const manoObra = { rows: [{ v: Number(egresos.rows[0].mano_obra) + aCredito.mano_obra }] };
   // Gastos financieros: interés y otros cargos (seguro…) de las cuotas de préstamos del banco pagadas en el período.
   // La cuota sale de Caja como PAGO_PRESTAMO (no operativo): el capital solo baja la deuda.
   const financiero = (await client.query(
@@ -413,6 +426,9 @@ export async function getEstadoResultados(
       gastos_generales: round2(Number(gastos.rows[0].v)),
       mano_obra: round2(Number(manoObra.rows[0].v)),
       depreciacion: depreciacionPeriodo,
+      // Parte registrada a crédito en el período y cuánto de ella sigue en Por Pagar hoy (informativo, ya está en el total).
+      a_credito: round2(aCredito.gastos + aCredito.mano_obra),
+      a_credito_por_pagar: round2(aCredito.por_pagar),
       total: gastosOperativos
     },
     gastos_financieros: {

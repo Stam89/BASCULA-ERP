@@ -22,6 +22,7 @@ import { ClienteSearchInput } from "./components/ClienteSearchInput";
 import { CampanitaNotificaciones } from "./components/Notificaciones";
 import { BuscadorHistorial } from "./components/BuscadorHistorial";
 import type { GanaOperacion } from "./components/ResultadoMensual";
+import { EstadoCosto, ResumenPagoCosto, textoEstadoCosto } from "./components/EstadoCosto";
 import { QuienPuedeQue } from "./components/QuienPuedeQue";
 import { PERFILES_PERMISOS, clavesDeLaMatriz, clavesFueraDeMatriz, haceCuanto } from "./components/permisosUtil";
 import { planDeSacos, sobranteLb, SacosAlertaDashboard, SacosCatalogoConfig, SacosMovimientosRecientes, SacosPorComprarAlerta, SacosSinMinimosAviso, SacosTablero, type SacoPorComprar } from "./components/SacosModule";
@@ -3921,12 +3922,12 @@ export function App() {
     const L: string[] = [];
     L.push(esc(`COSTO OPERATIVO MENSUAL CONSOLIDADO · ${d.periodo} · ${matrizName}`));
     L.push([esc("QQ producidos"), esc(Number(d.qq_usados).enReal())].join(","));
-    L.push([esc("RUBRO"), esc("MONTO $"), esc("$/QQ"), esc("% del costo")].join(","));
+    L.push([esc("RUBRO"), esc("MONTO $"), esc("$/QQ"), esc("% del costo"), esc("ESTADO"), esc("POR PAGAR $")].join(","));
     for (const r of d.rubros) {
       const pct = d.total_costo > 0 ? (r.monto / d.total_costo) * 100 : 0;
-      L.push([esc(r.rubro), esc(Number(r.monto).enReal()), esc(Number(r.costo_qq).toFixed(4)), esc(pct.enReal(1, 3) + "%")].join(","));
+      L.push([esc(r.rubro), esc(Number(r.monto).enReal()), esc(Number(r.costo_qq).toFixed(4)), esc(pct.enReal(1, 3) + "%"), esc(textoEstadoCosto(r.monto, r.por_pagar)), esc(Number(r.por_pagar ?? 0).enReal())].join(","));
     }
-    L.push([esc("TOTAL COSTO"), esc(Number(d.total_costo).enReal()), esc(Number(d.costo_real_qq).toFixed(4)), esc("100%")].join(","));
+    L.push([esc("TOTAL COSTO"), esc(Number(d.total_costo).enReal()), esc(Number(d.costo_real_qq).toFixed(4)), esc("100%"), esc(`Ya pagado ${Number(d.total_pagado ?? d.total_costo).enReal()}`), esc(Number(d.total_por_pagar ?? 0).enReal())].join(","));
     L.push("");
     L.push([esc("INGRESO · Servicio Pilada"), esc(Number(d.ingresos.servicio_pilada).enReal())].join(","));
     L.push([esc("INGRESO · Ventas"), esc(Number(d.ingresos.ventas).enReal())].join(","));
@@ -3941,7 +3942,7 @@ export function App() {
     const d = consolData; if (!d) return;
     const filas = d.rubros.map((r: any) => {
       const pct = d.total_costo > 0 ? (r.monto / d.total_costo) * 100 : 0;
-      return `<tr><td>${(r.rubro || "").replace(/</g, "&lt;")}</td><td class="r">${money(Number(r.monto))}</td><td class="r">$${Number(r.costo_qq).toFixed(4)}</td><td class="r">${pct.enReal(1, 3)}%</td></tr>`;
+      return `<tr><td>${(r.rubro || "").replace(/</g, "&lt;")}</td><td class="r">${money(Number(r.monto))}</td><td class="r">$${Number(r.costo_qq).toFixed(4)}</td><td class="r">${pct.enReal(1, 3)}%</td><td>${textoEstadoCosto(r.monto, r.por_pagar)}</td></tr>`;
     }).join("");
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Costo Mensual ${d.periodo}</title>
       <style>body{font-family:Arial;font-size:12px;margin:24px}h1{font-size:17px;text-align:center;margin:0}h2{font-size:12px;text-align:center;font-weight:normal;margin:2px 0 12px}
@@ -3950,9 +3951,10 @@ export function App() {
       .favor{background:#dcfce7;color:#15803d}.contra{background:#fee2e2;color:#b91c1c}@media print{body{margin:10mm}}</style></head><body>
       <h1>COSTO OPERATIVO MENSUAL CONSOLIDADO</h1>
       <h2>${matrizName} · Período ${d.periodo} · QQ producidos: ${Number(d.qq_usados).enReal()}</h2>
-      <table><thead><tr><th>Rubro</th><th class="r">Monto $</th><th class="r">$/QQ</th><th class="r">% del costo</th></tr></thead>
+      <table><thead><tr><th>Rubro</th><th class="r">Monto $</th><th class="r">$/QQ</th><th class="r">% del costo</th><th>Estado</th></tr></thead>
       <tbody>${filas}</tbody>
-      <tfoot><tr class="tot"><td>TOTAL COSTO</td><td class="r">${money(Number(d.total_costo))}</td><td class="r">$${Number(d.costo_real_qq).toFixed(4)}</td><td class="r">100%</td></tr></tfoot></table>
+      <tfoot><tr class="tot"><td>TOTAL COSTO</td><td class="r">${money(Number(d.total_costo))}</td><td class="r">$${Number(d.costo_real_qq).toFixed(4)}</td><td class="r">100%</td><td></td></tr></tfoot></table>
+      <p style="margin:0 0 10px"><b>Ya pagado: ${money(Number(d.total_pagado ?? d.total_costo))} · A crédito, falta pagar: ${money(Number(d.total_por_pagar ?? 0))}</b></p>
       <table><tbody>
         <tr><td>Ingreso · Servicio de Pilada</td><td class="r">${money(Number(d.ingresos.servicio_pilada))}</td></tr>
         <tr><td>Ingreso · Ventas</td><td class="r">${money(Number(d.ingresos.ventas))}</td></tr>
@@ -18204,7 +18206,7 @@ Motivo (obligatorio):`, ""));
             {costosView === "mensual" && (
             <div className="tablePanel" style={{ gridColumn: "1 / -1" }}>
               <h2 style={{ marginBottom: 4 }}>📅 Costo Operativo Mensual Consolidado (Planta / {matrizName})</h2>
-              <p className="muted" style={{ marginTop: -2 }}>Consolida los egresos de Caja del mes por rubro (las etiquetas/subcategorías que registras se vuelven filas) + el registro por corrida, ÷ QQ producidos. Toca un rubro para ver su detalle.</p>
+              <p className="muted" style={{ marginTop: -2 }}>Consolida los egresos de Caja del mes por rubro (las etiquetas/subcategorías que registras se vuelven filas) + lo comprado a crédito en el mes, pagado o no + el registro por corrida, ÷ QQ producidos. Toca un rubro para ver su detalle.</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end", marginBottom: 10 }}>
                 <label style={{ margin: 0 }}><span>Año</span>
                   <input type="number" min="2000" max="2100" value={consolMes.year} onChange={(e) => setConsolMes({ ...consolMes, year: e.target.value })} style={{ width: 80 }} /></label>
@@ -18228,9 +18230,9 @@ Motivo (obligatorio):`, ""));
                   <div style={{ overflowX: "auto" }}>
                     <div style={{ fontWeight: 700, marginBottom: 4 }}>Costos · {consolData.periodo} · {Number(consolData.qq_usados).enReal()} QQ</div>
                     <table className="cajaTable">
-                      <thead><tr><th>Rubro</th><th style={{ textAlign: "right" }}>Monto</th><th style={{ textAlign: "right" }}>$/QQ</th><th style={{ textAlign: "right" }}>%</th></tr></thead>
+                      <thead><tr><th>Rubro</th><th style={{ textAlign: "right" }}>Monto</th><th style={{ textAlign: "right" }}>$/QQ</th><th style={{ textAlign: "right" }}>%</th><th>Estado</th></tr></thead>
                       <tbody>
-                        {consolData.rubros.length === 0 && <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 12 }}>Sin egresos en el mes.</td></tr>}
+                        {consolData.rubros.length === 0 && <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: 12 }}>Sin egresos en el mes.</td></tr>}
                         {consolData.rubros.map((r: any, i: number) => {
                           const pct = consolData.total_costo > 0 ? (r.monto / consolData.total_costo) * 100 : 0;
                           return (
@@ -18240,15 +18242,17 @@ Motivo (obligatorio):`, ""));
                               <td style={{ textAlign: "right" }}>{money(r.monto)}</td>
                               <td style={{ textAlign: "right" }}>${Number(r.costo_qq).toFixed(4)}</td>
                               <td style={{ textAlign: "right" }}>{pct.enReal(1, 3)}%</td>
+                              <td><EstadoCosto monto={r.monto} porPagar={r.por_pagar} /></td>
                             </tr>
                           );
                         })}
                       </tbody>
                       <tfoot><tr style={{ fontWeight: 800, borderTop: "2px solid #cbd5e1" }}>
                         <td>TOTAL COSTO</td><td style={{ textAlign: "right" }}>{money(consolData.total_costo)}</td>
-                        <td style={{ textAlign: "right" }}>${Number(consolData.costo_real_qq).toFixed(4)}</td><td style={{ textAlign: "right" }}>100%</td>
+                        <td style={{ textAlign: "right" }}>${Number(consolData.costo_real_qq).toFixed(4)}</td><td style={{ textAlign: "right" }}>100%</td><td />
                       </tr></tfoot>
                     </table>
+                    <ResumenPagoCosto pagado={Number(consolData.total_pagado ?? consolData.total_costo)} porPagar={Number(consolData.total_por_pagar ?? 0)} />
                   </div>
                   {/* Ingresos y utilidad */}
                   <div>
@@ -18284,14 +18288,14 @@ Motivo (obligatorio):`, ""));
                   </div>
                   <div style={{ padding: 14, maxHeight: "70vh", overflowY: "auto" }}>
                     <table className="cajaTable">
-                      <thead><tr><th>Fecha</th><th>Descripción</th><th style={{ textAlign: "right" }}>Monto</th></tr></thead>
+                      <thead><tr><th>Fecha</th><th>Descripción</th><th style={{ textAlign: "right" }}>Monto</th><th>Estado</th></tr></thead>
                       <tbody>
-                        {(drillRubro.detalle || []).length === 0 && <tr><td colSpan={3} className="muted" style={{ textAlign: "center", padding: 12 }}>Sin movimientos.</td></tr>}
+                        {(drillRubro.detalle || []).length === 0 && <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 12 }}>Sin movimientos.</td></tr>}
                         {(drillRubro.detalle || []).map((m: any, i: number) => (
-                          <tr key={i}><td style={{ whiteSpace: "nowrap" }}>{m.fecha}</td><td>{m.descripcion}</td><td style={{ textAlign: "right" }}>{money(m.monto)}</td></tr>
+                          <tr key={i}><td style={{ whiteSpace: "nowrap" }}>{m.fecha}</td><td>{m.descripcion}</td><td style={{ textAlign: "right" }}>{money(m.monto)}</td><td><EstadoCosto monto={m.monto} porPagar={m.por_pagar} /></td></tr>
                         ))}
                       </tbody>
-                      <tfoot><tr style={{ fontWeight: 700 }}><td colSpan={2}>Total</td><td style={{ textAlign: "right" }}>{money(drillRubro.monto)}</td></tr></tfoot>
+                      <tfoot><tr style={{ fontWeight: 700 }}><td colSpan={2}>Total</td><td style={{ textAlign: "right" }}>{money(drillRubro.monto)}</td><td /></tr></tfoot>
                     </table>
                   </div>
                 </div>

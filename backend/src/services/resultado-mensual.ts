@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import type { pool as Pool } from "../db/pool.js";
+import { costoDelEgreso, estadoDelCosto, type EstadoCosto } from "./gasto-credito.js";
 
 /**
  * RESULTADO MENSUAL DE CEYRO (la hoja "COSTO <MES>" del usuario):
@@ -7,7 +8,8 @@ import type { pool as Pool } from "../db/pool.js";
  *     ROVINSON, STALYN) = liquidaciones no anuladas.
  *  2) Costos: egresos de las cajas de la MATRIZ del mes, repartidos en rubros
  *     (Gas, Diesel, Cuadrilla…) por sus CLAVES. Costo real = gasto / QQ cáscara;
- *     alerta si supera el costo estimado del rubro.
+ *     alerta si supera el costo estimado del rubro. Un gasto A CRÉDITO cuenta
+ *     completo el día que se registra (devengado); su pago no vuelve a sumar.
  *  3) Ingresos adicionales (NO ventas directas): báscula, tamo, servicios de
  *     pilada (terceros y a cada socio), secado y sacos a clientes, cobros de
  *     maquila a socios, interés de fomentos de las 3 operaciones + manuales.
@@ -169,6 +171,8 @@ export type Movimiento = {
   fecha: string; descripcion: string; monto: number; categoria: string; subcategoria: string | null;
   /** Para clasificar desde el reporte: código de la categoría de Caja y tipo de nómina. */
   categoria_codigo: string; tipo_nomina: TipoNomina | null;
+  /** Gasto a crédito: si ya se pagó y cuánto falta hoy. Lo que salió de la caja está PAGADO. */
+  a_credito: boolean; estado: EstadoCosto; por_pagar: number;
 };
 
 export async function calcularResultadoMensual(db: Db, opts: { year: number; month: number; matrizId: string; qqManual?: number | null }) {
@@ -224,7 +228,7 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
     "SELECT id, nombre, costo_estimado_qq::float AS estimado, claves, categorias, nomina, orden FROM costo_rubros WHERE activo ORDER BY orden, nombre"
   )).rows as Array<{ id: string; nombre: string; estimado: number; claves: string[]; categorias: string[]; nomina: string[]; orden: number }>;
   const egresos = (await db.query(
-    `SELECT m.id, to_char(m.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha, m.amount::float AS monto,
+    `SELECT m.id, to_char(m.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha, ${costoDelEgreso("m")}::float AS monto, 0::float AS por_pagar, false AS a_credito,
             m.category, cc.nombre AS categoria_nombre, m.subcategoria, m.description, m.reference_type, m.maq_activo, m.area
        FROM cash_movements m
        JOIN cash_registers r ON r.id = m.cash_register_id
@@ -232,20 +236,36 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
       WHERE r.accionista_id = $3 AND m.movement = 'EXPENSE'
         AND m.reversal_of IS NULL AND m.reversed_at IS NULL
         AND ${enMes("m.created_at")}
+        AND ${costoDelEgreso("m")} > 0.004
       ORDER BY m.created_at`,
     [ini, fin, opts.matrizId]
-  )).rows as Array<{ id: string; fecha: string; monto: number; category: string; categoria_nombre: string | null; subcategoria: string | null; description: string | null; reference_type: string | null; maq_activo: string | null; area: string | null }>;
+  )).rows as Array<{ id: string; fecha: string; monto: number; por_pagar: number; a_credito: boolean; category: string; categoria_nombre: string | null; subcategoria: string | null; description: string | null; reference_type: string | null; maq_activo: string | null; area: string | null }>;
 
   // 🧹 Lo de la selectora que quedó a la Matriz es costo del mes en que se piló, aunque se pague después: su pago
   // (PAGO_SELECCION) no cuenta como gasto, así no se duplica.
   egresos.push(...(await db.query(
-    `SELECT ap.id, to_char(ap.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha, ap.amount::float AS monto,
+    `SELECT ap.id, to_char(ap.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha, ap.amount::float AS monto, ap.balance::float AS por_pagar, true AS a_credito,
             'SERVICIO_SELECTORA' AS category, 'Selectora' AS categoria_nombre, NULL AS subcategoria, ap.description,
             ap.reference_type, NULL AS maq_activo, NULL AS area
        FROM accounts_payable ap
       WHERE ap.accionista_id = $3 AND ap.reference_type = 'selectora_servicio' AND ap.status <> 'CANCELLED' AND ${enMes("ap.created_at")}`,
     [ini, fin, opts.matrizId]
   )).rows as typeof egresos);
+  // 🧾 Gasto a crédito (KIN GAS, repuestos, mantenimiento…): costo del mes de su fecha por el total, pagado o no.
+  // Su pago ya viene descontado arriba (costoDelEgreso).
+  egresos.push(...(await db.query(
+    `SELECT ap.id, to_char(ap.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD') AS fecha, ap.amount::float AS monto,
+            ap.balance::float AS por_pagar, true AS a_credito,
+            COALESCE(ap.categoria, 'PAGO_PROVEEDOR') AS category, cc.nombre AS categoria_nombre, ap.subcategoria, ap.description,
+            'accounts_payable' AS reference_type, em.maquina AS maq_activo, NULL AS area
+       FROM accounts_payable ap
+       LEFT JOIN cash_categories cc ON cc.codigo = ap.categoria
+       LEFT JOIN LATERAL (SELECT string_agg(DISTINCT e.name, ' ') AS maquina FROM equipment_maintenance h
+                            JOIN equipment e ON e.id = h.equipment_id WHERE h.payable_id = ap.id) em ON true
+      WHERE ap.accionista_id = $3 AND ap.reference_type = 'gasto_credito' AND ap.status <> 'CANCELLED' AND ${enMes("ap.created_at")}`,
+    [ini, fin, opts.matrizId]
+  )).rows as typeof egresos);
+  egresos.sort((a, b) => a.fecha.localeCompare(b.fecha));
 
   const porRubro = new Map<string, { monto: number; detalle: Movimiento[] }>();
   const sinClasificar: Movimiento[] = [];
@@ -254,7 +274,8 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
     const mov: Movimiento = {
       fecha: e.fecha, monto: r2(e.monto), categoria: e.categoria_nombre ?? e.category, subcategoria: e.subcategoria,
       descripcion: e.description || e.subcategoria || e.categoria_nombre || e.category,
-      categoria_codigo: e.category, tipo_nomina: tipoNomina(e)
+      categoria_codigo: e.category, tipo_nomina: tipoNomina(e),
+      a_credito: e.a_credito, estado: estadoDelCosto(e.monto, e.por_pagar), por_pagar: r2(e.por_pagar)
     };
     if (CATEGORIAS_NO_OPERATIVAS.includes(String(e.category).toUpperCase())) {
       const k = e.categoria_nombre ?? e.category;
@@ -268,6 +289,7 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
     acc.detalle.push(mov);
     porRubro.set(rubroId, acc);
   }
+  const porPagarDe = (ms: Movimiento[]) => r2(ms.reduce((s, m) => s + m.por_pagar, 0));
   const filasRubros = rubros.map((r) => {
     const g = porRubro.get(r.id);
     const gasto = g?.monto ?? 0;
@@ -276,11 +298,13 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
       id: r.id, nombre: r.nombre, claves: r.claves, categorias: r.categorias, nomina: r.nomina, costo_estimado_qq: Number(r.estimado) || 0,
       gasto_total: gasto, costo_real_qq: Math.round(real * 10000) / 10000,
       alerta: Number(r.estimado) > 0 ? real > Number(r.estimado) + 1e-9 : gasto > 0,
+      por_pagar: porPagarDe(g?.detalle ?? []),
       detalle: g?.detalle ?? []
     };
   });
   const montoSinClasificar = r2(sinClasificar.reduce((s, m) => s + m.monto, 0));
   const totalCostos = r2(filasRubros.reduce((s, r) => s + r.gasto_total, 0) + montoSinClasificar);
+  const costosPorPagar = r2(filasRubros.reduce((s, r) => s + r.por_pagar, 0) + porPagarDe(sinClasificar));
   const costoEstimadoQq = r2(filasRubros.reduce((s, r) => s + r.costo_estimado_qq, 0) * 100) / 100;
 
   // 3) Ingresos adicionales automáticos.
@@ -390,9 +414,11 @@ export async function calcularResultadoMensual(db: Db, opts: { year: number; mon
       total_tickets: recepcion.reduce((s, r) => s + r.tickets, 0)
     },
     rubros: filasRubros,
-    sin_clasificar: { monto: montoSinClasificar, detalle: sinClasificar },
+    sin_clasificar: { monto: montoSinClasificar, por_pagar: porPagarDe(sinClasificar), detalle: sinClasificar },
     excluidos: [...excluidos.entries()].map(([categoria, monto]) => ({ categoria, monto })),
     total_costos: totalCostos,
+    // De ese costo, cuánto ya se pagó y cuánto sigue en Por Pagar (al día de hoy).
+    costos_pagados: r2(totalCostos - costosPorPagar), costos_por_pagar: costosPorPagar,
     costo_real_qq: qq > 0 ? Math.round((totalCostos / qq) * 10000) / 10000 : 0,
     costo_estimado_qq: costoEstimadoQq,
     ingresos, total_ingresos: totalIngresos,
