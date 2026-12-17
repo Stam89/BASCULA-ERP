@@ -164,7 +164,7 @@ export function VentaCampos({ v, antes, poner, apoyo, productos, personas, otras
           </label>
         )}
       </div>
-      {v.cobro === "FIADO" && <p className="cjd-tenue">📝 {v.cliente.trim().toUpperCase() || "El cliente"} queda debiendo {money(Math.max(0, total - v.pagado))} al dueño del arroz.</p>}
+      {v.cobro === "FIADO" && !solo && <p className="cjd-tenue">📝 {v.cliente.trim().toUpperCase() || "El cliente"} queda debiendo {money(Math.max(0, total - v.pagado))} al dueño del arroz.</p>}
     </>
   );
 }

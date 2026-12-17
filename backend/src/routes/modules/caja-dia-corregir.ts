@@ -34,7 +34,7 @@ export type Seleccion = {
   flujo: string | null; tal_como: string;
   pago: string; medio: "EFECTIVO" | "BANCO";
   cuentas: string[]; fomento?: string; farmer?: string; socio?: string; staff?: string; periodo?: string; clave?: string; maquina?: string; clase?: string;
-  activo?: string | null; cat_transporte?: string; operador?: string; categoria?: string; categoria_nombre?: string | null; fecha_trabajo?: string; persona?: string; nomina_hasta?: string;
+  activo?: string | null; cat_transporte?: string; operador?: string; categoria?: string; categoria_nombre?: string | null; fecha_trabajo?: string; persona?: string; nomina_hasta?: string; ajuste?: boolean;
   venta?: VentaCorregir;
 };
 
@@ -139,7 +139,7 @@ export async function seleccionDe(c: PoolClient, f: Fila): Promise<{ sel: Selecc
   }
   if (ref === "admin_salary_payments") {
     const x = await uno(c, "SELECT staff_id, periodo, incentivo::float AS incentivo, descuentos::float AS descuentos FROM admin_salary_payments WHERE id = $1", [m.reference_id]);
-    if (x && !/^Semana/.test(x.periodo ?? "")) return x.incentivo > 0.005 || x.descuentos > 0.005 ? fijo("Sueldo con descuentos o incentivo", null) : listo({ flujo: "sueldo", tal_como: "Sueldo / quincena", staff: x.staff_id, periodo: x.periodo ?? undefined });
+    if (x && !/^Semana/.test(x.periodo ?? "")) return listo({ flujo: "sueldo", tal_como: "Sueldo / quincena", ajuste: x.incentivo > 0.005 || x.descuentos > 0.005, staff: x.staff_id, periodo: x.periodo ?? undefined });
     if (x) { const s = await uno(c, "SELECT COALESCE(cargo, 'SUELDO') AS cargo, worker_name FROM admin_staff WHERE id = $1", [x.staff_id]); if (s) return listo({ flujo: "nomina", clave: claveSemana("sueldo", s.cargo || "SUELDO", s.worker_name) }); }
   }
   if ((ref === "worker_payments" || ref === "cuadrilla_entries") && m.category === "PAGO_MANO_OBRA") {

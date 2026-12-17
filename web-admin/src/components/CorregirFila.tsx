@@ -19,7 +19,7 @@ export type Abierta = {
   caja: { id: string; tipo: string; es_matriz: boolean; abierta: string }; hoy: string;
   sel: {
     flujo: Flujo | null; tal_como: string; pago: string; medio: "EFECTIVO" | "BANCO"; cuentas: string[]; fomento?: string; farmer?: string; socio?: string; staff?: string; periodo?: string; clave?: string;
-    maquina?: string; clase?: string; activo?: string | null; cat_transporte?: string; operador?: string; categoria?: string; categoria_nombre?: string | null; fecha_trabajo?: string; persona?: string; venta?: VentaForm;
+    maquina?: string; clase?: string; activo?: string | null; cat_transporte?: string; operador?: string; categoria?: string; categoria_nombre?: string | null; fecha_trabajo?: string; persona?: string; ajuste?: boolean; venta?: VentaForm;
   };
   /** Por qué no se puede rehacer: entonces solo cambian la fecha y el texto. */
   solo: string | null; directo_valor: boolean; ctx: ContextoDia;
@@ -40,7 +40,7 @@ export function inicial(a: Abierta): Estado {
   } else if (sel.flujo === "fomento" || sel.flujo === "fomento_dev") b.personaId = sel.fomento;
   else if (sel.flujo === "agricultor") { b.personaId = sel.farmer; b.socioId = sel.socio; }
   else if (sel.flujo === "nomina") b.personaId = sel.clave;
-  else if (sel.flujo === "sueldo") b.personaId = sel.staff;
+  else if (sel.flujo === "sueldo") { b.personaId = sel.staff; b.ajuste = sel.ajuste || undefined; }
   else if (sel.flujo === "maquina") { b.maquinaId = sel.maquina; b.clase = sel.clase; }
   else if (sel.flujo === "transporte") { b.activoId = sel.activo ?? "-"; b.catTransporte = sel.cat_transporte; }
   else if (sel.flujo === "operador") b.operador = sel.operador;
@@ -155,7 +155,7 @@ export function CorregirFila({ clave, cajaId, datos, personas, otrasCajas, onCer
         await guardarVenta({ clave: fila.clave, fecha: e.fecha, fechaAntes: fila.fecha, antes: null, v: e.venta, apoyo, personas, solo, hecho, directo });
       } else {
         await directo({
-          ...(cambiaTexto ? { quien: e.b.q.trim().toUpperCase(), detalle: e.b.d.trim().toUpperCase() } : {}), ...(cambiaValor ? { monto: cuenta(e.b.m) } : {}), ...(cambiaFecha ? { fecha: e.fecha } : {}), ...(cambiaTrabajo ? { fecha_trabajo: e.b.fechaTrabajo } : {})
+          ...(e.b.q.trim() !== origen.b.q.trim() ? { quien: e.b.q.trim().toUpperCase() } : {}), ...(e.b.d.trim() !== origen.b.d.trim() ? { detalle: e.b.d.trim().toUpperCase() } : {}), ...(cambiaValor ? { monto: cuenta(e.b.m) } : {}), ...(cambiaFecha ? { fecha: e.fecha } : {}), ...(cambiaTrabajo ? { fecha_trabajo: e.b.fechaTrabajo } : {})
         });
       }
       onListo(`✏️ Corregido: ${hecho.filter(Boolean).join(" · ")}`, "success");
@@ -173,9 +173,9 @@ export function CorregirFila({ clave, cajaId, datos, personas, otrasCajas, onCer
   return marco(
     <form onSubmit={(ev) => { ev.preventDefault(); void guardar(); }}>
       <h4>✏️ Corregir <small>{titulo.slice(0, 90)} · {money(fila.monto)}</small></h4>
-      {solo && <p className="cjd-edit__no">🔒 {ventaAqui ? "De esta venta" : "Aquí"} solo cambian {ventaAqui ? "la fecha y lo que esté encendido" : "la fecha y el texto"}. {solo}</p>}
+      {solo && <p className="cjd-edit__no">🔒 {ventaAqui ? "De esta venta" : "Aquí"} solo cambia{ventaAqui ? " lo que esté encendido" : "n la fecha y el texto"}. {solo}</p>}
       <div className="cjd-edit__dos">
-        <label>📅 Fecha<input type="date" min={a.caja.abierta} max={a.hoy} value={e.fecha} onChange={(ev) => { if (ev.target.value) setE({ ...e, fecha: ev.target.value }); }} /></label>
+        <label>📅 Fecha<input type="date" min={a.caja.abierta} max={a.hoy} value={e.fecha} disabled={bloqueado && fila.clave.startsWith("v:")} onChange={(ev) => { if (ev.target.value) setE({ ...e, fecha: ev.target.value }); }} /></label>
         <label>¿Qué es?
           <select value={`${e.bloque}|${e.que}`} disabled={bloqueado} onChange={(ev) => ponerQue(ev.target.value)}>
             {sel.flujo === null && <option value={`${origen.bloque}|${COMO_ESTA}`}>Tal como está ({sel.tal_como})</option>}

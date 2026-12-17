@@ -37,13 +37,18 @@ const ultima = (t: string, viejo: string, nuevo: string) => { const i = t.lastIn
  *  · de otro registro (un cobro, un pago, la nómina…): su texto dice de quién es y otros lo leen, así que solo cambia la
  *    parte del detalle; si el detalle no estaba escrito ahí, queda como comentario « · 💬 …».
  */
-export function textoCorregido(descripcion: string | null, antes: Texto, ahora: Texto, suelto: boolean): string {
+export function textoCorregido(descripcion: string | null, antes: Texto, ahora: Texto, suelto: boolean, conservar = false): string {
   const d = descripcion ?? "";
   if (junto(antes) === junto(ahora)) return d;
   if (suelto) return junto(ahora);
   // Lo que se escribió en la hoja va completo dentro del texto.
   if (antes.quien && antes.detalle && d.includes(junto(antes))) return ultima(d, junto(antes), junto(ahora));
   if (antes.detalle === ahora.detalle) return d;
+  // Por ese texto se sabe de quién es un pago de nómina, un descuento, un cobro…: no se borra, lo nuevo va como comentario.
+  if (conservar) {
+    const todo = d.replace(/ · 💬 .*$/, ""), nota = (ahora.detalle.startsWith(todo) ? ahora.detalle.slice(todo.length) : ahora.detalle).replace(/^[\s·💬]+/u, "");
+    return nota ? `${todo} · 💬 ${nota}` : todo;
+  }
   if (antes.detalle && d.includes(antes.detalle)) return ultima(d, ahora.detalle ? antes.detalle : d.includes(` · ${antes.detalle}`) ? ` · ${antes.detalle}` : antes.detalle, ahora.detalle).trim();
   const base = d.replace(/ · 💬 .*$/, "");
   return ahora.detalle ? `${base} · 💬 ${ahora.detalle}` : base;
@@ -51,7 +56,10 @@ export function textoCorregido(descripcion: string | null, antes: Texto, ahora: 
 
 // Lo que nació con el movimiento y repite su texto (la cuenta, la entrega del fomento, la hoja de vida, Transporte).
 const CON_TEXTO: Array<[string, string]> = [["accounts_payable", "description"], ["accounts_receivable", "description"], ["fomento_entregas", "concepto"], ["equipment_maintenance", "description"],
-  ["campo_cxp", "concepto"], ["campo_mantenimientos", "detalle"], ["campo_movimientos", "concepto"], ["farmer_advances", "concept"]];
+  ["campo_cxp", "concepto"], ["campo_mantenimientos", "detalle"], ["campo_movimientos", "concepto"]];
+
+/** Lo que nació con un texto libre: se escribe de nuevo sin perder nada. */
+const SE_REESCRIBE = new Set(["fomento_entregas", "fomento_pagos", "equipment_maintenance", "repuesto_compra", "campo_cxp", "farmer_advances"]);
 
 /** 📅 «Se hizo el»: el día del trabajo en la hoja de vida de la máquina (planta o Transporte). */
 export async function cambiarFechaDeTrabajo(client: PoolClient, movimientos: string[], fecha: string): Promise<void> {
@@ -160,7 +168,7 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
     if (renglon) await client.query("UPDATE caja_renglones SET quien = $2, detalle = $3 WHERE id = $1", [renglon.id, textoNuevo.quien, textoNuevo.detalle]);
     let cambio = !!renglon;
     for (const m of renglon ? movs : principal) {
-      const nuevo = textoCorregido(m.description, texto, textoNuevo, !m.reference_type || m.reference_type === TRASPASO);
+      const nuevo = textoCorregido(m.description, texto, textoNuevo, !m.reference_type || m.reference_type === TRASPASO, !SE_REESCRIBE.has(m.reference_type ?? ""));
       if (nuevo === (m.description ?? "")) continue;
       cambio = true;
       await client.query("UPDATE cash_movements SET description = $2 WHERE id = $1", [m.id, nuevo.slice(0, 500)]);
@@ -175,6 +183,10 @@ export async function editarFilaDeLaHoja(client: PoolClient, o: Pedido) {
           [movs.map((m) => m.id), viejo, textoNuevo.detalle]
         );
       }
+      await client.query(
+        `UPDATE farmer_advances x SET concept = replace(x.concept, $2, $3) FROM cash_movements m
+          WHERE m.id = ANY($1::uuid[]) AND m.reference_type = 'farmer_advances' AND m.reference_id = x.id AND position($2 in x.concept) > 0`, [movs.map((m) => m.id), viejo, textoNuevo.detalle]
+      );
     }
   }
   if (cambiaMonto) {

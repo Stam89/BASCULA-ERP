@@ -52,3 +52,20 @@ describe("bitácora de una corrección", () => {
   });
   it("si solo cambió la cuenta, también lo dice", () => { expect(resumenCorreccion(v, { ...v, flujo: "pago" })).toContain("qué es o a qué cuenta va"); });
 });
+
+describe("cambiar el texto de un pago de nómina no borra de quién es", () => {
+  it("lo escrito va como comentario y se puede volver a cambiar", () => {
+    const d = "Pago semana estibador JOSE";
+    const [quien, detalle] = quienYQue(d, null);
+    expect([quien, detalle]).toEqual(["JOSE", "semana estibador"]);
+    const uno = textoCorregido(d, { quien, detalle }, { quien, detalle: "CON BONO" }, false, true);
+    expect(uno).toBe("Pago semana estibador JOSE · 💬 CON BONO");
+    expect(quienYQue(uno, null)).toEqual(["JOSE", "CON BONO"]);
+    expect(textoCorregido(uno, { quien, detalle: "CON BONO" }, { quien, detalle: "OTRO" }, false, true)).toBe("Pago semana estibador JOSE · 💬 OTRO");
+  });
+  it("si la fila muestra todo el texto, tampoco", () => {
+    const d = "Descuento de nómina de varios";
+    expect(textoCorregido(d, { quien: "", detalle: d }, { quien: "", detalle: "X" }, false, true)).toBe(`${d} · 💬 X`);
+    expect(textoCorregido(`${d} · 💬 X`, { quien: "", detalle: `${d} · 💬 X` }, { quien: "", detalle: `${d} · 💬 Y` }, false, true)).toBe(`${d} · 💬 Y`);
+  });
+});

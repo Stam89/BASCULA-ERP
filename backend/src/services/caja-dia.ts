@@ -95,6 +95,8 @@ const PATRONES: Array<[RegExp, (m: RegExpMatchArray) => [string, string]]> = [
   [/^Cobro de (.+?) para (.+?) \(se lo debes\)/, (m) => [m[1], `cobro para ${m[2]}`]],
   [/^Abono de (.+?) para (.+?): (.+?) \(se lo debes\)$/, (m) => [m[1], `abono ${m[3]} (de ${m[2]})`]],
   [/^Pago por (.+?): (.+?)(?: · 💬 (.+))?$/, (m) => [m[2], m[3] ?? `pago por ${m[1]}`]],
+  [/^Pago semana (\S+) (.+)$/i, (m) => [m[2], `semana ${m[1].toLowerCase()}`]],
+  [/^Pago cuadrilla (?!de caja)(.+)$/i, (m) => [m[1], "cuadrilla"]],
   [/^Pago a (.+?)(?: · 💬 (.+))?$/, (m) => [m[1], m[2] ?? "pago de cuenta"]],
   [/^Anticipo al personal · ([^·]+?)(?: · (.+))?$/, (m) => [m[1], m[2] ?? "anticipo al personal"]],
   [/^Préstamo a (.+?) \(sin interés\)(?: · (.+))?$/, (m) => [m[1], m[2] ?? "préstamo"]],
@@ -111,6 +113,12 @@ const PATRONES: Array<[RegExp, (m: RegExpMatchArray) => [string, string]]> = [
 export function quienYQue(descripcion: string | null, categoria: string | null): [string, string] {
   const d = (descripcion ?? "").trim();
   if (!d) return ["", categoria ?? ""];
+  // 💬 Lo que se escribió al corregir: es el «qué se hizo»; quién es sale del texto de siempre.
+  const i = d.indexOf(" · 💬 ");
+  if (i > 0) {
+    const [q, x] = quienYQue(d.slice(0, i), categoria), nota = d.slice(i + " · 💬 ".length).trim();
+    return q ? [q, nota] : ["", `${x} · 💬 ${nota}`];
+  }
   for (const [re, f] of PATRONES) {
     const m = d.match(re);
     if (m) { const [q, x] = f(m); return [q.trim(), x.trim()]; }
