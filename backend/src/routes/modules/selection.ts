@@ -12,6 +12,8 @@ import type { PoolClient } from "pg";
 import { consumeInventoryFIFO } from "../../services/inventory-consume.js";
 import { traerDesdeAlla } from "../../services/traer-alla.js";
 import { hoyEc } from "../../utils/fechas.js";
+import { selectoraVigente } from "../../services/servicio-pilada.js";
+import { crearPagosSelectadoAqui, ensureLaborTables } from "./labor.js";
 
 export const selectionRouter = Router();
 
@@ -134,7 +136,7 @@ selectionRouter.get("/batches", asyncRoute(async (req, res) => {
   const result = await pool.query(
     `SELECT b.id, b.batch_number, b.service_date, b.service_type, b.status,
             b.input_qq, b.output_qq, b.merma_qq, b.rate_per_qq, b.total_cost, b.notes,
-            b.started_at, b.finished_at,
+            b.started_at, b.finished_at, b.en_piladora, b.pilador_name, b.estibador_name,
             b.flete_tipo, b.flete_monto::float AS flete_monto, b.flete_prestador, fa.nombre AS flete_activo_nombre,
             pr.name AS provider_name,
             w.name AS warehouse_name,
@@ -464,6 +466,155 @@ selectionRouter.post("/batches/:id/finish", asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
+// ── 🔁 SELECTAR AQUÍ EN LA PILADORA (dueño 2026-12-18) ─────────────────────────────────────────────────────────────
+// «La selectora de JACOBO MACIAS está aquí en la piladora… cuando tenga que selectar algo lo hace el estibador de aquí con
+// el pilador y no hay la opción en Selección para selectar el rechazo»: entra el rechazo (a veces otro producto), salen
+// arrocillo 3/4, fino y rechazo, y el rechazo limpio cuenta como CORRIENTE. En un solo paso: baja lo que entra, sube lo
+// que salió, la selectora cobra su tarifa por QQ que entra (Por Pagar del dueño del producto, como en Producción) y el
+// pilador y el estibador cobran con las tarifas de una pilada (nómina).
+/** Lo que puede entrar a la selectora aquí: arroz pilado, arrocillos y el rechazo. */
+export const ENTRA_AQUI = ["RECHAZO", "ARROZ-PILADO-CORRIENTE", "ARROZ-PILADO-011", "ARROCILLO-34", "ARROCILLO-FINO"];
+/** Lo que sale: el rechazo limpio va como CORRIENTE. */
+export const SALE_AQUI = ["ARROZ-PILADO-CORRIENTE", "ARROCILLO-34", "ARROCILLO-FINO", "RECHAZO", "ARROZ-PILADO-011", "POLVILLO"];
+
+/** Datos del formulario: la selectora vigente, la bodega y lo que hay de cada producto. */
+selectionRouter.get("/aqui", asyncRoute(async (req, res) => {
+  const accionistaId = (req as AuthenticatedRequest).accionistaId;
+  const fecha = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query).fecha ?? hoyEc();
+  const selectora = await selectoraVigente(pool, fecha);
+  const bodega = (await pool.query("SELECT id, name FROM warehouses WHERE type = 'FINISHED_GOODS' AND is_active ORDER BY name LIMIT 1")).rows[0] ?? null;
+  const productos = (await pool.query(
+    `SELECT p.id, p.code, p.name,
+            COALESCE((SELECT SUM(s.quantity) FROM inventory_stock s WHERE s.product_id = p.id AND s.accionista_id = $2 AND s.warehouse_id = $3), 0)::float AS stock
+       FROM products p WHERE p.is_active AND p.code = ANY($1::text[]) ORDER BY p.name`,
+    [[...new Set([...ENTRA_AQUI, ...SALE_AQUI])], accionistaId, bodega?.id ?? null]
+  )).rows as Array<{ id: string; code: string; name: string; stock: number }>;
+  res.json({
+    selectora, bodega,
+    entra: productos.filter((p) => ENTRA_AQUI.includes(p.code)),
+    sale: productos.filter((p) => SALE_AQUI.includes(p.code))
+  });
+}));
+
+selectionRouter.post("/aqui", asyncRoute(async (req, res) => {
+  const r = req as AuthenticatedRequest;
+  const accionistaId = r.accionistaId;
+  if (!accionistaId) throw new ApiError(400, "No hay accionista activo.");
+  const body = z.object({
+    fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    pilador_name: z.string().trim().max(80).optional(),
+    estibador_name: z.string().trim().max(80).optional(),
+    notes: z.string().trim().max(300).optional(),
+    inputs: z.array(lineSchema).min(1),
+    outputs: z.array(lineSchema).min(1)
+  }).parse(req.body);
+  const fecha = body.fecha ?? hoyEc();
+  if (fecha > hoyEc()) throw new ApiError(400, "La fecha no puede ser de mañana.");
+  if (!body.pilador_name && !body.estibador_name) throw new ApiError(400, "Escriba quién lo hizo: el pilador o el estibador.");
+  for (const lista of [body.inputs, body.outputs]) {
+    if (new Set(lista.map((l) => l.product_id)).size !== lista.length) throw new ApiError(400, "Hay un producto repetido: súmelo en una sola línea.");
+  }
+  const prods = new Map(((await pool.query("SELECT id, code, name FROM products WHERE id = ANY($1::uuid[]) AND is_active",
+    [[...body.inputs, ...body.outputs].map((l) => l.product_id)])).rows as Array<{ id: string; code: string; name: string }>).map((p) => [p.id, p]));
+  for (const l of body.inputs) {
+    const p = prods.get(l.product_id);
+    if (!p || !ENTRA_AQUI.includes(p.code)) throw new ApiError(400, `${p?.name ?? "Ese producto"} no entra a la selectora (rechazo, arroz pilado o arrocillo).`);
+  }
+  for (const l of body.outputs) {
+    const p = prods.get(l.product_id);
+    if (!p || !SALE_AQUI.includes(p.code)) throw new ApiError(400, `${p?.name ?? "Ese producto"} no sale de la selectora.`);
+  }
+  const selectora = await selectoraVigente(pool, fecha);
+  if (!selectora) throw new ApiError(409, "No hay selectora con tarifa vigente: póngala en Producción (tarifa de la selectora).");
+  const bodega = (await pool.query("SELECT id FROM warehouses WHERE type = 'FINISHED_GOODS' AND is_active ORDER BY name LIMIT 1")).rows[0]?.id as string | undefined;
+  if (!bodega) throw new ApiError(409, "No hay bodega de producto terminado.");
+  await ensureLaborTables(); // DDL fuera de la transacción (ver ddl-perezoso)
+
+  const out = await inTransaction(async (tx) => {
+    const inputQq = round3(body.inputs.reduce((s, l) => s + l.quantity, 0));
+    const outputQq = round3(body.outputs.reduce((s, l) => s + l.quantity, 0));
+    const arrocillo = round3(body.outputs.filter((l) => /^ARROCILLO/.test(prods.get(l.product_id)!.code)).reduce((s, l) => s + l.quantity, 0));
+    const total = round2(inputQq * selectora.tarifa);
+    const batchNumber = nextCode("SEL");
+    const desc = `Selectora · ${selectora.proveedor} · 🔁 ${batchNumber} selectado aquí en la piladora: ${inputQq} QQ × $${selectora.tarifa}/QQ`;
+    const ap = total > 0.005 ? (await tx.query(
+      `INSERT INTO accounts_payable (accionista_id, farmer_id, reference_type, reference_id, description, amount, balance)
+       VALUES ($1, NULL, 'selectora_servicio', NULL, $2, $3, $3) RETURNING id`, [accionistaId, desc, total])).rows[0].id as string : null;
+    const batch = (await tx.query(
+      `INSERT INTO selection_batches
+         (batch_number, accionista_id, provider_id, service_type, warehouse_id, status, rate_per_qq, input_qq, output_qq, merma_qq,
+          total_cost, payable_id, notes, service_date, finished_at, created_by, en_piladora, pilador_name, estibador_name)
+       VALUES ($1, $2, $3, 'SELECCION', $4, 'COMPLETED', $5, $6, $7, $8, $9, $10, $11, $12::date, now(), $13, true, $14, $15)
+       RETURNING *`,
+      [batchNumber, accionistaId, selectora.provider_id, bodega, selectora.tarifa, inputQq, outputQq, round3(inputQq - outputQq),
+       total, ap, body.notes || null, fecha, r.user?.id ?? null, body.pilador_name?.toUpperCase() || null, body.estibador_name?.toUpperCase() || null]
+    )).rows[0];
+    if (ap) {
+      await tx.query("UPDATE accounts_payable SET reference_id = $2 WHERE id = $1", [ap, batch.id]);
+      await tx.query(
+        `INSERT INTO selectora_cargos (selection_batch_id, provider_id, accionista_id, quintales, tarifa_qq, total, payable_id, fecha)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date)`,
+        [batch.id, selectora.provider_id, accionistaId, inputQq, selectora.tarifa, total, ap, fecha]);
+    }
+    for (const l of body.inputs) {
+      const qty = round3(l.quantity);
+      await tx.query("INSERT INTO selection_batch_inputs (batch_id, product_id, quantity) VALUES ($1, $2, $3)", [batch.id, l.product_id, qty]);
+      await consumeInventoryFIFO(tx, {
+        productId: l.product_id, warehouseId: bodega, accionistaId, quantity: qty,
+        referenceType: "selection_batch", referenceId: batch.id, notes: `🔁 Selectado aquí ${batchNumber}: entró a la selectora`, createdBy: r.user?.id ?? null
+      });
+    }
+    for (const l of body.outputs) {
+      const p = prods.get(l.product_id)!;
+      const qty = round3(l.quantity);
+      await tx.query(
+        "INSERT INTO selection_batch_outputs (batch_id, product_id, warehouse_id, quantity, is_reject, qty_alla) VALUES ($1, $2, $3, $4, $5, 0)",
+        [batch.id, l.product_id, bodega, qty, p.code === "RECHAZO"]);
+      await tx.query(
+        `INSERT INTO inventory_movements (product_id, warehouse_id, movement, quantity, reference_type, reference_id, ownership, notes, created_by, accionista_id)
+         VALUES ($1, $2, 'IN', $3, 'selection_batch', $4, 'OWNED', $5, $6, $7)`,
+        [l.product_id, bodega, qty, batch.id, `🔁 Selectado aquí ${batchNumber}: salió de la selectora${p.code === "RECHAZO" ? " (rechazo)" : ""}`, r.user?.id ?? null, accionistaId]);
+    }
+    const pagos = await crearPagosSelectadoAqui(tx, {
+      batchId: batch.id, accionistaId, fecha, piladorName: body.pilador_name, estibadorName: body.estibador_name,
+      qq: inputQq, arrocillo, createdBy: r.user?.id ?? null
+    });
+    return { ...batch, selectora: { proveedor: selectora.proveedor, tarifa: selectora.tarifa, total }, pagos };
+  });
+  res.locals.auditResumen = `🔁 Selectado aquí ${out.batch_number}: ${out.input_qq} QQ · selectora $${out.selectora.total.toFixed(2)} · `
+    + out.pagos.map((p: { rol: string; nombre: string; monto: number }) => `${p.rol.toLowerCase()} ${p.nombre} $${p.monto.toFixed(2)}`).join(" · ");
+  res.status(201).json(out);
+}));
+
+/** Anular un selectado aquí: devuelve lo que entró, saca lo que salió, quita la cuenta de la selectora y la nómina pendiente. */
+async function anularSelectadoAqui(tx: PoolClient, batch: Record<string, unknown>, accionistaId: string, userId: string | null) {
+  const id = String(batch.id);
+  const pagados = (await tx.query("SELECT worker_role, worker_name FROM worker_payments WHERE reference_type = 'selection_batch' AND reference_id = $1 AND status = 'PAID'", [id])).rows;
+  if (pagados.length) throw new ApiError(409, `Ya se le pagó a ${pagados.map((p) => p.worker_name).join(" y ")} en la nómina: anule primero ese pago.`);
+  if (batch.payable_id) {
+    const ap = (await tx.query("SELECT amount::float a, balance::float b FROM accounts_payable WHERE id = $1 FOR UPDATE", [batch.payable_id])).rows[0];
+    if (ap && ap.b + 0.001 < ap.a) throw new ApiError(409, "La cuenta de la selectora ya tiene abonos: regularícela primero.");
+    await tx.query("UPDATE accounts_payable SET balance = 0, status = 'CANCELLED' WHERE id = $1", [batch.payable_id]);
+    await tx.query("DELETE FROM selectora_cargos WHERE selection_batch_id = $1", [id]);
+  }
+  await tx.query("DELETE FROM worker_payments WHERE reference_type = 'selection_batch' AND reference_id = $1 AND status <> 'PAID'", [id]);
+  const outs = (await tx.query("SELECT product_id, warehouse_id, quantity::float q FROM selection_batch_outputs WHERE batch_id = $1", [id])).rows;
+  for (const o of outs) {
+    await consumeInventoryFIFO(tx, {
+      productId: o.product_id, warehouseId: o.warehouse_id, accionistaId, quantity: round3(o.q), permitirNegativo: true,
+      referenceType: "selection_batch_cancel", referenceId: id, notes: `🔁 Selectado aquí ${batch.batch_number}: anulado, sale lo que había salido`, createdBy: userId
+    });
+  }
+  const ins = (await tx.query("SELECT product_id, quantity::float q FROM selection_batch_inputs WHERE batch_id = $1", [id])).rows;
+  for (const i of ins) {
+    await tx.query(
+      `INSERT INTO inventory_movements (product_id, warehouse_id, movement, quantity, reference_type, reference_id, ownership, notes, accionista_id, created_by)
+       VALUES ($1, $2, 'IN', $3, 'selection_batch_cancel', $4, 'OWNED', $5, $6, $7)`,
+      [i.product_id, batch.warehouse_id, round3(i.q), id, `🔁 Selectado aquí ${batch.batch_number}: anulado, vuelve lo que entró`, accionistaId, userId]);
+  }
+  return (await tx.query("UPDATE selection_batches SET status = 'CANCELLED' WHERE id = $1 RETURNING *", [id])).rows[0];
+}
+
 // Cancelar un lote EN PROCESO: devuelve las entradas al inventario y anula la
 // cuenta por pagar (solo si no se ha abonado nada).
 selectionRouter.post("/batches/:id/cancel", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
@@ -475,6 +626,9 @@ selectionRouter.post("/batches/:id/cancel", requirePermiso("ANULAR"), asyncRoute
       [req.params.id, accionistaId]
     );
     if (!batch.rowCount) throw new ApiError(404, "Lote no encontrado para el accionista activo.");
+    if (batch.rows[0].en_piladora && batch.rows[0].status === "COMPLETED") {
+      return anularSelectadoAqui(tx, batch.rows[0], String(accionistaId), (req as AuthenticatedRequest).user?.id ?? null);
+    }
     if (batch.rows[0].status !== "IN_PROCESS") throw new ApiError(409, "Solo se puede cancelar un lote en proceso.");
 
     const label = TYPE_LABEL[batch.rows[0].service_type] ?? "Selección";
@@ -645,6 +799,7 @@ selectionRouter.post("/batches/:id/reabrir", requirePermiso("ANULAR"), asyncRout
     const b = (await tx.query("SELECT * FROM selection_batches WHERE id = $1 AND accionista_id = $2 FOR UPDATE", [req.params.id, accionistaId])).rows[0];
     if (!b) throw new ApiError(404, "Lote no encontrado para el accionista activo.");
     if (b.status !== "COMPLETED") throw new ApiError(409, "Solo se reabre un lote completado.");
+    if (b.en_piladora) throw new ApiError(409, "Lo selectado aquí en la piladora no se reabre: anúlelo y regístrelo de nuevo.");
     const salidas = (await tx.query(
       "SELECT product_id, warehouse_id, quantity::float AS quantity, COALESCE(qty_alla, 0)::float AS qty_alla, is_reject, presentation, sack_weight_lb, empaque, sack_id FROM selection_batch_outputs WHERE batch_id = $1",
       [b.id]

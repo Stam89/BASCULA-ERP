@@ -2,6 +2,14 @@
 
 Actualizado: 2026-12-18
 
+## ▶ 18/12 · 🔁 Selectar aquí en la piladora (rechazo u otro producto) — PUBLICADO
+- Selección › «🔁 Selectar aquí» (`components/SelectarAqui.tsx`, `GET/POST /selection/aqui`): la selectora de JACOBO MACIAS está en la piladora; el pilador y el estibador de la planta pasan el rechazo (u otro: corriente, 0.11, arrocillos). Un solo paso, lote `selection_batches` COMPLETED con `en_piladora=true`.
+- Entra (baja del socio activo, bodega producto terminado, sin negativo) → sale CORRIENTE (= rechazo limpio), arrocillo 3/4, fino, rechazo (también 0.11/polvillo).
+- Cobros como en Producción: selectora tarifa vigente (`selectoraVigente`, hoy $0.75) × QQ que entran → AP `selectora_servicio` del socio + fila `selectora_cargos` (ahora con `selection_batch_id`, `processing_batch_id` puede ser NULL) para que su préstamo se descuente igual; pilador QQ×0.15, estibador QQ×0.10 + arrocillo×0.10 (`crearPagosSelectadoAqui` en labor.ts, `worker_payments.reference_type='selection_batch'`, el recibo dice «🔁 Selectado aquí · SEL-…»).
+- Historial: «✕ Anular» con la clave (POST /batches/:id/cancel) devuelve todo, cancela la cuenta y quita la nómina; bloqueado si ya se pagó la nómina o la cuenta tiene abonos. No se reabre.
+- Migración `20261181_selectar_aqui_piladora.sql`. Supuestos dichos al dueño: base = QQ que entran; la Matriz no cobra pilado extra.
+- Dato real 18/12: ticket #000 609 JOSE PIZA (lote 00008-15-12-26, STALYN, 40.9 QQ) CORRIENTE → 0.11 en ticket, lote, secado e inventario de cáscara (piza-1812.mjs); la liquidación quedó a $40/QQ: preguntado si cambia.
+
 ## ▶ 18/12 · ⚖️ Peso y precio de una deuda del Excel en Por Pagar — PUBLICADO
 - Dueño: «no es 8.20 sino 8.21… habrá una forma para hacerlo uno mismo». En Por Pagar (mes a mes), las filas «Del Excel» (saldo inicial con «QQ × $precio = $bruto» en el detalle) tienen ✏️ en QQ y en precio, con la clave para corregir; la ventana «Corregir la deuda del Excel» trae ⚖️ Peso y 💲 Precio además de los descuentos.
 - Servidor: `PUT /cash/payables/:id/rubros` acepta `qq` y `precio_qq` opcionales (`services/editar-rubros-cuenta.ts`, `brutoNuevoExcel`): bruto nuevo = QQ × precio; lo que se debía en el Excel (monto base) cambia por la diferencia; se reescribe el detalle de la cuenta y del `saldos_iniciales` (y `cxp_rubros.monto_base` si había descuentos). Bitácora con antes → después (`res.locals.auditCorreccion`). Ojo: `.replace` con función (el `$` del texto era patrón).

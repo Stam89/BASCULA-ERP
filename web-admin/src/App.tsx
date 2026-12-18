@@ -57,6 +57,7 @@ import { InformeAgroquimico } from "./components/InformeAgroquimico";
 import StockInsumosFomento from "./components/StockInsumosFomento";
 import { Cortesias } from "./components/Cortesias";
 import { VentaASocio } from "./components/VentaASocio";
+import { SelectarAqui } from "./components/SelectarAqui";
 import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
 import { PlanDelDia } from "./components/PlanDelDia";
 import { BannerConexion, PanelPedidosPendientes, useSincronizarPedidos } from "./components/PedidosSinConexion";
@@ -261,6 +262,10 @@ type SelectionBatch = {
   saldo: number;
   pago_estado: string;
   notes: string | null;
+  /** 🔁 Selectado aquí en la piladora (selectora de la planta, pilador y estibador). */
+  en_piladora?: boolean;
+  pilador_name?: string | null;
+  estibador_name?: string | null;
   // Flete de envejecido: carro de Transporte y Cosechadora («propia») o transportista externo («tercero»).
   flete_tipo?: "propia" | "tercero" | null;
   flete_monto?: number | string | null;
@@ -2013,6 +2018,7 @@ const SUB_TABS: Record<string, Array<{ key: string; label: string }>> = {
   ],
   Seleccion: [
     { key: "nuevo", label: "Nuevo Envío" },
+    { key: "aqui", label: "Selectar aquí en la piladora" },
     { key: "proceso", label: "En Proceso" },
     { key: "historial", label: "Historial / Completados" },
   ],
@@ -3971,7 +3977,7 @@ export function App() {
   const [selectionBatches, setSelectionBatches] = useState<SelectionBatch[]>([]);
   const [selectionProviders, setSelectionProviders] = useState<ExternalProvider[]>([]);
   const [selectionRates, setSelectionRates] = useState<SelectionRates>({ seleccion_rate: 1.25, envejecimiento_rate: 3.5 });
-  const [selectionView, setSelectionView] = useState<"nuevo" | "proceso" | "historial">("nuevo");
+  const [selectionView, setSelectionView] = useState<"nuevo" | "aqui" | "proceso" | "historial">("nuevo");
   const [ubicacionSel, setUbicacionSel] = useState<UbicacionSeleccion | null>(null);
   // Anular un viaje traído o reabrir un lote completado (con motivo).
   const [selCorregir, setSelCorregir] = useState<{ tipo: "viaje" | "lote"; id: string; titulo: string; detalle: string; motivo: string; busy?: boolean } | null>(null);
@@ -7218,6 +7224,18 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     } catch (e) {
       setTraerModal((cur) => cur && { ...cur, busy: false });
       addToast(e instanceof Error ? e.message : "No se pudo registrar", "error");
+    }
+  }
+
+  // 🔁 Anular un selectado aquí en la piladora (con la clave): todo vuelve como estaba.
+  async function anularSelectadoAqui(b: SelectionBatch) {
+    if (!(await confirmar(`¿Anular ${b.batch_number}? Vuelve al inventario lo que entró a la selectora, sale lo que salió y se quitan la cuenta de la selectora y el pago del pilador y el estibador.`))) return;
+    try {
+      await apiPost(`/selection/batches/${b.id}/cancel`, {});
+      addToast(`${b.batch_number} anulado: todo quedó como antes`, "success");
+      await Promise.all([refreshSelection(), reloadStock()]);
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : "No se pudo anular", "error");
     }
   }
 
@@ -27036,6 +27054,9 @@ Motivo (obligatorio):`, ""));
                 {puedeVerSubTab("Seleccion", "nuevo") && (
                   <button type="button" className={selectionView === "nuevo" ? "active" : ""} onClick={() => setSelectionView("nuevo")}>📤 Nuevo Envío</button>
                 )}
+                {puedeVerSubTab("Seleccion", "aqui") && (
+                  <button type="button" className={selectionView === "aqui" ? "active" : ""} onClick={() => setSelectionView("aqui")}>🔁 Selectar aquí</button>
+                )}
                 {puedeVerSubTab("Seleccion", "proceso") && (
                   <button type="button" className={selectionView === "proceso" ? "active" : ""} onClick={() => setSelectionView("proceso")}>
                     ⏳ En Proceso {inProcess.length > 0 ? `(${inProcess.length})` : ""}
@@ -27460,6 +27481,14 @@ Motivo (obligatorio):`, ""));
             </div>
             )}
 
+            {selectionView === "aqui" && (
+              <SelectarAqui
+                socio={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "esta cuenta"}
+                avisar={(m, t) => addToast(m, t)}
+                onHecho={async () => { await Promise.all([refreshSelection(), reloadStock()]); }}
+              />
+            )}
+
             {selectionView === "historial" && (
             <div className="tablePanel" style={{ gridColumn: "1 / -1" }}>
               <h2>✅ Historial / Completados</h2>
@@ -27474,7 +27503,7 @@ Motivo (obligatorio):`, ""));
                         <tr key={b.id}>
                           <td>{b.batch_number}</td>
                           <td>{String(b.service_date).slice(0, 10)}</td>
-                          <td>{b.provider_name}</td>
+                          <td>{b.provider_name}{b.en_piladora && <div className="muted" style={{ fontSize: 11 }}>🔁 aquí en la piladora{[b.pilador_name, b.estibador_name].some(Boolean) ? ` · ${[b.pilador_name, b.estibador_name].filter(Boolean).join(" y ")}` : ""}</div>}</td>
                           <td>{b.status === "COMPLETED" ? <span className="chip ok">Completado</span> : <span className="chip warn">Cancelado</span>}</td>
                           <td>{Number(b.input_qq).enReal()}</td>
                           <td>{b.outputs.length > 0 ? (() => {
@@ -27490,7 +27519,10 @@ Motivo (obligatorio):`, ""));
                           <td><strong>{money(Number(b.total_cost))}</strong>{b.flete_tipo && Number(b.flete_monto) > 0 && <div className="muted" style={{ fontSize: 11 }}>+ flete {money(Number(b.flete_monto))} · {b.flete_tipo === "propia" ? (b.flete_activo_nombre ?? "Transp. y Cosech.") : (b.flete_prestador ?? "externo")}</div>}</td>
                           <td>{Number(b.saldo) > 0 ? <span style={{ color: "#dc2626" }}>{money(Number(b.saldo))}</span> : <span className="chip ok">Pagado</span>}</td>
                           {canAnular && (
-                            <td>{b.status === "COMPLETED" && (
+                            <td>{b.status === "COMPLETED" && b.en_piladora && (
+                              <button type="button" className="anularChip" title="Se registró mal: devuelve lo que entró, saca lo que salió y quita la selectora y la nómina"
+                                onClick={() => { void anularSelectadoAqui(b); }}>✕ Anular</button>
+                            )}{b.status === "COMPLETED" && !b.en_piladora && (
                               <button type="button" className="anularChip" title="El informe se registró mal: vuelve a «En proceso» para registrarlo bien"
                                 onClick={() => setSelCorregir({ tipo: "lote", id: b.id, titulo: `↩ Reabrir ${b.batch_number}`,
                                   detalle: `Lo que regresó (${Number(b.output_qq).enReal()} QQ) sale del inventario —piladora y «Allá»— y el lote vuelve a «En proceso» para registrarlo bien. La cuenta por pagar al proveedor y el flete no cambian.`, motivo: "" })}>↩ Reabrir</button>

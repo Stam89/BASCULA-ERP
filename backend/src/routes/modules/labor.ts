@@ -378,6 +378,28 @@ async function insertarFilaPago(client: PoolClient, f: FilaPago, tipo: string, r
   );
 }
 
+/** Referencia en nómina de lo selectado aquí en la piladora (Selección › 🔁 Selectar aquí). */
+export const REF_SELECTADO_AQUI = "selection_batch";
+
+/**
+ * 🔁 Selectar el rechazo (u otro producto) aquí en la piladora, con el pilador y el estibador de la planta (dueño
+ * 2026-12-18: «el cobro sigue siendo igual que en producción»): las mismas tarifas de una pilada. Pilador = QQ que
+ * entraron × su tarifa; estibador = QQ que entraron × su tarifa + QQ de arrocillo que salió × la del arrocillo.
+ */
+export async function crearPagosSelectadoAqui(client: PoolClient, o: {
+  batchId: string; accionistaId: string; fecha: string; piladorName?: string | null; estibadorName?: string | null;
+  qq: number; arrocillo: number; createdBy?: string | null;
+}): Promise<Array<{ rol: string; nombre: string; monto: number }>> {
+  await ensureLaborTables();
+  const rates = await getRates(client, o.accionistaId);
+  const filas = filasPagoPilada(rates, { piladorName: o.piladorName, estibadorName: o.estibadorName },
+    { qq: o.qq, qqSaco: o.qq, sacas: 0, arrocillo: o.arrocillo }).filter((f) => f.base > 0.005);
+  for (const f of filas) await insertarFilaPago(client, f, REF_SELECTADO_AQUI, o.batchId, o.createdBy);
+  await client.query("UPDATE worker_payments SET work_date = $2::date WHERE reference_type = $1 AND reference_id = $3",
+    [REF_SELECTADO_AQUI, o.fecha, o.batchId]);
+  return filas.map((f) => ({ rol: f.role, nombre: f.name.toUpperCase(), monto: f.base }));
+}
+
 // 💼 Proceso guardado en nómina (pedido del dueño 2026-11-03): lo pilado y guardado ya aparece en Pagos. Lo que dejó un
 // borrador se deduce de lo guardado (mismas reglas que al finalizar). Lógica pura.
 export function datosNominaBorrador(
@@ -695,8 +717,9 @@ laborRouter.get("/worker-receipt", asyncRoute(async (req, res) => {
             wp.qq::float qq, wp.sacas::float sacas, wp.arrocillo::float arrocillo,
             wp.tulas::float tulas, wp.tunnels, wp.base_amount::float base_amount,
             wp.discount::float discount, wp.net_amount::float net_amount, wp.status,
-            l.lot_code, b.batch_number
+            l.lot_code, b.batch_number, sb.batch_number AS selectado_aqui
        FROM worker_payments wp
+       LEFT JOIN selection_batches sb ON wp.reference_type = 'selection_batch' AND sb.id = wp.reference_id
        LEFT JOIN processing_batches b
          ON wp.reference_type IN ('processing_batch', 'processing_batches') AND b.id = wp.reference_id
        LEFT JOIN drying_tunnel_reports dt ON wp.reference_type = 'milling_draft' AND dt.id = wp.reference_id
@@ -743,6 +766,7 @@ laborRouter.get("/worker-receipt", asyncRoute(async (req, res) => {
       cantidad_num = qq; // referencia; el estibaje es compuesto, no se fuerza QQ
     }
     if (r.reference_type === REF_NOMINA_BORRADOR) concepto += " (proceso guardado)";
+    if (r.selectado_aqui) concepto = `🔁 Selectado aquí · ${r.selectado_aqui}`;
     return {
       fecha: r.fecha, concepto, lote, cantidad, tarifa, cantidad_num, tarifa_num, unidad,
       subtotal: round2(Number(r.net_amount) || 0), status: r.status
