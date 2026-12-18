@@ -1272,6 +1272,7 @@ cuadrillaRouter.get("/summary", asyncRoute(async (req, res) => {
     `SELECT worker_name,
             COUNT(*)::int AS entradas,
             COALESCE(SUM(subtotal), 0)::float AS total,
+            COALESCE(SUM(subtotal) FILTER (WHERE origen = 'PILADA'), 0)::float AS polvillo,
             COALESCE(SUM(subtotal) FILTER (WHERE paid_at IS NULL), 0)::float AS pendiente,
             COALESCE(SUM(subtotal) FILTER (WHERE paid_at IS NOT NULL), 0)::float AS pagado,
             MIN(work_date) FILTER (WHERE paid_at IS NULL) AS oldest_pending,
@@ -1300,6 +1301,8 @@ cuadrillaRouter.get("/summary", asyncRoute(async (req, res) => {
       worker_name: r.worker_name,
       entradas: r.entradas,
       total: round2(Number(r.total)),
+      // 🟤 Lo del llenado de polvillo de las piladas (ya va dentro de total): solo para mostrarlo aparte al imprimir.
+      polvillo: round2(Number(r.polvillo)),
       pagado: round2(Number(r.pagado)),
       oldest_pending: r.oldest_pending,
       pending_count: r.pending_count,

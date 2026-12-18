@@ -797,7 +797,7 @@ type CuadrillaEntry = { id: string; work_date: string; activity_id?: string | nu
 /** ¿La actividad de cuadrilla es un «CAMBIO DE SACO»? (habilita el saco recuperado). */
 const esActividadCambioSaco = (nombre?: string | null) =>
   !!nombre && nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().includes("CAMBIO DE SACO");
-type CuadrillaSummaryRow = { worker_name: string; entradas: number; total: number; pagado?: number; anticipos: number; neto: number; oldest_pending?: string | null; pending_count?: number };
+type CuadrillaSummaryRow = { worker_name: string; entradas: number; total: number; /** 🟤 Parte del total que es llenado de polvillo (pilada). */ polvillo?: number; pagado?: number; anticipos: number; neto: number; oldest_pending?: string | null; pending_count?: number };
 // Personal administrativo (sueldo fijo quincenal), por accionista.
 // base_salary = sueldo de la QUINCENA (en los pendientes: el sueldo de ESE corte); salario_fin_mes = el de fin de mes
 // (null = igual a la quincena); sueldo_mes = los dos juntos.
@@ -7526,9 +7526,15 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
 
   function printCuadrillaSummary() {
     if (!cuadSummary || cuadSummary.rows.length === 0) { addToast("No hay datos para imprimir", "warn"); return; }
+    // 🟤 El llenado de polvillo de las piladas va en la misma hoja, pero al imprimir se ve aparte (dueño 2026-12-18:
+    // «separado solo para el pago sí una sola»): columnas Cuadrilla y Polvillo; el ganado y el neto siguen siendo uno.
+    const hayPolvillo = cuadSummary.rows.some((r) => (r.polvillo ?? 0) > 0.004);
+    const colsPolvillo = (r: CuadrillaSummaryRow) => hayPolvillo
+      ? `<td class="r">${money(round2(r.total - (r.polvillo ?? 0)))}</td><td class="r">${(r.polvillo ?? 0) > 0.004 ? money(r.polvillo ?? 0) : "—"}</td>` : "";
+    const totPolvillo = round2(cuadSummary.rows.reduce((s, r) => s + (r.polvillo ?? 0), 0));
     const filas = cuadSummary.rows.map((r) => `
       <tr><td>${r.worker_name || "(sin nombre)"}</td><td class="r">${r.entradas}</td>
-      <td class="r">${money(r.total)}</td>
+      ${colsPolvillo(r)}<td class="r">${money(r.total)}</td>
       <td class="r">${r.anticipos > 0 ? "-$" + r.anticipos.enReal() : "—"}</td>
       <td class="r"><strong>${money(r.neto)}</strong></td></tr>`).join("");
     const html = `<html><head><meta charset="utf-8"><title>Nómina cuadrilla</title><style>
@@ -7548,9 +7554,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       <h3>Nómina de Cuadrilla</h3>
       <div style="text-align:center;color:#555;font-size:12px">Período: ${cuadFrom} al ${cuadTo}</div>
       <table>
-        <thead><tr><th>Trabajador</th><th class="r">Trabajos</th><th class="r">Ganado</th><th class="r">Anticipos</th><th class="r">Neto a pagar</th></tr></thead>
+        <thead><tr><th>Trabajador</th><th class="r">Trabajos</th>${hayPolvillo ? `<th class="r">Cuadrilla</th><th class="r">Llenado de polvillo</th>` : ""}<th class="r">Ganado (un solo pago)</th><th class="r">Anticipos</th><th class="r">Neto a pagar</th></tr></thead>
         <tbody>${filas}</tbody>
         <tfoot><tr><td>TOTALES</td><td class="r">${cuadSummary.rows.reduce((s, r) => s + r.entradas, 0)}</td>
+          ${hayPolvillo ? `<td class="r">${money(round2(cuadSummary.total_general - totPolvillo))}</td><td class="r">${money(totPolvillo)}</td>` : ""}
           <td class="r">${money(cuadSummary.total_general)}</td>
           <td class="r">${cuadSummary.total_anticipos > 0 ? "-$" + cuadSummary.total_anticipos.enReal() : "—"}</td>
           <td class="r">${money(cuadSummary.total_neto)}</td></tr></tfoot>
@@ -7576,8 +7583,13 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
     const ganado = round2(entradas.reduce((s, e) => s + Number(e.subtotal || 0), 0));
     const anticipos = resumen ? resumen.anticipos : (cuadSummary?.total_anticipos ?? 0);
     const neto = resumen ? resumen.neto : round2(ganado - anticipos);
-    const filas = entradas.map((e) => {
-      const auto = cuadEntryEsAuto(e);
+    // 🟤 El llenado de polvillo de las piladas se imprime en su propio cuadro, con su subtotal; el pago es uno solo.
+    const esPolvillo = (e: CuadrillaEntry) => e.origen === "PILADA";
+    const dePolvillo = entradas.filter(esPolvillo);
+    const deCuadrilla = entradas.filter((e) => !esPolvillo(e));
+    const subCuadrilla = round2(deCuadrilla.reduce((s, e) => s + Number(e.subtotal || 0), 0));
+    const subPolvillo = round2(dePolvillo.reduce((s, e) => s + Number(e.subtotal || 0), 0));
+    const filasDe = (lista: CuadrillaEntry[]) => lista.map((e) => {
       const actividad = e.origen === "SECADORA" ? labelMomento(e.momento ?? "LLENADO", e.tunnel_number ?? 0) : e.activity_name;
       return `<tr>
         <td>${esc(String(e.work_date).slice(0, 10))}</td>
@@ -7587,6 +7599,13 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
         <td class="r"><strong>${money(Number(e.subtotal))}</strong></td>
       </tr>`;
     }).join("");
+    const cabecera = `<thead><tr><th>Día</th><th>Actividad</th><th class="r">Cantidad</th><th class="r">Tarifa</th><th class="r">Subtotal</th></tr></thead>`;
+    const cuadros = dePolvillo.length === 0
+      ? `<table>${cabecera}<tbody>${filasDe(entradas)}</tbody></table>`
+      : (deCuadrilla.length ? `<h4>Trabajos de cuadrilla</h4><table>${cabecera}<tbody>${filasDe(deCuadrilla)}</tbody>
+           <tfoot><tr><td colspan="4">Subtotal cuadrilla</td><td class="r">${money(subCuadrilla)}</td></tr></tfoot></table>` : "")
+        + `<h4>🟤 Llenado de polvillo (piladas de Producción)</h4><table>${cabecera}<tbody>${filasDe(dePolvillo)}</tbody>
+           <tfoot><tr><td colspan="4">Subtotal polvillo</td><td class="r">${money(subPolvillo)}</td></tr></tfoot></table>`;
     const html = `<html><head><meta charset="utf-8"><title>Rol de Pago Cuadrilla · ${esc(nombre)}</title><style>
       body{font-family:Arial,sans-serif;font-size:13px;margin:14mm}
       h1{font-size:18px;margin:0 0 2px;text-align:center}
@@ -7597,6 +7616,8 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       th,td{padding:5px 8px;border-bottom:1px solid #eee;text-align:left}
       th{background:#16a34a;color:#fff}
       td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+      h4{font-size:13px;margin:14px 0 0}
+      table tfoot td{border-top:1px solid #111;font-weight:bold}
       .tot{margin-top:12px;width:60%;margin-left:auto;border-collapse:collapse}
       .tot td{padding:4px 8px;border:none}
       .tot td.r{text-align:right}
@@ -7610,12 +7631,10 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       <h2>${[appSettings.business_subtitle, appSettings.ruc && `RUC: ${appSettings.ruc}`].filter(Boolean).join(" · ")}</h2>
       <h3>Rol de Pago · Cuadrilla</h3>
       <div class="sub"><strong>${esc(nombre)}</strong> · Período: ${esc(cuadFrom)} al ${esc(cuadTo)}</div>
-      <table>
-        <thead><tr><th>Día</th><th>Actividad</th><th class="r">Cantidad</th><th class="r">Tarifa</th><th class="r">Subtotal</th></tr></thead>
-        <tbody>${filas}</tbody>
-      </table>
+      ${cuadros}
       <table class="tot">
-        <tr><td>Ganado (${entradas.length} registro(s))</td><td class="r">${money(ganado)}</td></tr>
+        ${dePolvillo.length && deCuadrilla.length ? `<tr><td>Cuadrilla</td><td class="r">${money(subCuadrilla)}</td></tr><tr><td>Llenado de polvillo</td><td class="r">${money(subPolvillo)}</td></tr>` : ""}
+        <tr><td>Ganado (${entradas.length} registro(s)) · un solo pago</td><td class="r">${money(ganado)}</td></tr>
         <tr><td>Anticipos descontados</td><td class="r">${anticipos > 0 ? "-$" + anticipos.enReal() : "$0.00"}</td></tr>
         <tr class="neto"><td>NETO A PAGAR</td><td class="r">${money(neto)}</td></tr>
       </table>

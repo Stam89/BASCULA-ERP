@@ -2,6 +2,10 @@
 
 Actualizado: 2026-12-18
 
+## ▶ 18/12 · 🟤 Polvillo aparte en la hoja impresa de Cuadrilla — PUBLICADO
+- El llenado de polvillo de las piladas (cuadrilla_entries origen 'PILADA') sigue en la hoja de la cuadrilla y se paga junto (un solo pago). Al IMPRIMIR: el resumen (🖨️) trae columnas «Cuadrilla» y «Llenado de polvillo» antes del ganado; el recibo desglosado (🧾) trae dos cuadros con subtotal cada uno y un solo ganado/neto. `/cuadrilla/summary` devuelve `polvillo` por persona.
+- Revisión CUCA/TINTON 14–18/12: ERP CUCA $67.10 / TINTON $89.88 vs hoja $54.87 / $71.00. CUCA difiere 81.5 QQ: selectado aquí SEL-…ZAAO cobra 49 QQ que entran (la hoja cuenta 37.5 de corriente que sale) y el 18/12 el ERP tiene 00011-16-12-26 (27 QQ + 62.5 @) y 00013 MARGARO (29 @) vs hoja MARGARO 27 QQ + 21.5 @. Preguntado al dueño.
+
 ## ▶ 18/12 · 🔁 Selectar aquí en la piladora (rechazo u otro producto) — PUBLICADO
 - Selección › «🔁 Selectar aquí» (`components/SelectarAqui.tsx`, `GET/POST /selection/aqui`): la selectora de JACOBO MACIAS está en la piladora; el pilador y el estibador de la planta pasan el rechazo (u otro: corriente, 0.11, arrocillos). Un solo paso, lote `selection_batches` COMPLETED con `en_piladora=true`.
 - Entra (baja del socio activo, bodega producto terminado, sin negativo) → sale CORRIENTE (= rechazo limpio), arrocillo 3/4, fino, rechazo (también 0.11/polvillo).
