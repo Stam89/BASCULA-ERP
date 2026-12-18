@@ -29,7 +29,11 @@ export const rubrosCuentaSchema = z.object({
   flete_destino: destino,
   flete_prestador: z.string().trim().max(120).optional(),
   cosecha_destino: destino,
-  cosecha_prestador: z.string().trim().max(120).optional()
+  cosecha_prestador: z.string().trim().max(120).optional(),
+  // ⚖️ QQ y precio de la fila del Excel (dueño 2026-12-18: «el peso es 8.21, no 8.20… habrá una forma para hacerlo uno
+  // mismo»): cambian el bruto y con él lo que se le debe. Solo si vienen.
+  qq: z.number().positive().max(100000).optional(),
+  precio_qq: z.number().positive().max(10000).optional()
 });
 export type RubrosCuentaInput = z.infer<typeof rubrosCuentaSchema>;
 
@@ -50,6 +54,27 @@ const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const QQ_EXCEL = /(\d+(?:\.\d+)?) QQ × \$(\d+(?:\.\d+)?)/;
 /** Lo «abonado» que traía la fila del Excel (va dentro de lo que ya se le dio al agricultor). */
 const ABONADO_EXCEL = / · abonado \$(\d+(?:\.\d+)?)/;
+/** «15.19 QQ × $46.00 = $698.74» completo, para reescribirlo con el QQ o el precio nuevos. */
+const BRUTO_EXCEL = /(\d+(?:\.\d+)?) QQ × \$(\d+(?:\.\d+)?) = \$(\d+(?:\.\d+)?)/;
+const fmtQQ = (n: number) => String(Math.round(n * 10000) / 10000);
+
+/**
+ * El QQ o el precio de una fila del Excel: el bruto nuevo es QQ × precio y lo que se le debía según el Excel (monto base)
+ * cambia por la misma diferencia; el detalle de la cuenta y del saldo inicial se reescriben para que la fila lo muestre.
+ */
+export function brutoNuevoExcel(description: string | null, qq: number | undefined, precio: number | undefined) {
+  const m = (description ?? "").match(BRUTO_EXCEL);
+  if (!m) return null;
+  const qqAntes = Number(m[1]), precioAntes = Number(m[2]), brutoAntes = round2(Number(m[3]));
+  const qqN = qq ?? qqAntes, precioN = precio ?? precioAntes;
+  if (Math.abs(qqN - qqAntes) < 0.00005 && Math.abs(precioN - precioAntes) < 0.00005) return null;
+  const bruto = round2(qqN * precioN);
+  const texto = `${fmtQQ(qqN)} QQ × $${precioN.toFixed(2)} = $${bruto.toFixed(2)}`;
+  return {
+    qqAntes, precioAntes, brutoAntes, qq: qqN, precio: precioN, bruto, diferencia: round2(bruto - brutoAntes), texto,
+    description: (description ?? "").replace(BRUTO_EXCEL, () => texto)
+  };
+}
 
 /** Transporte: servicio de Campo contra el socio dueño de la cuenta + su Por Pagar espejo (como en una liquidación). */
 async function crearServicioTransporte(client: PoolClient, cta: Cuenta, que: "flete" | "cosecha", monto: number,
@@ -271,8 +296,31 @@ export async function editarRubrosCuenta(client: PoolClient, input: {
        FROM cxp_rubros WHERE payable_id = $1 FOR UPDATE`, [cta.id])).rows[0] as (Rubros & { monto_base: number }) | undefined;
   const antes: Rubros = guardado ?? { flete: 0, cosecha: 0, bascula: 0, fomento: 0, otros: 0 };
   // Lo que se le debía según el Excel, antes de cualquier descuento puesto aquí.
-  const montoBase = guardado ? round2(guardado.monto_base) : round2(cta.amount);
+  let montoBase = guardado ? round2(guardado.monto_base) : round2(cta.amount);
   const d = input.datos;
+  const cambios: string[] = [];
+  if ((d.qq != null || d.precio_qq != null) && !(cta.description ?? "").match(BRUTO_EXCEL)) {
+    throw new ApiError(409, "Esta deuda del Excel no trae QQ × precio: no se puede cambiar el peso aquí.");
+  }
+  const nuevo = brutoNuevoExcel(cta.description, d.qq, d.precio_qq);
+  if (nuevo) {
+    montoBase = round2(montoBase + nuevo.diferencia);
+    if (montoBase < -0.005) throw new ApiError(409, "Con ese peso o precio lo que se le debe quedaría en negativo.");
+    cta.description = nuevo.description;
+    await client.query("UPDATE accounts_payable SET description = $2 WHERE id = $1", [cta.id, nuevo.description]);
+    // El saldo inicial cargado (monto = lo que se debía en el Excel) y su detalle, igual.
+    const si = (await client.query(
+      "SELECT id, detalle FROM saldos_iniciales WHERE ref_tabla = 'accounts_payable' AND ref_id = $1 AND anulado_at IS NULL", [cta.id]
+    )).rows[0] as { id: string; detalle: string | null } | undefined;
+    if (si) {
+      await client.query("UPDATE saldos_iniciales SET monto = $2, detalle = $3 WHERE id = $1",
+        [si.id, montoBase, (si.detalle ?? "").replace(BRUTO_EXCEL, () => nuevo.texto)]);
+    }
+    if (guardado) await client.query("UPDATE cxp_rubros SET monto_base = $2 WHERE payable_id = $1", [cta.id, montoBase]);
+    if (Math.abs(nuevo.qq - nuevo.qqAntes) >= 0.00005) cambios.push(`QQ ${fmtQQ(nuevo.qqAntes)} → ${fmtQQ(nuevo.qq)}`);
+    if (Math.abs(nuevo.precio - nuevo.precioAntes) >= 0.00005) cambios.push(`precio $${nuevo.precioAntes.toFixed(2)} → $${nuevo.precio.toFixed(2)}`);
+    cambios.push(`bruto $${nuevo.brutoAntes.toFixed(2)} → $${nuevo.bruto.toFixed(2)}`);
+  }
   const pedidos = round2(d.flete + d.cosecha + d.bascula + d.fomento + d.otros);
   if (pedidos > montoBase + 0.005) {
     throw new ApiError(409, `Los descuentos ($${pedidos.toFixed(2)}) pasan de lo que se le debía en el Excel ($${montoBase.toFixed(2)}).`);
@@ -306,7 +354,14 @@ export async function editarRubrosCuenta(client: PoolClient, input: {
       [cta.id, montoBase, d.flete, d.cosecha, d.bascula, fomento, d.otros, input.usuario]);
   }
   const abonadoExcel = round2(Number((cta.description ?? "").match(ABONADO_EXCEL)?.[1] ?? 0));
+  const nombres: Array<[keyof Rubros, string]> = [["flete", "flete"], ["cosecha", "cosechadora"], ["bascula", "báscula"], ["fomento", "fomento"], ["otros", "otros"]];
+  for (const [k, txt] of nombres) {
+    const ahora = k === "fomento" ? fomento : d[k];
+    if (distinto(ahora, antes[k])) cambios.push(`${txt} $${round2(antes[k]).toFixed(2)} → $${round2(ahora).toFixed(2)}`);
+  }
+  if (distinto(monto, cta.amount)) cambios.push(`se le debe $${round2(cta.amount).toFixed(2)} → $${monto.toFixed(2)}`);
   return {
+    cambios, agricultor: cta.agricultor,
     // Neto como se ve en la fila: lo del Excel (bruto − lo abonado allá) menos los descuentos, más lo abonado allá.
     neto: round2(monto + abonadoExcel), saldo,
     fomento_no_aplicado: round2(Math.max(0, d.fomento - fomento))

@@ -2179,7 +2179,9 @@ cashRouter.put("/payables/:id/rubros", requirePermiso("ANULAR"), asyncRoute(asyn
   const datos = rubrosCuentaSchema.parse(req.body);
   const r = req as AuthenticatedRequest;
   const payableId = z.string().uuid().parse(req.params.id);
-  res.json(await inTransaction((client) => editarRubrosCuenta(client, { payableId, accionistaId: r.accionistaId, datos, usuario: r.user?.id ?? null })));
+  const out = await inTransaction((client) => editarRubrosCuenta(client, { payableId, accionistaId: r.accionistaId, datos, usuario: r.user?.id ?? null }));
+  res.locals.auditCorreccion = `✏️ Corrigió la deuda del Excel de ${out.agricultor} · ${out.cambios.join(" · ") || "sin cambios"}`.slice(0, 900);
+  res.json(out);
 }));
 
 // Lo cargado del Excel como saldo inicial trae en el detalle «15.19 QQ × $46.00 = $698.74 · abonado $563.48»
