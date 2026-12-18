@@ -2,6 +2,12 @@
 
 Actualizado: 2026-12-18
 
+## ▶ 18/12 tarde · datos reales corregidos por orden del dueño (con respaldo, copia e integridad igual)
+- Ticket #000 621 MARGARO (17/12, 16.92 QQ, lote 00012-17-12-26) 0.11 → CORRIENTE (ticket, lote, inventario); liquidación $47/QQ sin tocar, preguntado. El secado de ese lote (Secadora 1 T1, 100.17 QQ) sigue IN_PROGRESS: por eso no sale en Producción hasta finalizarlo.
+- OPERACION ROVINSON: cáscara 0.11 17.31 QQ (ticket MELANY JUANAZO 03/12 sin lote) → 0 con ajuste manual.
+- Digitador STALYN MARIN (CEYRO): el pago de $140 del 05/12 era «2026-11 Fin de mes» (estaba «2026-12 Quincena»): ya sale la quincena de dic. Causa: `pagarSueldo` pone el período por la fecha de pago (día < 16 = Quincena del mes); pagar tarde el fin de mes anterior lo etiqueta mal.
+- Pendientes de respuesta: precio MARGARO; TINTON ajuste $9.32 o lo del ERP; CUCA $4 de arroz de STALYN.
+
 ## ▶ 18/12 · 🟤 Polvillo aparte en la hoja impresa de Cuadrilla — PUBLICADO
 - El llenado de polvillo de las piladas (cuadrilla_entries origen 'PILADA') sigue en la hoja de la cuadrilla y se paga junto (un solo pago). Al IMPRIMIR: el resumen (🖨️) trae columnas «Cuadrilla» y «Llenado de polvillo» antes del ganado; el recibo desglosado (🧾) trae dos cuadros con subtotal cada uno y un solo ganado/neto. `/cuadrilla/summary` devuelve `polvillo` por persona.
 - Revisión CUCA/TINTON 14–18/12 (Excel actualizado: CUCA $77.37 / TINTON $106.05). QQ normales 187.27 y arrobas 211 cuadran. Diferencias: «APROX» 80 QQ del 18/12 aún no ingresado; arrocillo del ERP es el bueno (dueño: «lo agregué como en mi rendimiento»); en el Excel la fila PATILLUDO al estibador dice $15.85 y es $8.35 (+$7.50 de más).
