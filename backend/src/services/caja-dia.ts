@@ -14,7 +14,7 @@ export type Bloque = "INGRESO" | "EGRESO" | "TRANSPORTE";
 /** Motivo con que ✏️ Corregir deshace la fila vieja: en la hoja se ve solo la nueva (la vieja queda en la bitácora). */
 export const MOTIVO_CORREGIDO = "✏️ Corregido en la hoja";
 /** fiado y dueno solo los usan las ventas detalle hechas en otra pantalla (un renglón escrito aquí usa los demás). */
-export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta" | "fiado" | "dueno" | "confirmar";
+export type SinGaveta = "" | "banco" | "credito" | "socio" | "cuenta" | "fiado" | "dueno" | "confirmar" | "venta_socio";
 
 /** 📝 Venta detalle anotada en esta caja que no movió la gaveta: FIADO (lo que quedó debiendo), POR_ASIGNAR (fiada de
  *  «decidir después», aún sin dueño), DUENO (la plata la recibió el dueño del arroz en su caja), AGRICULTOR o FOMENTO
@@ -41,11 +41,13 @@ export function detalleVentaSinPlata(v: VentaSinPlata): string {
   if (v.tipo === "POR_ASIGNAR_PC") return `${que} · de quién es el arroz se decide después · ⏳ dijo que pagó ${dinero(v.pagado)}: por confirmar`;
   if (v.tipo === "POR_ASIGNAR") return `${que} · de quién es el arroz se decide después${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""}`;
   if (v.tipo === "DUENO") return `${que}${de}`;
+  // 🤝 Venta a otro socio (2026-12-18): lo que quedó debiendo queda entre los dos socios (Por Cobrar ↔ Por Pagar).
+  if (v.tipo === "SOCIO") return `${que} · 🤝 venta a otro socio${v.pagado > 0.005 ? ` · pagó ${dinero(v.pagado)} aparte` : ""} · lo demás queda debiendo`;
   return `${que}${de} · ${v.tipo === "AGRICULTOR" ? "a su cuenta de agricultor" : "a su fomento"}`;
 }
 
 const sinGavetaDeVenta = (tipo: string): SinGaveta => (tipo === "POR_CONFIRMAR" || tipo === "POR_ASIGNAR_PC" ? "confirmar"
-  : tipo === "POR_ASIGNAR_FO" ? "cuenta" : tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : "cuenta");
+  : tipo === "POR_ASIGNAR_FO" ? "cuenta" : tipo === "FIADO" || tipo === "POR_ASIGNAR" ? "fiado" : tipo === "DUENO" ? "dueno" : tipo === "SOCIO" ? "venta_socio" : "cuenta");
 
 export type FilaDia = {
   k: string;
@@ -106,7 +108,9 @@ const PATRONES: Array<[RegExp, (m: RegExpMatchArray) => [string, string]]> = [
   [/^Arroz de (.+?): (.+)$/, (m) => ["", `${m[2]} (de ${m[1]})`]],
   [/^Gasto de (.+?): (.+)$/, (m) => [m[1], m[2]]],
   [/^Transporte y Cosechadora · (.+)$/, (m) => ["", m[1]]],
-  [/^Mantenimiento ([^/]+)\/([^:]+): (.+)$/, (m) => [m[2], m[3]]]
+  [/^Mantenimiento ([^/]+)\/([^:]+): (.+)$/, (m) => [m[2], m[3]]],
+  [/^🤝 Venta a (.+?): (.+)$/u, (m) => [m[1], `🤝 le vendió ${m[2]}`]],
+  [/^🤝 Compra a (.+?): (.+)$/u, (m) => [m[1], `🤝 le compró ${m[2]}`]]
 ];
 
 /** Quién y qué se hizo, leído de la descripción que escribió otro módulo. Lógica pura. */
@@ -135,7 +139,7 @@ export function flujoDeMovimiento(m: { category: string; reference_type: string 
   if (r === "fomento_entregas" || c === "FOMENTO_ENTREGA") return "fomento";
   if (r === "fomento_pagos" || c === "PAGO_FOMENTO") return "fomento_dev";
   if (r === "sales" || r === "venta_detalle_por_asignar" || c === "VENTA" || c === "VENTA_DETALLE_POR_ASIGNAR") return "venta";
-  if (c === "COBRO_CREDITO" || c === "COBRO_POR_SOCIO") return "cobro";
+  if (c === "COBRO_CREDITO" || c === "COBRO_POR_SOCIO" || (c === "COBRO_ENTRE_SOCIOS" && r === "accounts_receivable")) return "cobro";
   if (c === "PAGO_MANO_OBRA") return "nomina";
   if (r === "equipment_maintenance" || r === "repuesto_compra" || m.maq_activo) return "maquina";
   if (r === "farmer_advances" || c === "ANTICIPO_AGRICULTOR" || c === "PAGO_AGRICULTOR" || c === "LIQUIDACION_AGRICULTOR") return "agricultor";
@@ -305,7 +309,7 @@ async function ventasSinPlata(db: Db, caja: CajaHoja, fecha: string): Promise<Ve
   const ventas = (await db.query(
     `SELECT s.id, COALESCE(s.venta_a_cuenta, 'FOMENTO') AS tipo, c.full_name AS cliente, a.name AS dueno, s.accionista_id = $3 AS propia,
             (SELECT string_agg(DISTINCT p.name, ' + ') FROM sale_items si JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,
-            (CASE WHEN s.venta_a_cuenta = 'FIADO' THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS monto,
+            (CASE WHEN s.venta_a_cuenta IN ('FIADO', 'SOCIO') THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS monto,
             COALESCE(s.pagado_al_vender, 0)::float AS pagado, s.created_at,
             (SELECT v.id FROM ventas_detalle_por_asignar v WHERE v.sale_id = s.id LIMIT 1) AS por_asignar_id,
             EXISTS (SELECT 1 FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.por_confirmar IS NOT NULL AND ar.status IN ('CONFIRMED', 'PARTIAL')) AS sin_confirmar

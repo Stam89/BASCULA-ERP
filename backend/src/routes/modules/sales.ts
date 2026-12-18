@@ -1044,6 +1044,9 @@ salesRouter.get("/historial", asyncRoute(async (req, res) => {
 // ✏️ CORREGIR EL PRECIO DE UNA VENTA (pedido del dueño 2026-12-03: «esta venta fue mal ingresado el precio»). Con la clave
 // para corregir: cambia el precio por QQ de un producto en la venta y en su pedido, y lo que debe el cliente sube o baja
 // en la misma diferencia. No mueve caja ni inventario. Si ya se cobró más que el nuevo total, no se deja (se anula el cobro).
+// 🤝 Una venta a otro socio también movió el inventario, la deuda y quizá la caja del que compró: no se corrige por partes.
+const VENTA_SOCIO_SE_REHACE = "Es una venta a otro socio: para cambiar producto, cantidad, precio o a quién, anúlala y hazla de nuevo en Caja › Venta detalle › 🤝 A otro socio.";
+
 salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(async (req, res) => {
   const auth = req as AuthenticatedRequest;
   const saleId = z.string().uuid().parse(req.params.id);
@@ -1053,11 +1056,12 @@ salesRouter.post("/:id/corregir-precio", requirePermiso("ANULAR"), asyncRoute(as
   }).parse(req.body);
   const out = await inTransaction(async (client) => {
     const v = (await client.query(
-      `SELECT s.id, s.sale_number, s.total_amount::float AS total, s.sale_status, s.accionista_id, s.customer_id, c.full_name AS cliente
+      `SELECT s.id, s.sale_number, s.total_amount::float AS total, s.sale_status, s.accionista_id, s.customer_id, c.full_name AS cliente, s.venta_a_cuenta
          FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = $1 FOR UPDATE OF s`, [saleId]
     )).rows[0];
     if (!v) throw new ApiError(404, "Esa venta no existe.");
     if (v.sale_status === "CANCELLED") throw new ApiError(409, "Esa venta está anulada.");
+    if (v.venta_a_cuenta === "SOCIO") throw new ApiError(409, VENTA_SOCIO_SE_REHACE);
     if (auth.user?.role_name !== "ADMINISTRADOR") {
       const acceso = await client.query("SELECT 1 FROM user_accionistas WHERE user_id = $1 AND accionista_id = $2", [auth.user?.id ?? null, v.accionista_id]);
       if (!acceso.rowCount) throw new ApiError(403, "No tienes acceso a las ventas de ese socio.");
@@ -1161,10 +1165,14 @@ salesRouter.post("/:id/cambiar-cliente", requirePermiso("ANULAR"), asyncRoute(as
       worker_key: z.string().trim().min(2).max(180).optional()
     })
   }).parse(req.body);
-  const out = await inTransaction((client) => cambiarClienteDeVenta(client, {
-    saleId, comprador: body.comprador,
-    quien: { userId: auth.user?.id ?? null, esAdmin: auth.user?.role_name === "ADMINISTRADOR", accionistaId: auth.accionistaId }
-  }));
+  const out = await inTransaction(async (client) => {
+    const tipo = (await client.query("SELECT venta_a_cuenta FROM sales WHERE id = $1", [saleId])).rows[0]?.venta_a_cuenta;
+    if (tipo === "SOCIO") throw new ApiError(409, VENTA_SOCIO_SE_REHACE);
+    return cambiarClienteDeVenta(client, {
+      saleId, comprador: body.comprador,
+      quien: { userId: auth.user?.id ?? null, esAdmin: auth.user?.role_name === "ADMINISTRADOR", accionistaId: auth.accionistaId }
+    });
+  });
   res.locals.auditResumen = `Cambió el cliente de la venta ${out.venta}: ${out.antes ?? "—"} → ${out.ahora}${out.quitado_del_directorio ? ` (${out.antes} se quitó del directorio)` : ""}`;
   res.json(out);
 }));

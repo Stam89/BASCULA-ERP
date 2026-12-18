@@ -56,6 +56,7 @@ import { ChequesAvisos, ChequeNuevo, useCheques } from "./components/ChequesPorP
 import { InformeAgroquimico } from "./components/InformeAgroquimico";
 import StockInsumosFomento from "./components/StockInsumosFomento";
 import { Cortesias } from "./components/Cortesias";
+import { VentaASocio } from "./components/VentaASocio";
 import { ConteoSacos, EmpacarAdelantado, VolverAEnsacar } from "./components/SacosEmpacarConteo";
 import { PlanDelDia } from "./components/PlanDelDia";
 import { BannerConexion, PanelPedidosPendientes, useSincronizarPedidos } from "./components/PedidosSinConexion";
@@ -9544,7 +9545,7 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   const [ventaDetalleDueno, setVentaDetalleDueno] = useState("POR_ASIGNAR");
   // Venta detalle en dos pestañas: vender | ventas por asignar (pedido del dueño 2026-10-22: que no ocupe la pantalla).
   // 🎁 Tercera pestaña: cortesías (arroz regalado, sin caja; pedido del dueño 2026-12-02).
-  const [vdVista, setVdVista] = useState<"vender" | "asignar" | "cortesia">("vender");
+  const [vdVista, setVdVista] = useState<"vender" | "asignar" | "cortesia" | "socio">("vender");
   const [porAsignarConteo, setPorAsignarConteo] = useState<{ n: number; total: number }>({ n: 0, total: 0 });
   // 🕒 Ventas por asignar: se vuelven a leer después de cada venta.
   const [porAsignarKey, setPorAsignarKey] = useState(0);
@@ -24070,7 +24071,25 @@ Motivo (obligatorio):`, ""));
                     </button>
                     )}
                     <button type="button" role="tab" aria-selected={vdVista === "cortesia"} className={vdVista === "cortesia" ? "is-on" : ""} onClick={() => setVdVista("cortesia")}>🎁 Cortesía</button>
+                    {accionistas.some((a) => a.id !== activeAccionistaId) && (
+                    <button type="button" role="tab" aria-selected={vdVista === "socio"} className={vdVista === "socio" ? "is-on" : ""} onClick={() => setVdVista("socio")}>🤝 A otro socio</button>
+                    )}
                   </div>
+                )}
+                {/* 🤝 Venta a otro socio (pedido del dueño 2026-12-18): sale del stock de esta cuenta, entra al del socio que compra. */}
+                {cajaSubTab === "venta_detalle" && vdVista === "socio" && (
+                  <VentaASocio
+                    vendedor={accionistas.find((a) => a.id === activeAccionistaId)?.name ?? "esta cuenta"}
+                    socios={accionistas.filter((a) => a.id !== activeAccionistaId).map((a) => ({ id: a.id, name: a.name }))}
+                    productos={products.filter((p) => p.is_active !== false && p.product_type !== "RAW_MATERIAL")
+                      .map((p) => ({ id: p.id, name: p.name, product_type: p.product_type })).sort((a, b) => a.name.localeCompare(b.name))}
+                    bodegas={warehouses.filter((w) => w.type !== "RAW_MATERIAL").map((w) => ({ id: w.id, name: w.name, type: w.type }))}
+                    bodegaDefecto={finishedWarehouse?.type === "FINISHED_GOODS" ? finishedWarehouse.id : null}
+                    cajaId={dashboard.current_cash_register?.id ?? null}
+                    abiertaEl={dashboard.current_cash_register?.opened_at ?? null}
+                    puedeAnular={canAnular}
+                    avisar={addToast}
+                    onCambio={() => { refresh().catch(() => undefined); refreshCaja().catch(() => undefined); setRecargasSolas((n) => n + 1); }} />
                 )}
                 {cajaSubTab === "venta_detalle" && vdVista === "cortesia" && (
                   <Cortesias

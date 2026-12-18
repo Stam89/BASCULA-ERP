@@ -17,7 +17,7 @@ export type VentaSinCaja = {
   dueno: string | null;
   cliente: string | null;
   productos: string | null;
-  a_cuenta: "AGRICULTOR" | "FOMENTO" | "FIADO" | "DUENO" | "POR_ASIGNAR" | string;
+  a_cuenta: "AGRICULTOR" | "FOMENTO" | "FIADO" | "DUENO" | "POR_ASIGNAR" | "SOCIO" | string;
   fomento_de: string | null;
   /** ⏳ Su cuenta sigue por confirmar (nadie dijo todavía si pagó). */
   sin_confirmar?: boolean;
@@ -35,6 +35,12 @@ export function notaVentaSinCaja(v: VentaSinCaja): string {
   if (v.a_cuenta === "POR_ASIGNAR_FO") return "🌱 Al fomento · el dueño del arroz se asigna al cierre · no entra plata";
   if (v.a_cuenta === "AGRICULTOR") return `🌾 A su cuenta de agricultor (arroz de ${v.dueno}) · no entra plata`;
   if (v.a_cuenta === "DUENO") return `💵 La plata la recibió ${v.dueno}: entró a su caja, no a esta`;
+  // 🤝 Venta a otro socio (2026-12-18): lo que quedó debiendo está en su Por Pagar (y en el Por Cobrar de esta cuenta).
+  if (v.a_cuenta === "SOCIO") {
+    const abono = v.pagado > 0.005 ? `pagó ${money(v.pagado)} al llevarlo (está en otra fila) y ` : "";
+    const hoy = v.saldo < 0.005 ? " · ya pagó todo" : v.saldo < v.amount - 0.005 ? ` · hoy debe ${money(v.saldo)}` : "";
+    return `🤝 Venta a otro socio (${v.cliente ?? "socio"}): ${abono}quedó debiendo ${money(v.amount)}${hoy} · no entra plata`;
+  }
   if (v.a_cuenta === "FIADO" || v.a_cuenta === "POR_ASIGNAR") {
     const abono = v.pagado > 0.005 ? `pagó ${money(v.pagado)} al llevarlo (está en otra fila) y ` : "";
     const aQuien = v.a_cuenta === "FIADO" ? ` a ${v.dueno}` : " (se asigna el arroz después)";

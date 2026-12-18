@@ -208,7 +208,7 @@ const CONCEPTOS: Record<string, string> = {
   lot_transfer: "Traspaso de lote",
   retencion_matriz: "Retención de báscula",
   fomento_cruce: "Fomentos cruzados",
-  compra_producto_socio: "Producto que se quedó",
+  compra_producto_socio: "Producto que compró o se quedó",
   cobro_por_socio: "Cobros que recibió por el otro",
   pago_por_socio: "Pagos por su cuenta y préstamos",
   anticipo_pilado: "Pilada pagada por adelantado"

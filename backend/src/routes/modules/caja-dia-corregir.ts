@@ -63,6 +63,7 @@ async function ventaDe(c: PoolClient, f: Fila): Promise<VentaCorregir | string> 
        FROM ventas_detalle_por_asignar WHERE id = ANY($1::uuid[]) ORDER BY created_at, product_name`, [f.porAsignar]
   )).rows;
   if (ventas.some((v) => v.de_pedido)) return "Esta venta salió de un pedido: lo demás se corrige en Ventas › Pedidos.";
+  if (ventas.some((v) => v.venta_a_cuenta === "SOCIO")) return "Es una venta a otro socio: para cambiar lo demás anúlala y hazla de nuevo en Caja › Venta detalle › 🤝 A otro socio.";
   if (ventas.length && sueltas.length) return "Una parte de esta venta ya se asignó a su dueño y otra no: termina de asignarla en «Ventas por asignar» y luego corrígela.";
   if (new Set(ventas.map((v) => v.accionista_id)).size > 1) return "Esta venta se repartió entre varios dueños del arroz: para cambiar lo demás anúlala y escríbela de nuevo.";
   const v = ventas[0] ?? sueltas[0];
@@ -118,6 +119,10 @@ export async function seleccionDe(c: PoolClient, f: Fila): Promise<{ sel: Selecc
     return fijo("Renglón sin caja");
   }
   const ref = m.reference_type ?? "";
+  // 🤝 Lo pagado al momento de una venta a otro socio (2026-12-18): movió las dos cajas y la venta lo recuerda.
+  if ((m.category === "COBRO_ENTRE_SOCIOS" || m.category === "PAGO_ENTRE_SOCIOS") && /^🤝 (Venta|Compra) a /u.test(m.description ?? "")) {
+    return fijo("Pago de una venta a otro socio", "Es lo que se pagó al momento de una venta a otro socio: movió las dos cajas a la vez. Para cambiar lo demás, anula la venta en Caja › Venta detalle › 🤝 A otro socio y hazla de nuevo.");
+  }
   if (ref === "traspaso_interno") return /^Parte por transferencia/.test(m.description ?? "") ? fijo("Parte por transferencia de una venta", "Es la parte por transferencia de una venta: corrige la venta.") : listo({ flujo: "banco", tal_como: "Traslado gaveta ↔ banco" });
   if (ref === "fomento_entregas" || ref === "fomento_pagos") {
     const x = await uno(c, `SELECT fomento_id FROM ${ref} WHERE id = $1`, [m.reference_id]);

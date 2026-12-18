@@ -24,7 +24,7 @@ export async function listarPersonasVentaDetalle(db: Db, accionistaId: string | 
               c.id AS customer_id, NULL::uuid AS farmer_id, NULL::uuid AS staff_id,
               NULL::text AS worker_key, c.descuento_qq::float AS descuento_qq,
               'Cliente'::text AS rol
-         FROM customers c
+         FROM customers c WHERE c.customer_type IS DISTINCT FROM 'SOCIO'
        UNION ALL
        SELECT ${nombreNormalSql("f.full_name")}, f.full_name, f.phone,
               NULL::uuid, f.id, NULL::uuid, NULL::text, NULL::float,
@@ -71,7 +71,7 @@ async function clientePorNombreExacto(db: Db, nombre: string) {
   const r = await db.query(
     `SELECT id, full_name, descuento_qq::float AS descuento_qq
        FROM customers
-      WHERE ${nombreNormalSql("full_name")} = ${nombreNormalSql("$1::text")}
+      WHERE ${nombreNormalSql("full_name")} = ${nombreNormalSql("$1::text")} AND customer_type IS DISTINCT FROM 'SOCIO'
       ORDER BY created_at, id
       LIMIT 2`,
     [nombre]

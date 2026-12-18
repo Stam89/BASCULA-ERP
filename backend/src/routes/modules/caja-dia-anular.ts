@@ -212,14 +212,22 @@ export async function anularVentaCompleta(client: PoolClient, saleId: string, o:
   if (estibada) throw new ApiError(409, `La estibada de esta venta ya se le pagó a ${estibada.worker_name}: anula primero ese pago en Nómina.`);
 
   const cuentas = (await client.query("SELECT id FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' FOR UPDATE", [v.id])).rows.map((x) => x.id as string);
+  // 🤝 Venta a otro socio: lo que el que compró pagó al llevarla (sale de su caja y entra a la del que vendió) se anula con
+  // ella; un pago de otro día, no (se anula primero en Caja).
+  const parSocio = v.venta_a_cuenta === "SOCIO" ? (await client.query(
+    `SELECT id FROM accounts_payable WHERE reference_type = 'compra_producto_socio' AND reference_id = $1 AND status <> 'CANCELLED'
+     UNION ALL SELECT id FROM accounts_receivable WHERE reference_type = 'compra_producto_socio' AND reference_id = $1 AND status <> 'CANCELLED'`, [v.id]
+  )).rows.map((x) => x.id as string) : [];
   const movs = (await client.query(
     `SELECT m.id, m.amount::float AS amount, c.id AS caja, c.accionista_id AS caja_acc, a.name AS caja_nombre, m.created_at::text AS hora, ((m.created_at AT TIME ZONE '${TZ}')::date)::text AS dia,
             (m.reference_type = 'sales' OR m.created_at = $3::timestamptz OR m.renglon_id = $4) AS suyo
        FROM cash_movements m JOIN cash_registers c ON c.id = m.cash_register_id JOIN accionistas a ON a.id = c.accionista_id
       WHERE m.reversal_of IS NULL AND m.reversed_at IS NULL
         AND ((m.reference_type = 'sales' AND m.reference_id = $1) OR (m.reference_type = 'accounts_receivable' AND m.reference_id = ANY($2::uuid[]))
-             OR m.id IN (SELECT cash_movement_id FROM cash_movement_cuentas WHERE tabla = 'accounts_receivable' AND cuenta_id = ANY($2::uuid[])))
-      ORDER BY m.created_at`, [v.id, cuentas, v.hora, o.renglonId]
+             OR m.id IN (SELECT cash_movement_id FROM cash_movement_cuentas WHERE tabla = 'accounts_receivable' AND cuenta_id = ANY($2::uuid[]))
+             OR (m.reference_type IN ('accounts_receivable', 'accounts_payable') AND m.reference_id = ANY($5::uuid[]))
+             OR m.id IN (SELECT cash_movement_id FROM cash_movement_cuentas WHERE cuenta_id = ANY($5::uuid[])))
+      ORDER BY m.created_at`, [v.id, cuentas, v.hora, o.renglonId, parSocio]
   )).rows as Array<{ id: string; amount: number; caja: string; caja_acc: string; caja_nombre: string; hora: string; dia: string; suyo: boolean }>;
   const ajeno = movs.find((m) => !m.suyo);
   if (ajeno) throw new ApiError(409, `A esta venta ya le pagaron ${dinero(ajeno.amount)} el ${fechaTxt(ajeno.dia)}: anula primero ese cobro en Caja.`);
@@ -245,10 +253,39 @@ export async function anularVentaCompleta(client: PoolClient, saleId: string, o:
     for (const e of (await client.query("SELECT id FROM fomento_entregas WHERE concepto LIKE $1", [`%(venta ${v.sale_number})%`])).rows) await quitarDeFomento(client, { reference_type: "fomento_entregas", reference_id: e.id });
   }
   await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0, por_confirmar = NULL, description = left(COALESCE(description, '') || $2, 500) WHERE sale_id = $1 AND status <> 'CANCELLED'", [v.id, ` · ANULADO: ${o.motivo}`]);
+  if (v.venta_a_cuenta === "SOCIO") await quitarEntradaDelSocio(client, v.id);
   await client.query("DELETE FROM inventory_movements WHERE reference_type = 'sales' AND reference_id = $1 AND movement = 'OUT'", [v.id]);
   await client.query("UPDATE sales SET sale_status = 'CANCELLED' WHERE id = $1", [v.id]);
   await client.query("UPDATE ventas_detalle_por_asignar SET anulado_at = now() WHERE sale_id = $1 AND anulado_at IS NULL", [v.id]);
   await revertCuadrillaDespachoVentaEntry(client, v.id);
+}
+
+/** 🤝 Venta a otro socio anulada: sale del inventario del que compró lo que le entró, si todavía lo tiene (si ya vendió o
+ *  usó una parte, no se deja: quedaría en negativo). */
+async function quitarEntradaDelSocio(client: PoolClient, saleId: string): Promise<void> {
+  // «antes» = lo que el socio tenía justo antes de comprar (fecha de la venta); «tiene» = hoy.
+  const entradas = (await client.query(
+    `WITH e AS (
+       SELECT e.accionista_id, e.product_id, e.warehouse_id, SUM(e.quantity)::float AS entro, MIN(e.created_at) AS cuando
+         FROM inventory_movements e
+        WHERE e.reference_type = 'compra_producto_socio' AND e.reference_id = $1 AND e.movement = 'IN'
+        GROUP BY e.accionista_id, e.product_id, e.warehouse_id)
+     SELECT a.name AS socio, p.name AS producto, e.entro,
+            (SELECT COALESCE(SUM(x.quantity), 0) FROM inventory_movements x
+              WHERE x.accionista_id = e.accionista_id AND x.product_id = e.product_id AND x.warehouse_id = e.warehouse_id AND x.ownership = 'OWNED')::float AS tiene,
+            (SELECT COALESCE(SUM(x.quantity), 0) FROM inventory_movements x
+              WHERE x.accionista_id = e.accionista_id AND x.product_id = e.product_id AND x.warehouse_id = e.warehouse_id AND x.ownership = 'OWNED'
+                AND x.created_at < e.cuando)::float AS antes
+       FROM e JOIN accionistas a ON a.id = e.accionista_id JOIN products p ON p.id = e.product_id`, [saleId]
+  )).rows as Array<{ socio: string; producto: string; entro: number; tiene: number; antes: number }>;
+  // Solo se frena si ya usó o vendió lo que compró: antes no debía ese producto y, sin esta compra, quedaría en negativo.
+  // Si ya lo tenía en negativo (arroz prestado o pilándose en la piladora), anular solo lo deja como estaba.
+  const falta = entradas.find((e) => e.antes > -0.005 && e.tiene - e.entro < -0.005);
+  if (falta) {
+    throw new ApiError(409, `${falta.socio} ya vendió o usó parte de ese ${falta.producto}: le entraron ${falta.entro.toFixed(2)} QQ y hoy tiene ${falta.tiene.toFixed(2)} QQ, ` +
+      `así que al anular quedaría en ${(falta.tiene - falta.entro).toFixed(2)} QQ. Para deshacerla, que ${falta.socio} se lo venda de vuelta en 🤝 A otro socio.`);
+  }
+  await client.query("DELETE FROM inventory_movements WHERE reference_type = 'compra_producto_socio' AND reference_id = $1 AND movement = 'IN'", [saleId]);
 }
 
 /** Ventas «decidir después» que siguen sin dueño: se anula su cobro (si lo hubo), la entrega a su fomento y la línea. */
@@ -290,6 +327,8 @@ export async function anularSinGaveta(client: PoolClient, r: Renglon, motivo: st
 
 /** Anula una venta que no movió ninguna caja (fiada o ⏳ por confirmar): su cuenta, su salida de inventario y su estibada. */
 export async function anularVentaSinCaja(client: PoolClient, id: string, motivo: string): Promise<void> {
+  const tipo = (await client.query("SELECT venta_a_cuenta FROM sales WHERE id = $1", [id])).rows[0]?.venta_a_cuenta;
+  if (tipo === "SOCIO") throw new ApiError(409, "Es una venta a otro socio: anúlala en Caja › Venta detalle › 🤝 A otro socio (o desde su fila en la hoja).");
   const cxc = (await client.query("SELECT id, amount::float AS amount, balance::float AS balance FROM accounts_receivable WHERE sale_id = $1 AND status <> 'CANCELLED' FOR UPDATE", [id])).rows;
   if (cxc.some((x) => x.balance < x.amount - 0.005)) throw new ApiError(409, "Esa venta ya tiene cobros confirmados: anula primero esos cobros en Caja.");
   await client.query("UPDATE accounts_receivable SET status = 'CANCELLED', balance = 0, por_confirmar = NULL, description = description || $2 WHERE sale_id = $1 AND status <> 'CANCELLED'", [id, ` · ANULADO: ${motivo}`]);

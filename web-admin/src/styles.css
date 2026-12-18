@@ -7591,6 +7591,13 @@ table.tablaTarjeta.histVentas__tabla > tbody > tr > td:first-child .histVentas__
 .cort__tabla .num { text-align: right; }
 .cort__tabla tr.is-anulada td { opacity: .5; text-decoration: line-through; }
 .cort__tabla tr.is-anulada td:last-child, .cort__tabla tr.is-anulada td.num { text-decoration: none; }
+/* 🤝 Venta a otro socio (Caja › Venta detalle): mismas tarjetas que 🎁 Cortesía, con una línea por producto. */
+.vsoc__linea { display: grid; grid-template-columns: minmax(160px, 2fr) minmax(140px, 1.4fr) minmax(80px, .8fr) minmax(100px, .9fr) 34px; gap: 6px 10px; align-items: end; margin-bottom: 10px; }
+.vsoc__linea .cort__campo { margin-bottom: 0; min-width: 0; }
+.vsoc__quitar { align-self: end; padding: 6px 8px; }
+.vsoc__stock { grid-column: 1 / -1; font-size: 12px; color: var(--c-text-muted); }
+.vsoc__stock.is-falta { color: var(--c-warning-text); background: var(--c-warning-bg); border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+@media (max-width: 640px) { .vsoc__linea { grid-template-columns: 1fr 1fr; } }
 
 /* 📦 Empacar adelantado y 📋 Conteo de sacos (Inventario de sacos). */
 .sacEmp__ayuda { margin: 0; font-size: 12.5px; }

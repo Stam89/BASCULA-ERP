@@ -1,6 +1,13 @@
 # BASCULA-ERP - memoria compacta
 
-Actualizado: 2026-12-17
+Actualizado: 2026-12-18
+
+## ▶ 18/12 · 🤝 Venta a otro socio — PUBLICADO
+- Dueño: «un socio quiere vender unos de sus productos a otro socio»: cualquier producto, entra al stock del que compra y sale del que vende, de todos los modos de pago, entre los socios del ERP. Va en Caja › Venta detalle › pestaña «🤝 A otro socio» (`components/VentaASocio.tsx`); vende el socio de la caja abierta.
+- `POST /sales/a-socio` (`routes/modules/venta-socio.ts`): una venta normal del que vende (`crearVenta`, cliente «SOCIO» con el nombre del socio, `venta_a_cuenta = 'SOCIO'`, sin caja) → ingresos de inventario al que compra (`compra_producto_socio`, mismo producto, bodega y saco, costo = precio) → pareja Por Cobrar ↔ Por Pagar `compra_producto_socio` → si pagó algo: egreso `PAGO_ENTRE_SOCIOS` en la caja del que compra e ingreso `COBRO_ENTRE_SOCIOS` en la del que vende (efectivo o transferencia, un solo medio; lo demás se paga después desde Por Pagar). Fecha opcional (`pasarLoDeAhoraA`), mes cerrado de cualquiera de los dos no; aviso de sobregiro en la caja del que compra. Cáscara no (va por «🔄 Transferir lote»); la piladora puede quedar en negativo, lo de allá no.
+- Anular: botón en la lista (con clave) o la fila `v:` de la hoja → `anularVentaCompleta` también anula lo pagado AL MOMENTO (misma hora) y saca la entrada del que compró (`quitarEntradaDelSocio`: no deja si ya vendió o usó lo que compró, salvo que ya lo tuviera en negativo). Un abono de otro día se anula primero. Corregir precio/cliente desde Ventas y ✏️ de la hoja = solo fecha y texto: se anula y se hace de nuevo.
+- Hojas: la venta se ve sin sumar con lo que quedó debiendo (`venta_socio`), y la plata como «🤝 le vendió / le compró …» con el nombre del otro socio. La nota de la venta va entre «», no con « · 💬 » (esa marca es de lo corregido).
+- Ojo: el Consolidado y los resultados cuentan esta venta como ingreso del que vende (es una venta).
 
 ## ▶ 17/12 · 🧾 Gasto a crédito = costo del mes en que se registra (devengado) — PUBLICADO
 - Dueño: las facturas a crédito (KIN GAS 114501 $233.92 y 114520 $174.93) deben entrar a Costos Operativos y Estados Financieros el día que se registran, sin tocar la caja; al pagarlas no se vuelven a sumar.

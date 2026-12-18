@@ -51,7 +51,8 @@ const ICONO: Record<string, string> = { venta: "🛒 venta", cobro: "📥 cobro"
   maquina: "🔧 máquina", transporte: "🚜 transporte", operador: "👷 operador", socio: "🤝 socio", fondo: "⏳ fondo", arqueo: "🧮 arqueo", prestamo: "💸 préstamo", anulacion: "↩ anulación" };
 // fiado y dueno: ventas detalle hechas en otra pantalla (Caja › Venta detalle) que no movieron la gaveta.
 const FUERA: Record<string, string> = { banco: "🏦 por el banco", credito: "📝 a crédito", socio: "🤝 lo pagó un socio", cuenta: "📝 a cuenta",
-  fiado: "📝 fiado", dueno: "💵 la plata la recibió el dueño en su caja", confirmar: "⏳ por confirmar en Por Cobrar" };
+  fiado: "📝 fiado", dueno: "💵 la plata la recibió el dueño en su caja", confirmar: "⏳ por confirmar en Por Cobrar",
+  venta_socio: "🤝 a otro socio (queda en Por Cobrar)" };
 const vacio = (): Borrador => ({ q: "", d: "", m: "", pago: "" });
 const larga = (f: string) => { const t = new Date(`${f}T12:00:00`).toLocaleDateString("es-EC", { weekday: "long", day: "numeric", month: "long" }); return t.charAt(0).toUpperCase() + t.slice(1); };
 const mover = (f: string, n: number) => { const d = new Date(`${f}T12:00:00`); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };

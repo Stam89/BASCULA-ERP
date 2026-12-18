@@ -690,9 +690,10 @@ cashRouter.get("/registers/:id/sin-caja", asyncRoute(async (req, res) => {
   const r = await pool.query(
     `SELECT * FROM (
        SELECT s.id, s.sale_number, s.total_amount::float AS total,
-              (CASE WHEN s.venta_a_cuenta = 'FIADO' THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS amount,
+              (CASE WHEN s.venta_a_cuenta IN ('FIADO', 'SOCIO') THEN GREATEST(0, s.total_amount - COALESCE(s.pagado_al_vender, 0)) ELSE s.total_amount END)::float AS amount,
               COALESCE(s.pagado_al_vender, 0)::float AS pagado,
-              (SELECT COALESCE(sum(ar.balance), 0) FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.status <> 'CANCELLED')::float AS saldo,
+              (SELECT COALESCE(sum(ar.balance), 0) FROM accounts_receivable ar WHERE ar.status <> 'CANCELLED'
+                  AND (ar.sale_id = s.id OR (s.venta_a_cuenta = 'SOCIO' AND ar.reference_type = 'compra_producto_socio' AND ar.reference_id = s.id)))::float AS saldo,
               EXISTS (SELECT 1 FROM accounts_receivable ar WHERE ar.sale_id = s.id AND ar.por_confirmar IS NOT NULL AND ar.status IN ('CONFIRMED', 'PARTIAL')) AS sin_confirmar,
               s.created_at, a.name AS dueno, c.full_name AS cliente,
               (SELECT string_agg(DISTINCT COALESCE(p.name, ''), ' + ') FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = s.id) AS productos,

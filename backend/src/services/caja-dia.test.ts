@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armarFilas, detalleVentaSinPlata, marcarBorrados, type VentaSinPlata } from "./caja-dia.js";
+import { armarFilas, detalleVentaSinPlata, flujoDeMovimiento, marcarBorrados, quienYQue, type VentaSinPlata } from "./caja-dia.js";
 
 // 📝 Hoja del día: las ventas detalle hechas en Caja › Venta detalle que no movieron la gaveta (fiadas, a su cuenta, las
 // cobró el dueño) se ven en su hora, sin sumar (pedido del dueño 2026-12-07).
@@ -93,5 +93,35 @@ describe("Hoja del día · lo anulado OTRO día es como borrar la fila", () => {
   it("anulado en otro mes (o en otra caja) sigue en las dos fechas", () => {
     const { filas } = armarFilas("2026-12-08", marcarBorrados([{ ...contra(), borrado: false }], "2026-12-08") as unknown as Movs, []);
     expect(filas.map((f) => f.efecto)).toEqual([-11]);
+  });
+});
+
+// 🤝 Venta a otro socio (2026-12-18): la venta se ve sin sumar (lo que quedó debiendo) y lo pagado al momento con el otro socio.
+describe("Hoja del día · venta a otro socio", () => {
+  it("lo que quedó debiendo se ve en su hora, sin mover la gaveta", () => {
+    const v = venta("OPERACION ROVINSON", "2026-12-07T18:25:00Z", { tipo: "SOCIO", productos: "Flor", monto: 30, pagado: 10, dueno: "OPERACION STALYN", propia: true });
+    expect(detalleVentaSinPlata(v)).toBe("Flor · 🤝 venta a otro socio · pagó $10.00 aparte · lo demás queda debiendo");
+    const { filas } = armarFilas(DIA, dos(), [], [v]);
+    expect(filas.find((f) => f.k === "v:OPERACION ROVINSON")).toMatchObject({ quien: "OPERACION ROVINSON", monto: 30, efecto: 0, sin_gaveta: "venta_socio" });
+    expect(filas.reduce((s, f) => s + f.efecto, 0)).toBe(12);
+  });
+
+  it("si no pagó nada, no dice «pagó aparte»", () => {
+    expect(detalleVentaSinPlata(venta("CEYRO", "2026-12-07T18:25:00Z", { tipo: "SOCIO", productos: "Rechazo", propia: true })))
+      .toBe("Rechazo · 🤝 venta a otro socio · lo demás queda debiendo");
+  });
+
+  it("el cobro y el pago al momento dicen con qué socio fue y qué se vendió", () => {
+    expect(quienYQue("🤝 Venta a OPERACION ROVINSON: Flor 1.00 QQ (venta VEN-1) · «para su pedido»", "Cobro entre socios"))
+      .toEqual(["OPERACION ROVINSON", "🤝 le vendió Flor 1.00 QQ (venta VEN-1) · «para su pedido»"]);
+    expect(quienYQue("🤝 Compra a OPERACION STALYN: Flor 1.00 QQ (venta VEN-1)", "Pago entre socios"))
+      .toEqual(["OPERACION STALYN", "🤝 le compró Flor 1.00 QQ (venta VEN-1)"]);
+    // Lo escrito al corregir sigue siendo el «qué se hizo».
+    expect(quienYQue("🤝 Venta a CEYRO: Flor 1.00 QQ (venta VEN-1) · 💬 era para la tienda", null)).toEqual(["CEYRO", "era para la tienda"]);
+  });
+
+  it("el cobro de la cuenta entre socios es un cobro, y su pago un pago", () => {
+    expect(flujoDeMovimiento({ category: "COBRO_ENTRE_SOCIOS", reference_type: "accounts_receivable" })).toBe("cobro");
+    expect(flujoDeMovimiento({ category: "PAGO_ENTRE_SOCIOS", reference_type: "accounts_payable" })).toBe("pago");
   });
 });

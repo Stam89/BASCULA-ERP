@@ -16,6 +16,7 @@ import { processFlowRouter } from "./modules/process-flow.js";
 import { processingRouter } from "./modules/processing.js";
 import { salesRouter } from "./modules/sales.js";
 import { cortesiasRouter } from "./modules/cortesias.js";
+import { ventaSocioRouter } from "./modules/venta-socio.js";
 import { ordersRouter } from "./modules/orders.js";
 import { entreSociosRouter } from "./modules/entre-socios.js";
 import { guiasRouter } from "./modules/guias.js";
@@ -105,6 +106,8 @@ routes.use("/cash/payables/cheques", chequesPagarRouter);
 routes.use("/cash", cashRouter);
 // 🎁 Cortesías: arroz regalado (baja stock, sin caja, gasto «Cortesías» del dueño). Antes que /sales (mismo permiso).
 routes.use("/sales/cortesias", cortesiasRouter);
+// 🤝 Venta a otro socio: sale del stock del que vende, entra al del que compra; deuda entre los dos y, si pagó, las dos cajas.
+routes.use("/sales/a-socio", ventaSocioRouter);
 routes.use("/sales", salesRouter);
 routes.use("/orders", ordersRouter);
 routes.use("/guias-remision", guiasRouter);
