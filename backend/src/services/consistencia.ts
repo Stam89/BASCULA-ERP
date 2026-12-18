@@ -254,10 +254,17 @@ export const REGLAS_CONSISTENCIA: ReglaConsistencia[] = [
          OR abs(COALESCE(b.output_qq, 0)
                 - COALESCE((SELECT SUM(m.quantity) FROM inventory_movements m WHERE m.reference_type = 'selection_batch' AND m.reference_id = b.id AND m.quantity > 0), 0)
                 + COALESCE((SELECT -SUM(m.quantity) FROM inventory_movements m WHERE m.reference_type = 'selection_batch_reabierto' AND m.reference_id = b.id), 0)) > 0.005)` },
-  { modulo: "Selección", nombre: "Lotes completados: la cuenta por pagar al proveedor = enviado × tarifa", sql: `
+  // 🔁 Lo selectado aquí en la piladora se cobra sobre el corriente/0.11 que SALE (sin arroz pilado: lo que salió sin
+  // rechazo ni polvillo), dueño 2026-12-18; lo mandado a un proveedor de afuera, sobre lo enviado.
+  { modulo: "Selección", nombre: "Lotes completados: la cuenta por pagar al proveedor = enviado × tarifa (selectado aquí: corriente que sale × tarifa)", sql: `
     SELECT b.batch_number, b.total_cost::float AS costo, p.amount::float AS cuenta
       FROM selection_batches b JOIN accounts_payable p ON p.id = b.payable_id
-     WHERE b.status <> 'CANCELLED' AND p.status <> 'CANCELLED' AND abs(p.amount - round(b.input_qq * b.rate_per_qq, 2)) > 0.01` },
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(SUM(o.quantity) FILTER (WHERE pr.code LIKE 'ARROZ-PILADO%'), 0) AS pilado,
+               COALESCE(SUM(o.quantity) FILTER (WHERE pr.code NOT IN ('RECHAZO', 'POLVILLO')), 0) AS util
+          FROM selection_batch_outputs o JOIN products pr ON pr.id = o.product_id WHERE o.batch_id = b.id) s
+     WHERE b.status <> 'CANCELLED' AND p.status <> 'CANCELLED'
+       AND abs(p.amount - round(CASE WHEN COALESCE(b.en_piladora, false) THEN (CASE WHEN s.pilado > 0 THEN s.pilado ELSE s.util END) ELSE b.input_qq END * b.rate_per_qq, 2)) > 0.01` },
   { modulo: "Nómina", nombre: "Pagos a trabajadores PAID con caja", sql: `SELECT id FROM worker_payments WHERE status = 'PAID' AND cash_register_id IS NULL AND paid_at IS NOT NULL LIMIT 20` },
   { modulo: "Nómina", nombre: "Tarifas de planta: las filas de socios no difieren de la general", sql: `
     SELECT s.socio_id FROM labor_rates s JOIN labor_rates g ON g.socio_id IS NULL WHERE s.socio_id IS NOT NULL

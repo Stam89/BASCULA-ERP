@@ -4,7 +4,8 @@ Actualizado: 2026-12-18
 
 ## ▶ 18/12 · 🟤 Polvillo aparte en la hoja impresa de Cuadrilla — PUBLICADO
 - El llenado de polvillo de las piladas (cuadrilla_entries origen 'PILADA') sigue en la hoja de la cuadrilla y se paga junto (un solo pago). Al IMPRIMIR: el resumen (🖨️) trae columnas «Cuadrilla» y «Llenado de polvillo» antes del ganado; el recibo desglosado (🧾) trae dos cuadros con subtotal cada uno y un solo ganado/neto. `/cuadrilla/summary` devuelve `polvillo` por persona.
-- Revisión CUCA/TINTON 14–18/12: ERP CUCA $67.10 / TINTON $89.88 vs hoja $54.87 / $71.00. CUCA difiere 81.5 QQ: selectado aquí SEL-…ZAAO cobra 49 QQ que entran (la hoja cuenta 37.5 de corriente que sale) y el 18/12 el ERP tiene 00011-16-12-26 (27 QQ + 62.5 @) y 00013 MARGARO (29 @) vs hoja MARGARO 27 QQ + 21.5 @. Preguntado al dueño.
+- Revisión CUCA/TINTON 14–18/12 (Excel actualizado: CUCA $77.37 / TINTON $106.05). QQ normales 187.27 y arrobas 211 cuadran. Diferencias: «APROX» 80 QQ del 18/12 aún no ingresado; arrocillo del ERP es el bueno (dueño: «lo agregué como en mi rendimiento»); en el Excel la fila PATILLUDO al estibador dice $15.85 y es $8.35 (+$7.50 de más).
+- 🔁 REGLA NUEVA del dueño: en lo selectado aquí JACOBO, el pilador y el estibador cobran sobre el CORRIENTE QUE SALE (`qqBaseSelectadoAqui`: corriente/0.11 que sale; si no sale, lo que salió sin rechazo ni polvillo). SEL-…ZAAO (16/12) corregido con zaao-1812.mjs: JACOBO $36.75 → $28.13, CUCA $7.35 → $5.63, TINTON $5.93 → $4.78. Ahora ERP CUCA $65.38, TINTON $88.73. Control de integridad de Selección ajustado a esa base.
 
 ## ▶ 18/12 · 🔁 Selectar aquí en la piladora (rechazo u otro producto) — PUBLICADO
 - Selección › «🔁 Selectar aquí» (`components/SelectarAqui.tsx`, `GET/POST /selection/aqui`): la selectora de JACOBO MACIAS está en la piladora; el pilador y el estibador de la planta pasan el rechazo (u otro: corriente, 0.11, arrocillos). Un solo paso, lote `selection_batches` COMPLETED con `en_piladora=true`.

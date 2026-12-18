@@ -470,8 +470,14 @@ selectionRouter.post("/batches/:id/finish", asyncRoute(async (req, res) => {
 // «La selectora de JACOBO MACIAS está aquí en la piladora… cuando tenga que selectar algo lo hace el estibador de aquí con
 // el pilador y no hay la opción en Selección para selectar el rechazo»: entra el rechazo (a veces otro producto), salen
 // arrocillo 3/4, fino y rechazo, y el rechazo limpio cuenta como CORRIENTE. En un solo paso: baja lo que entra, sube lo
-// que salió, la selectora cobra su tarifa por QQ que entra (Por Pagar del dueño del producto, como en Producción) y el
-// pilador y el estibador cobran con las tarifas de una pilada (nómina).
+// que salió, la selectora cobra su tarifa por el corriente que SALE (Por Pagar del dueño del producto, como en Producción)
+// y el pilador y el estibador cobran con las tarifas de una pilada sobre ese mismo corriente (nómina).
+/** QQ sobre los que se cobra: el arroz pilado (corriente/0.11) que sale; si no sale, lo que salió sin rechazo ni polvillo. */
+export function qqBaseSelectadoAqui(salidas: Array<{ code: string; quantity: number }>): number {
+  const suma = (f: (c: string) => boolean) => round3(salidas.filter((l) => f(l.code)).reduce((s, l) => s + Number(l.quantity || 0), 0));
+  const pilado = suma((c) => /^ARROZ-PILADO/.test(c));
+  return pilado > 0 ? pilado : suma((c) => c !== "RECHAZO" && c !== "POLVILLO");
+}
 /** Lo que puede entrar a la selectora aquí: arroz pilado, arrocillos y el rechazo. */
 export const ENTRA_AQUI = ["RECHAZO", "ARROZ-PILADO-CORRIENTE", "ARROZ-PILADO-011", "ARROCILLO-34", "ARROCILLO-FINO"];
 /** Lo que sale: el rechazo limpio va como CORRIENTE. */
@@ -534,9 +540,12 @@ selectionRouter.post("/aqui", asyncRoute(async (req, res) => {
     const inputQq = round3(body.inputs.reduce((s, l) => s + l.quantity, 0));
     const outputQq = round3(body.outputs.reduce((s, l) => s + l.quantity, 0));
     const arrocillo = round3(body.outputs.filter((l) => /^ARROCILLO/.test(prods.get(l.product_id)!.code)).reduce((s, l) => s + l.quantity, 0));
-    const total = round2(inputQq * selectora.tarifa);
+    // Se cobra sobre el CORRIENTE (o 0.11) que SALE (dueño 2026-12-18: «JACOBO cobró sobre lo que sale… por el corriente
+    // que sale el pilador y estibador»), como su Excel. Sin arroz pilado a la salida: lo que salió sin rechazo ni polvillo.
+    const baseQq = qqBaseSelectadoAqui(body.outputs.map((l) => ({ code: prods.get(l.product_id)!.code, quantity: l.quantity })));
+    const total = round2(baseQq * selectora.tarifa);
     const batchNumber = nextCode("SEL");
-    const desc = `Selectora · ${selectora.proveedor} · 🔁 ${batchNumber} selectado aquí en la piladora: ${inputQq} QQ × $${selectora.tarifa}/QQ`;
+    const desc = `Selectora · ${selectora.proveedor} · 🔁 ${batchNumber} selectado aquí en la piladora: ${baseQq} QQ que salieron × $${selectora.tarifa}/QQ`;
     const ap = total > 0.005 ? (await tx.query(
       `INSERT INTO accounts_payable (accionista_id, farmer_id, reference_type, reference_id, description, amount, balance)
        VALUES ($1, NULL, 'selectora_servicio', NULL, $2, $3, $3) RETURNING id`, [accionistaId, desc, total])).rows[0].id as string : null;
@@ -554,7 +563,7 @@ selectionRouter.post("/aqui", asyncRoute(async (req, res) => {
       await tx.query(
         `INSERT INTO selectora_cargos (selection_batch_id, provider_id, accionista_id, quintales, tarifa_qq, total, payable_id, fecha)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date)`,
-        [batch.id, selectora.provider_id, accionistaId, inputQq, selectora.tarifa, total, ap, fecha]);
+        [batch.id, selectora.provider_id, accionistaId, baseQq, selectora.tarifa, total, ap, fecha]);
     }
     for (const l of body.inputs) {
       const qty = round3(l.quantity);
@@ -577,11 +586,11 @@ selectionRouter.post("/aqui", asyncRoute(async (req, res) => {
     }
     const pagos = await crearPagosSelectadoAqui(tx, {
       batchId: batch.id, accionistaId, fecha, piladorName: body.pilador_name, estibadorName: body.estibador_name,
-      qq: inputQq, arrocillo, createdBy: r.user?.id ?? null
+      qq: baseQq, arrocillo, createdBy: r.user?.id ?? null
     });
     return { ...batch, selectora: { proveedor: selectora.proveedor, tarifa: selectora.tarifa, total }, pagos };
   });
-  res.locals.auditResumen = `🔁 Selectado aquí ${out.batch_number}: ${out.input_qq} QQ · selectora $${out.selectora.total.toFixed(2)} · `
+  res.locals.auditResumen = `🔁 Selectado aquí ${out.batch_number}: entraron ${out.input_qq} QQ, salieron ${out.output_qq} QQ · selectora $${out.selectora.total.toFixed(2)} · `
     + out.pagos.map((p: { rol: string; nombre: string; monto: number }) => `${p.rol.toLowerCase()} ${p.nombre} $${p.monto.toFixed(2)}`).join(" · ");
   res.status(201).json(out);
 }));

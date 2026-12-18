@@ -22,12 +22,19 @@ const nombreSale = (p: Producto) => (p.code === "ARROZ-PILADO-CORRIENTE" ? "Corr
 /** Lo que sale por defecto (vacío): las 4 líneas que dijo el dueño. */
 const SALE_DEFECTO = ["ARROZ-PILADO-CORRIENTE", "ARROCILLO-34", "ARROCILLO-FINO", "RECHAZO"];
 
-/** Lo que cobra cada uno, igual que en Producción. Lógica pura. */
-export function cobrosSelectadoAqui(t: Tarifas, qqEntra: number, qqArrocillo: number, tarifaSelectora: number) {
+/** QQ sobre los que se cobra (igual que el servidor): el corriente/0.11 que SALE; si no sale, lo que salió sin rechazo ni polvillo. */
+export function qqBaseSelectadoAqui(salidas: Array<{ code: string; quantity: number }>): number {
+  const suma = (f: (c: string) => boolean) => r2(salidas.filter((l) => f(l.code)).reduce((s, l) => s + (Number(l.quantity) > 0 ? Number(l.quantity) : 0), 0));
+  const pilado = suma((c) => /^ARROZ-PILADO/.test(c));
+  return pilado > 0 ? pilado : suma((c) => c !== "RECHAZO" && c !== "POLVILLO");
+}
+
+/** Lo que cobra cada uno sobre el corriente que sale (dueño 2026-12-18, como su Excel). Lógica pura. */
+export function cobrosSelectadoAqui(t: Tarifas, qqBase: number, qqArrocillo: number, tarifaSelectora: number) {
   return {
-    pilador: r2(qqEntra * t.pilador_per_qq),
-    estibador: r2(qqEntra * t.estibador_per_qq + qqArrocillo * t.estibador_per_arrocillo),
-    selectora: r2(qqEntra * tarifaSelectora)
+    pilador: r2(qqBase * t.pilador_per_qq),
+    estibador: r2(qqBase * t.estibador_per_qq + qqArrocillo * t.estibador_per_arrocillo),
+    selectora: r2(qqBase * tarifaSelectora)
   };
 }
 
@@ -60,7 +67,8 @@ export function SelectarAqui({ socio, avisar, onHecho }: {
   const qqEntra = r2(entra.reduce((s, l) => s + (num(l.qq) > 0 ? num(l.qq) : 0), 0));
   const qqSale = r2(sale.reduce((s, l) => s + (num(l.qq) > 0 ? num(l.qq) : 0), 0));
   const qqArrocillo = r2(sale.filter((l) => /^ARROCILLO/.test(prod(l.product_id)?.code ?? "")).reduce((s, l) => s + (num(l.qq) > 0 ? num(l.qq) : 0), 0));
-  const cobros = tarifas && info.selectora ? cobrosSelectadoAqui(tarifas, qqEntra, qqArrocillo, info.selectora.tarifa) : null;
+  const qqBase = qqBaseSelectadoAqui(sale.map((l) => ({ code: prod(l.product_id)?.code ?? "", quantity: num(l.qq) })));
+  const cobros = tarifas && info.selectora ? cobrosSelectadoAqui(tarifas, qqBase, qqArrocillo, info.selectora.tarifa) : null;
   const faltaStock = entra.find((l) => { const p = prod(l.product_id); return p && num(l.qq) > p.stock + 0.0005; });
 
   const linea = (lista: Linea[], set: (l: Linea[]) => void, opciones: Producto[], esSale: boolean) => (
@@ -116,7 +124,7 @@ export function SelectarAqui({ socio, avisar, onHecho }: {
       <p className="muted" style={{ margin: "4px 0 10px" }}>
         Producto de <b>{socio}</b> que se pasa por la selectora{info.selectora ? <> de <b>{info.selectora.proveedor}</b> ({money(info.selectora.tarifa)}/QQ)</> : null} con
         el pilador y el estibador de aquí. Baja lo que entra, sube lo que salió (el rechazo limpio entra como <b>corriente</b>), y la
-        selectora y la nómina se cobran como en Producción.
+        selectora, el pilador y el estibador cobran sobre el <b>corriente que sale</b> (el estibador también por el arrocillo).
       </p>
       {!info.selectora && <div className="alertBox">No hay tarifa de la selectora vigente: póngala en Producción antes de registrar.</div>}
       <div className="selAqui__grid">
@@ -135,8 +143,9 @@ export function SelectarAqui({ socio, avisar, onHecho }: {
         </div>
       </div>
       <label className="selAqui__campo"><span>Nota (opcional)</span><input type="text" value={nota} maxLength={300} onChange={(e) => setNota(e.target.value)} /></label>
-      {cobros && qqEntra > 0 && (
+      {cobros && qqBase > 0 && (
         <div className="mzModal__resumen" style={{ marginTop: 10 }}>
+          <span><small>Se cobra sobre</small><strong>{qqBase.toFixed(2)} QQ</strong></span>
           <span><small>Selectora · {info.selectora!.proveedor}</small><strong>{money(cobros.selectora)}</strong></span>
           <span><small>Pilador</small><strong>{pilador.trim() ? money(cobros.pilador) : "—"}</strong></span>
           <span><small>Estibador</small><strong>{estibador.trim() ? money(cobros.estibador) : "—"}</strong></span>
