@@ -6,7 +6,9 @@ Actualizado: 2026-12-18
 - Ticket #000 621 MARGARO (17/12, 16.92 QQ, lote 00012-17-12-26) 0.11 → CORRIENTE (ticket, lote, inventario); liquidación $47/QQ sin tocar, preguntado. El secado de ese lote (Secadora 1 T1, 100.17 QQ) sigue IN_PROGRESS: por eso no sale en Producción hasta finalizarlo.
 - OPERACION ROVINSON: cáscara 0.11 17.31 QQ (ticket MELANY JUANAZO 03/12 sin lote) → 0 con ajuste manual.
 - Digitador STALYN MARIN (CEYRO): el pago de $140 del 05/12 era «2026-11 Fin de mes» (estaba «2026-12 Quincena»): ya sale la quincena de dic. Causa: `pagarSueldo` pone el período por la fecha de pago (día < 16 = Quincena del mes); pagar tarde el fin de mes anterior lo etiqueta mal.
-- Pendientes de respuesta: precio MARGARO; TINTON ajuste $9.32 o lo del ERP; CUCA $4 de arroz de STALYN.
+  ARREGLADO (PUBLICADO): `periodosSueldo` (admin-payroll.ts, GET /admin-payroll/staff/:id/periodos) ofrece fin de mes anterior, quincena y fin de mes con pagado/vencido; por defecto el más viejo sin pagar (el mes anterior solo si ya estaba en nómina antes del día 1). La ventana «Pagar sueldo» trae «¿Qué paga?»; `pagarSueldo` sin período usa ese defecto; /pending muestra el fin de mes anterior sin pagar.
+- LIBERATO (OPERACION STALYN): deuda manual $54 (179f9345) − cruce $46 «POR PAGO DE ARROZ» = saldo $8, SÍ está en Por Pagar (mes 2026-12 y por agricultor). El dueño dice que esos $8 los pagó en efectivo: falta registrar ese pago (preguntado de qué caja/fecha).
+- Pendientes de respuesta: precio MARGARO; TINTON ajuste $9.32 o lo del ERP; CUCA $4 de arroz de STALYN; LIBERATO $8.
 
 ## ▶ 18/12 · 🟤 Polvillo aparte en la hoja impresa de Cuadrilla — PUBLICADO
 - El llenado de polvillo de las piladas (cuadrilla_entries origen 'PILADA') sigue en la hoja de la cuadrilla y se paga junto (un solo pago). Al IMPRIMIR: el resumen (🖨️) trae columnas «Cuadrilla» y «Llenado de polvillo» antes del ganado; el recibo desglosado (🧾) trae dos cuadros con subtotal cada uno y un solo ganado/neto. `/cuadrilla/summary` devuelve `polvillo` por persona.

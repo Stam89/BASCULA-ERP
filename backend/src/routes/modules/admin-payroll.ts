@@ -182,15 +182,35 @@ adminPayrollRouter.get("/pending", asyncRoute(async (req, res) => {
   if (dom >= 15) due.push({ corte: "QUINCENA", periodo: `${ym} Quincena`, esQuincena: true });
   if (dom >= lastDom) due.push({ corte: "FIN_DE_MES", periodo: `${ym} Fin de mes`, esQuincena: false });
 
+  // ⏰ El FIN DE MES del mes ANTERIOR sin pagar (dueño 2026-12-18): sigue pendiente hasta pagarlo, a quien ya estaba en la
+  // nómina ese mes. Solo cuenta un pago con ese período exacto (desde hoy cada pago guarda su período).
+  const staff: Array<Record<string, unknown>> = [];
+  const atrasado = await pool.query(
+    `SELECT s.id, s.cargo, s.worker_name, COALESCE(s.salario_fin_mes, s.base_salary)::float AS base_salary,
+            s.base_salary::float AS sueldo_quincena, COALESCE(s.salario_fin_mes, s.base_salary)::float AS sueldo_fin_mes,
+            to_char(date_trunc('month', CURRENT_DATE) - INTERVAL '1 month', 'YYYY-MM') || ' Fin de mes' AS periodo
+       FROM admin_staff s
+      WHERE s.accionista_id = $1 AND s.is_active = true AND s.periodicidad <> 'SEMANAL'
+        AND COALESCE(s.salario_fin_mes, s.base_salary) > 0
+        AND (s.created_at AT TIME ZONE 'America/Guayaquil')::date < date_trunc('month', CURRENT_DATE)::date
+        AND NOT EXISTS (SELECT 1 FROM admin_salary_payments pp WHERE pp.staff_id = s.id AND pp.anulado_at IS NULL
+                         AND pp.periodo = to_char(date_trunc('month', CURRENT_DATE) - INTERVAL '1 month', 'YYYY-MM') || ' Fin de mes')
+      ORDER BY s.worker_name`,
+    [accionista]
+  );
+  for (const r of atrasado.rows) staff.push({ ...r, corte: "FIN_DE_MES" });
+
   if (!due.length) {
-    res.json({ fecha_habilitada: false, corte: null, periodo: null, dia_del_mes: dom, ultimo_dia_mes: lastDom, staff: [] });
+    res.json({
+      fecha_habilitada: staff.length > 0, corte: staff.length ? "FIN_DE_MES" : null, periodo: (staff[0]?.periodo as string) ?? null,
+      dia_del_mes: dom, ultimo_dia_mes: lastDom, staff
+    });
     return;
   }
 
   // Un sueldo se considera PAGADO de un período si existe un pago con ese `periodo`
   // canónico (pago puntual o tardío) O con paid_at dentro de la ventana del corte
   // (compatibilidad con pagos anteriores que no guardaban el período unificado).
-  const staff: Array<Record<string, unknown>> = [];
   for (const p of due) {
     const rows = await pool.query(
       `WITH win AS (
@@ -255,6 +275,45 @@ export async function sueldosPorPagar(db: Pick<PoolClient, "query">, accionistaI
   return [...porPersona.values()];
 }
 
+export type PeriodoSueldo = { periodo: string; monto: number; pagado: boolean; vencido: boolean };
+
+/**
+ * 💼 ¿Qué sueldo se paga? (dueño 2026-12-18: el fin de mes de noviembre pagado el 04/12 quedó como «Quincena» de diciembre
+ * y después la quincena no salía para pagar). Los cortes posibles: el FIN DE MES del mes anterior, la QUINCENA y el FIN DE
+ * MES de este mes, cada uno con su monto y si ya se pagó. `porDefecto` = el más viejo sin pagar; el fin de mes anterior
+ * solo cuenta para el defecto si la persona ya estaba en la nómina ese mes (a uno nuevo no se le debe el mes pasado).
+ */
+export async function periodosSueldo(db: Pick<PoolClient, "query">, accionistaId: string | null | undefined, staffId: string, hoy: string) {
+  const st = (await db.query(
+    `SELECT id, base_salary::float AS q, COALESCE(salario_fin_mes, base_salary)::float AS f, periodicidad,
+            (created_at AT TIME ZONE 'America/Guayaquil')::date::text AS alta
+       FROM admin_staff WHERE id = $1 AND accionista_id = $2`, [staffId, accionistaId])).rows[0];
+  if (!st) throw new ApiError(404, "Empleado no encontrado");
+  if (st.periodicidad === "SEMANAL") return { periodos: [] as PeriodoSueldo[], porDefecto: null as string | null };
+  const ym = hoy.slice(0, 7);
+  const ant = new Date(`${ym}-01T12:00:00Z`); ant.setUTCMonth(ant.getUTCMonth() - 1);
+  const ymAnt = ant.toISOString().slice(0, 7);
+  const dom = Number(hoy.slice(8, 10));
+  const ultimo = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  const cand = [
+    { periodo: `${ymAnt} Fin de mes`, monto: st.f, vencido: true },
+    { periodo: `${ym} Quincena`, monto: st.q, vencido: dom >= 15 },
+    { periodo: `${ym} Fin de mes`, monto: st.f, vencido: dom >= ultimo }
+  ].filter((c) => c.monto > 0);
+  const pagados = new Set((await db.query(
+    "SELECT periodo FROM admin_salary_payments WHERE staff_id = $1 AND anulado_at IS NULL AND periodo = ANY($2::text[])",
+    [staffId, cand.map((c) => c.periodo)])).rows.map((r) => r.periodo as string));
+  const periodos: PeriodoSueldo[] = cand.map((c) => ({ ...c, pagado: pagados.has(c.periodo) }));
+  const yaEstaba = st.alta < `${ym}-01`;
+  const porDefecto = periodos.find((p) => !p.pagado && (p.periodo !== `${ymAnt} Fin de mes` || yaEstaba))?.periodo ?? null;
+  return { periodos, porDefecto };
+}
+
+adminPayrollRouter.get("/staff/:id/periodos", asyncRoute(async (req, res) => {
+  const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
+  res.json(await periodosSueldo(pool, accId(req), String(req.params.id), hoy));
+}));
+
 /** Lunes (AAAA-MM-DD) de la semana de `iso`: el período de un sueldo semanal es «Semana <lunes>». Lógica pura. */
 export function lunesDeSemana(iso: string): string {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -303,6 +362,11 @@ export async function pagarSueldo(client: PoolClient, o: PagoSueldo & { accionis
     if (!periodo && semanal) {
       const hoy = (await client.query("SELECT (now() AT TIME ZONE 'America/Guayaquil')::date::text AS d")).rows[0].d as string;
       periodo = `Semana ${lunesDeSemana(hoy)}`;
+    }
+    // Sin período elegido: el corte más viejo sin pagar (el fin de mes anterior va primero si se le debe).
+    if (!periodo) {
+      const hoy = (await client.query("SELECT (now() AT TIME ZONE 'America/Guayaquil')::date::text AS d")).rows[0].d as string;
+      periodo = (await periodosSueldo(client, accionista, body.staff_id, hoy)).porDefecto;
     }
     if (!periodo) {
       const m = await client.query(

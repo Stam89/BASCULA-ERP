@@ -3797,7 +3797,9 @@ export function App() {
   const [adminStaffForm, setAdminStaffForm] = useState({ cargo: "", worker_name: "", base_salary: "", salario_fin_mes: "", periodicidad: "QUINCENA" as "QUINCENA" | "SEMANAL", dias_semana: "6" });
   const [adminEditId, setAdminEditId] = useState<string | null>(null);
   const [adminHistory, setAdminHistory] = useState<AdminSalaryPayment[]>([]);
-  const [adminPay, setAdminPay] = useState<null | { staff: AdminStaff; incentivo: string; descuentos: string }>(null);
+  // periodos/periodo: «¿Qué paga?» (fin de mes atrasado, quincena o fin de mes; dueño 2026-12-18).
+  const [adminPay, setAdminPay] = useState<null | { staff: AdminStaff; incentivo: string; descuentos: string;
+    periodos?: Array<{ periodo: string; monto: number; pagado: boolean; vencido: boolean }>; periodo?: string | null }>(null);
   // Sueldos administrativos DISPONIBLES para cobro HOY (solo días de corte: 15 y
   // fin de mes; excluye a quien ya cobró en el corte). Los alimenta el backend
   // /admin-payroll/pending; el roster completo sigue en adminStaff.
@@ -8072,7 +8074,11 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
   }
   function abrirAdminPay(st: AdminStaff) {
     if (!cajaAbierta) { addToast("Abre una caja para pagar", "error"); return; }
-    setMedioNomina(null); setAdminPay({ staff: st, incentivo: "", descuentos: "" });
+    setMedioNomina(null); setAdminPay({ staff: st, incentivo: "", descuentos: "", periodo: st.periodo ?? null });
+    if (esSemanal(st)) return;
+    apiGet<{ periodos: Array<{ periodo: string; monto: number; pagado: boolean; vencido: boolean }>; porDefecto: string | null }>(`/admin-payroll/staff/${st.id}/periodos`)
+      .then((r) => setAdminPay((cur) => cur && cur.staff.id === st.id ? { ...cur, periodos: r.periodos, periodo: cur.periodo ?? r.porDefecto } : cur))
+      .catch(() => undefined);
   }
   async function confirmarAdminPay() {
     const ap = adminPay; if (!ap) return;
@@ -8082,12 +8088,12 @@ Hoy: ${Number(s.quintals)} QQ = ${money(Number(s.total))}. Si salieron menos QQ 
       // Se envía el `periodo` del corte pendiente (Quincena / Fin de mes) para que
       // el pago quede atribuido a ESE período: así un pago TARDÍO (después del día
       // de corte) limpia el pendiente correcto en vez de quedar colgado.
-      await apiPost("/admin-payroll/pay", { staff_id: ap.staff.id, incentivo: Number(ap.incentivo || 0), descuentos: Number(ap.descuentos || 0), periodo: ap.staff.periodo ?? undefined, cash_register_id: registerId, ...medioNominaCuerpo() });
+      await apiPost("/admin-payroll/pay", { staff_id: ap.staff.id, incentivo: Number(ap.incentivo || 0), descuentos: Number(ap.descuentos || 0), periodo: ap.periodo ?? ap.staff.periodo ?? undefined, cash_register_id: registerId, ...medioNominaCuerpo() });
       addToast(`Sueldo pagado a ${ap.staff.worker_name}${porDonde()}`, "success");
       setAdminPay(null);
       // Quita SOLO el corte pagado (mismo id + período) al instante; si el empleado
       // tiene otro corte pendiente (ej. Quincena y Fin de mes), ese permanece.
-      setAdminPending((prev) => prev.filter((st) => !(st.id === ap.staff.id && (st.periodo ?? null) === (ap.staff.periodo ?? null))));
+      setAdminPending((prev) => prev.filter((st) => !(st.id === ap.staff.id && (st.periodo ?? null) === (ap.periodo ?? ap.staff.periodo ?? null))));
       await loadAdminPending();
       await loadAdminHistory();
       await refreshCaja(registerId);
@@ -28607,7 +28613,10 @@ Motivo (obligatorio):`, ""));
                   );
                 })()}
                 {adminPay && (() => {
-                  const base = adminPay.staff.base_salary ?? 0;
+                  const elegido = adminPay.periodos?.find((p) => p.periodo === adminPay.periodo);
+                  const base = elegido ? elegido.monto : (adminPay.staff.base_salary ?? 0);
+                  const nombrePeriodo = (per: string) => { const [ym, ...r] = per.split(" "); const [y, m] = ym.split("-");
+                    return `${r.join(" ")} de ${["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][Number(m) - 1]} ${y}`; };
                   const inc = Number(adminPay.incentivo || 0);
                   const desc = Number(adminPay.descuentos || 0);
                   const neto = Math.max(0, base + inc - desc);
@@ -28617,7 +28626,15 @@ Motivo (obligatorio):`, ""));
                         <h3 style={{ marginTop: 0, marginBottom: 10 }}>Pagar sueldo</h3>
                         <p style={{ margin: "0 0 12px" }}>A <strong>{adminPay.staff.worker_name}</strong>{adminPay.staff.cargo ? ` · ${adminPay.staff.cargo}` : ""}.</p>
                         <div style={{ display: "grid", gridTemplateColumns: "1fr auto", rowGap: 8, columnGap: 12, alignItems: "center", fontSize: 14 }}>
-                          <span>{adminPay.staff.corte === "FIN_DE_MES" || /fin de mes/i.test(adminPay.staff.periodo ?? "") ? "Sueldo de fin de mes" : "Sueldo de la quincena"}</span><strong className="num">{money(base)}</strong>
+                          {adminPay.periodos && adminPay.periodos.length > 0 && (<>
+                            <span>¿Qué paga?</span>
+                            <select value={adminPay.periodo ?? ""} onChange={(e) => setAdminPay({ ...adminPay, periodo: e.target.value || null })} style={{ padding: "5px 8px", borderRadius: 6, border: "1px solid #d1d5db", maxWidth: 210 }}>
+                              {adminPay.periodos.map((p) => (
+                                <option key={p.periodo} value={p.periodo} disabled={p.pagado}>{nombrePeriodo(p.periodo)}{p.pagado ? " · ya pagado" : !p.vencido ? " · adelantado" : ""}</option>
+                              ))}
+                            </select>
+                          </>)}
+                          <span>{/fin de mes/i.test(adminPay.periodo ?? adminPay.staff.periodo ?? "") || (!adminPay.periodo && adminPay.staff.corte === "FIN_DE_MES") ? "Sueldo de fin de mes" : "Sueldo de la quincena"}</span><strong className="num">{money(base)}</strong>
                           <span>Incentivo</span><input type="number" step="0.01" min="0" value={adminPay.incentivo} onChange={(e) => setAdminPay({ ...adminPay, incentivo: e.target.value })} placeholder="0.00" style={{ width: 110, padding: "5px 8px", borderRadius: 6, border: "1px solid #d1d5db", textAlign: "right" }} />
                           <span>Descuentos</span><input type="number" step="0.01" min="0" value={adminPay.descuentos} onChange={(e) => setAdminPay({ ...adminPay, descuentos: e.target.value })} placeholder="0.00" style={{ width: 110, padding: "5px 8px", borderRadius: 6, border: "1px solid #d1d5db", textAlign: "right" }} />
                           <span style={{ borderTop: "1px solid #e5e7eb", paddingTop: 8, fontWeight: 800 }}>Neto a pagar</span>
